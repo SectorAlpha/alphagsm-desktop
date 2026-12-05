@@ -1,0 +1,243 @@
+name: Desktop Validation and Release
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "codex/**"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Runtime version label for this build.
+        required: false
+        default: validation
+      publish_draft:
+        description: Attach successful bundles to a draft release.
+        type: boolean
+        default: false
+
+jobs:
+  build-desktop-bundles:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
+          - os: windows-2025
+            target: windows-x86_64
+          - os: windows-11-arm
+            target: windows-aarch64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: macos-15
+            target: macos-aarch64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Keep this ref synchronized with cliSource in runtime-pack-sources.v1.json.
+      - name: Checkout pinned AlphaGSM runtime source
+        uses: actions/checkout@v4
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+
+      - name: Resolve release tag
+        id: version
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          version="$REQUESTED_VERSION"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$version" ]; then
+            version="validation-${GITHUB_SHA:0:12}"
+          fi
+          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            echo "Invalid runtime version label" >&2
+            exit 1
+          fi
+          case "$version" in
+            v*) tag="$version" ;;
+            *) tag="v$version" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Verify versioned desktop source patches
+        run: python -m unittest discover -s tests/desktop -p "test_*runtime*.py"
+
+      - name: Install native Windows test dependencies
+        if: runner.os == 'Windows'
+        run: python -m pip install -r AlphaGSM/requirements.txt
+
+      - name: Test AlphaGSM native Windows process ownership and console
+        if: runner.os == 'Windows'
+        working-directory: AlphaGSM
+        env:
+          PYTHONPATH: .;src
+        run: >-
+          python -m pytest
+          tests/unit_tests/core/test_binary_update.py
+          tests/unit_tests/screen/test_supervisor_cleanup.py
+          tests/unit_tests/screen/test_managed_subprocess.py
+          -m native_windows --strict-markers --timeout=60
+          --junitxml=../windows-native-unit-results.xml -v
+
+      - name: Require four native Windows passes without skips
+        if: runner.os == 'Windows'
+        run: >-
+          python -c "import sys, xml.etree.ElementTree as ET;
+          assert sys.platform == 'win32', sys.platform;
+          cases = ET.parse('windows-native-unit-results.xml').getroot().findall('.//testcase');
+          expected = {'test_wait_for_real_windows_process_exit',
+          'test_native_windows_endpoint_reader_can_finish_during_cleanup',
+          'test_windows_job_cleans_descendant_after_parent_exits',
+          'test_windows_console_break_reaches_server'};
+          assert len(cases) == 4, len(cases);
+          assert {case.attrib['name'] for case in cases} == expected;
+          assert not any(case.find(kind) is not None for case in cases for kind in ('skipped', 'failure', 'error'));
+          print('All four native Windows cases passed without skips.')"
+
+      - name: Test frontend journeys
+        run: npm test -- --maxWorkers=1 --minWorkers=1
+
+      - name: Build and verify pinned private runtime
+        run: python scripts/build-runtime-pack.py --output runtime-pack --version "${{ steps.version.outputs.tag }}" --expected-target "${{ matrix.target }}"
+
+      - name: Stage verified native resources
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: npm run desktop:stage-resources
+
+      - name: Test runtime installer with empty PATH and temporary profile
+        env:
+          ALPHAGSM_TEST_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: cargo test --manifest-path src-tauri/Cargo.toml installs_real_built_pack_without_system_python -- --ignored --nocapture
+
+      - name: Test native Windows setup and recovery contracts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'commands::guided_state::tests')) {
+            cargo test --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build desktop bundle
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: npm run desktop:build
+
+      - name: Install desktop test driver
+        if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
+        run: cargo install tauri-driver --version 2.0.6 --locked
+
+      # Match the installed Edge/WebView2 major build instead of downloading an
+      # unrelated latest driver. See Tauri's official manual WebDriver setup.
+      - name: Install matching Windows Edge driver
+        if: matrix.target == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          $edgePaths = @("${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe", "$env:ProgramFiles/Microsoft/Edge/Application/msedge.exe")
+          $edge = $edgePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$edge) { throw 'Microsoft Edge is required for native desktop acceptance.' }
+          $version = (Get-Item $edge).VersionInfo.ProductVersion
+          $driverDirectory = Join-Path $env:RUNNER_TEMP 'alphagsm-edge-driver'
+          New-Item -ItemType Directory -Force -Path $driverDirectory | Out-Null
+          $archive = Join-Path $driverDirectory 'edgedriver.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $archive
+          Expand-Archive $archive -DestinationPath $driverDirectory -Force
+          $driver = Join-Path $driverDirectory 'msedgedriver.exe'
+          if (!(Test-Path $driver)) { throw 'Matching Microsoft Edge driver download did not contain msedgedriver.exe.' }
+          "MSEDGEDRIVER_PATH=$driver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify Windows real game setup, world creation and reopen
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 15
+        env:
+          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop.exe
+          ALPHAGSM_REAL_GAME_TEST: '1'
+          ALPHAGSM_REAL_GAME_EVIDENCE: ${{ github.workspace }}/windows-real-game.json
+        run: npm run test:desktop:real-game
+
+      - name: Verify desktop download, resume and join journey
+        if: runner.os == 'Linux'
+        env:
+          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop
+          WEBKIT_WEBDRIVER_PATH: /usr/bin/WebKitWebDriver
+        run: xvfb-run -a npm run test:desktop:setup
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-bundle-${{ matrix.target }}
+          path: |
+            src-tauri/target/release/bundle/**/*
+            runtime-pack/manifest.json
+            runtime-pack/*.zip
+            runtime-pack/process-verification.json
+            windows-native-unit-results.xml
+            windows-real-game.json
+          if-no-files-found: error
+
+      - name: Preserve acceptance evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-failure-evidence-${{ matrix.target }}
+          path: |
+            runtime-pack/process-verification.json
+            windows-native-unit-results.xml
+            windows-real-game.json
+          if-no-files-found: warn
+
+      - name: Publish release files
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft)
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: AlphaGSM Ops ${{ steps.version.outputs.tag }}
+          draft: true
+          files: |
+            src-tauri/target/release/bundle/**/*
+            runtime-pack/*.zip

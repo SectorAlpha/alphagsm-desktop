@@ -1,0 +1,202 @@
+import { persistDeviceState } from "../setup/deviceState";
+import { getLocalJobState, type LocalJobState } from "../setup/setupApi";
+import { listen } from "@tauri-apps/api/event";
+import { isTauriRuntime } from "../../platform/runtime";
+import { JOB_FINISH_EVENT, JOB_LINE_EVENT, type JobFinishEvent, type JobLineEvent } from "../local/api";
+import {
+  appendJobLine, createJobRecord, finalizeJobRecord, loadJobHistory, saveJobHistory,
+  loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
+} from "./jobStore";
+
+type Dispose = () => void;
+const MAX_STDERR_DIAGNOSTIC_LENGTH = 4096;
+export type StreamingJobDependencies = {
+  isNative: () => boolean;
+  listenLine: (handler: (event: JobLineEvent) => void) => Promise<Dispose>;
+  listenFinish: (handler: (event: JobFinishEvent) => void) => Promise<Dispose>;
+  beforeInvoke?: () => Promise<void>;
+  loadPending?: () => JobRecord[];
+  savePending?: (jobs: readonly JobRecord[]) => void;
+  reconcile?: (jobId: string) => Promise<LocalJobState>;
+  loadHistory?: () => JobRecord[];
+  saveHistory?: (jobs: JobRecord[]) => void;
+};
+export type SharedJobsSnapshot = {
+  readonly activeJobs: readonly JobRecord[];
+  readonly history: readonly JobRecord[];
+  readonly jobs: readonly JobRecord[];
+};
+export type InvokeStreamingJob = (jobId: string) => Promise<string>;
+type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; lastStderr?: string };
+
+function immutableJob(job: JobRecord): JobRecord {
+  const rawLines = job.rawLines.slice(-MAX_JOB_LINES);
+  const progress = job.progress.slice(-MAX_JOB_PROGRESS).map((entry) => Object.freeze({ ...entry }));
+  Object.freeze(rawLines);
+  Object.freeze(progress);
+  return Object.freeze({
+    ...job,
+    ...(job.install ? { install: Object.freeze({ ...job.install }) } : {}),
+    ...(job.target ? { target: Object.freeze({ ...job.target }) } : {}),
+    rawLines,
+    progress,
+  });
+}
+
+/** Owns native collection independently of whichever page currently displays it. */
+export function createStreamingJobRegistry(dependencies: StreamingJobDependencies) {
+  const active = new Map<string, Collector>();
+  const subscribers = new Set<() => void>();
+  const persist = dependencies.saveHistory ?? saveJobHistory;
+  let history = (dependencies.loadHistory ?? loadJobHistory)().slice(0, MAX_HISTORY_SIZE).map(immutableJob);
+  let snapshot: SharedJobsSnapshot;
+  let checkpointError: string | null = null;
+
+  function cacheSnapshot() {
+    const activeJobs = [...active.values()].map(({ job }) => job).reverse();
+    snapshot = Object.freeze({
+      activeJobs: Object.freeze(activeJobs),
+      history: Object.freeze([...history]),
+      jobs: Object.freeze([...activeJobs, ...history]),
+    });
+  }
+  function publish() {
+    cacheSnapshot();
+    try {
+      dependencies.savePending?.(snapshot.activeJobs);
+      checkpointError = null;
+    } catch (error) {
+      checkpointError = error instanceof Error ? error.message : "Setup progress could not be saved.";
+    }
+    for (const subscriber of subscribers) subscriber();
+  }
+  function archive(job: JobRecord) {
+    history = [job, ...history.filter((entry) => entry.id !== job.id)].slice(0, MAX_HISTORY_SIZE);
+    persist(history);
+  }
+  function settle(collector: Collector, exitCode: number | null, error?: string) {
+    if (collector.settled) return;
+    collector.settled = true;
+    const job = error ? {
+      ...(collector.job.rawLines[collector.job.rawLines.length - 1] === error
+        ? collector.job
+        : appendJobLine(collector.job, error)),
+      error,
+    } : collector.job;
+    collector.job = immutableJob(finalizeJobRecord(job, exitCode));
+    active.delete(job.id);
+    for (const dispose of collector.disposers.splice(0)) {
+      try { dispose(); } catch { /* Release the remaining listeners even if one disposer fails. */ }
+    }
+    archive(collector.job);
+    publish();
+  }
+  function acquired(collector: Collector, dispose: Dispose) {
+    if (collector.settled) dispose();
+    else collector.disposers.push(dispose);
+  }
+  async function collect(collector: Collector, invoke: InvokeStreamingJob, newOperation = true) {
+    const id = collector.job.id;
+    try {
+      acquired(collector, await dependencies.listenLine((event) => {
+        if (collector.settled || event.jobId !== id) return;
+        if (event.stream === "stderr" && event.line.trim()) {
+          collector.lastStderr = event.line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH);
+        }
+        collector.job = immutableJob(appendJobLine(collector.job, event.line));
+        publish();
+      }));
+      if (collector.settled) return id;
+      acquired(collector, await dependencies.listenFinish((event) => {
+        if (event.jobId === id) {
+          if (event.exitCode === null && collector.job.target?.transport === "local") {
+            settle(collector, 1, collector.lastStderr ?? "The server operation stopped before it finished.");
+            return;
+          }
+          const error = event.exitCode !== null && event.exitCode !== 0 ? collector.lastStderr : undefined;
+          settle(collector, event.exitCode, error);
+        }
+      }));
+      if (collector.settled) return id;
+      if (newOperation) {
+        if (checkpointError) throw new Error(checkpointError);
+        await dependencies.beforeInvoke?.();
+      }
+      await invoke(id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      settle(collector, 1, message || "Unable to start job.");
+    }
+    return id;
+  }
+  if (dependencies.isNative()) {
+    for (const pending of dependencies.loadPending?.() ?? []) {
+      if (history.some((job) => job.id === pending.id)) continue;
+      const collector: Collector = { job: immutableJob(pending), settled: false, disposers: [] };
+      active.set(pending.id, collector);
+      void Promise.resolve().then(() => collect(collector, async (id) => {
+        if (pending.target?.transport !== "local" || !dependencies.reconcile) {
+          settle(collector, 1, "The connection ended. Check the server on its machine before retrying setup.");
+          return id;
+        }
+        const current = await dependencies.reconcile(id);
+        for (const line of current.lines) collector.job = immutableJob(appendJobLine(collector.job, line));
+        if (!collector.settled) {
+          if (current.status === "running") publish();
+          else settle(collector, current.status === "completed" ? 0 : 1,
+            current.status === "completed" ? undefined : current.lines.at(-1) ?? "Setup was interrupted. Check the installation before retrying.");
+        }
+        return id;
+      }, false));
+    }
+  }
+  cacheSnapshot();
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (subscriber: () => void) => {
+      subscribers.add(subscriber);
+      return () => { subscribers.delete(subscriber); };
+    },
+    startJob: (
+      command: string,
+      serverId: string | null,
+      serverName: string | undefined,
+      invoke: InvokeStreamingJob,
+      target?: JobTarget,
+      install?: InstallIntent,
+    ): { jobId: string; completion: Promise<string> } | null => {
+      if (!dependencies.isNative()) return null;
+      const job = immutableJob(createJobRecord(command, { serverId: serverId ?? undefined, serverName, target, install }));
+      const collector: Collector = { job, settled: false, disposers: [] };
+      active.set(job.id, collector);
+      publish();
+      // Let the originating hook select this ID before asynchronous collection begins.
+      const completion = Promise.resolve().then(() => collect(collector, invoke));
+      return { jobId: job.id, completion };
+    },
+    addHistoryJob: (job: JobRecord) => {
+      if (active.has(job.id)) return;
+      archive(immutableJob(job));
+      publish();
+    },
+    clearHistory: () => {
+      history = [];
+      persist(history);
+      publish();
+    },
+  };
+}
+
+export type StreamingJobRegistry = ReturnType<typeof createStreamingJobRegistry>;
+
+// Event constants and native registration are deliberately read only when a job starts.
+export const streamingJobRegistry = createStreamingJobRegistry({
+  isNative: isTauriRuntime,
+  beforeInvoke: persistDeviceState,
+  loadPending: loadPendingJobs,
+  savePending: savePendingJobs,
+  reconcile: getLocalJobState,
+  listenLine: (handler) => listen<JobLineEvent>(JOB_LINE_EVENT, (event) => handler(event.payload)),
+  listenFinish: (handler) => listen<JobFinishEvent>(JOB_FINISH_EVENT, (event) => handler(event.payload)),
+});

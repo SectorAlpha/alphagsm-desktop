@@ -1,0 +1,288 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createStreamingJobRegistry } from "./streamingJobRegistry";
+import { createJobRecord, finalizeJobRecord, loadJobHistory, MAX_HISTORY_SIZE } from "./jobStore";
+import type { JobFinishEvent, JobLineEvent } from "../local/api";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function fixture() {
+  const lineHandlers = new Set<(event: JobLineEvent) => void>();
+  const finishHandlers = new Set<(event: JobFinishEvent) => void>();
+  const disposers: ReturnType<typeof vi.fn>[] = [];
+  const listenLine = vi.fn(async (handler: (event: JobLineEvent) => void): Promise<() => void> => {
+    lineHandlers.add(handler);
+    const dispose = vi.fn(() => lineHandlers.delete(handler));
+    disposers.push(dispose);
+    return dispose;
+  });
+  const listenFinish = vi.fn(async (handler: (event: JobFinishEvent) => void): Promise<() => void> => {
+    finishHandlers.add(handler);
+    const dispose = vi.fn(() => finishHandlers.delete(handler));
+    disposers.push(dispose);
+    return dispose;
+  });
+  const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish });
+  return {
+    registry, listenLine, listenFinish, disposers,
+    line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout") => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream }); },
+    finish: (jobId: string, exitCode: number | null = 0) => { for (const handler of [...finishHandlers]) handler({ jobId, exitCode }); },
+  };
+}
+afterEach(() => localStorage.clear());
+
+describe("streaming job registry", () => {
+  it("reconciles saved local work before offering a result after reopening", async () => {
+    const pending = createJobRecord("create", { serverId: "friday", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true,
+      listenLine: async () => () => undefined,
+      listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "interrupted", exitCode: null, lines: ["App closed during setup"] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
+    expect(registry.getSnapshot().activeJobs).toHaveLength(0);
+    expect(registry.getSnapshot().history[0]?.serverId).toBe("friday");
+  });
+
+  it("reconciles an existing worker even when checkpoint storage is full", async () => {
+    const pending = createJobRecord("create", { serverId: "friday", target: { transport: "local" } });
+    const beforeInvoke = vi.fn(async () => { throw new Error("Disk full"); });
+    const reconcile = vi.fn(async (jobId: string) => ({ jobId, status: "running" as const, exitCode: null, lines: [] }));
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      loadPending: () => [pending], beforeInvoke, reconcile,
+    });
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledWith(pending.id));
+    expect(beforeInvoke).not.toHaveBeenCalled();
+    expect(registry.getSnapshot().activeJobs[0]?.status).toBe("running");
+  });
+
+  it("does not start a new mutation when its pending checkpoint cannot be saved", async () => {
+    const invoke = vi.fn(async (id: string) => id);
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      savePending: () => { throw new Error("App storage is full"); },
+    });
+    const started = registry.startJob("create", "friday", "Friday", invoke, { transport: "local" })!;
+    await started.completion;
+    expect(invoke).not.toHaveBeenCalled();
+    expect(registry.getSnapshot().history[0]).toMatchObject({ status: "failed", error: "App storage is full" });
+  });
+
+  it("captures the install intent independently of form changes and retains it on completion", async () => {
+    const f = fixture();
+    const intent = { moduleId: "tf2", runSetup: true };
+    const start = f.registry.startJob("create", "main", "Main", async (id) => id, {transport: "ssh", nodeId: "east"}, intent)!;
+    intent.runSetup = false;
+    expect(f.registry.getSnapshot().activeJobs[0]?.install).toEqual({moduleId: "tf2", runSetup: true});
+    await start.completion;
+    f.finish(start.jobId);
+    expect(loadJobHistory()[0]?.install).toEqual({moduleId: "tf2", runSetup: true});
+  });
+
+  it.each(["create", "start"])("reports an interrupted local %s operation as failed", async (command) => {
+    const { registry, finish } = fixture();
+    const started = registry.startJob(command, "weekend", "Weekend", async (id) => id,
+      { transport: "local" }, { moduleId: "tf2", runSetup: true })!;
+    await started.completion;
+    finish(started.jobId, null);
+    expect(registry.getSnapshot().history[0]).toMatchObject({ status: "failed" });
+  });
+
+  it("retains unparsed SSH stderr diagnostics when native execution exits nonzero", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "main", "Main", async (id) => id, { transport: "ssh", nodeId: "west" })!;
+    await start.completion;
+    line(start.jobId, "SSH client warning", "stderr");
+    line(start.jobId, "Permission denied (publickey).", "stderr");
+    finish(start.jobId, 255);
+    expect(registry.getSnapshot().history[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey)." });
+    expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: [] });
+  });
+
+  it.each([0, null])("keeps stderr warnings as successful output for native exit %s", async (exitCode) => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "main", "Main", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "SSH client warning", "stderr");
+    finish(start.jobId, exitCode);
+    expect(registry.getSnapshot().history[0]?.status).toBe("completed");
+    expect(loadJobHistory()[0]?.error).toBeUndefined();
+  });
+
+  it("bounds retained stderr diagnostics before archiving a failed native execution", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "main", "Main", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "x".repeat(5000), "stderr");
+    finish(start.jobId, 255);
+    expect(loadJobHistory()[0]?.error).toHaveLength(4096);
+  });
+
+  it("persists the helper duplicate-server stderr diagnostic after a nonzero native finish", async () => {
+    const { registry, line, finish } = fixture();
+    const diagnostic = "A server definition or secret store already exists for this id. Use setup for an existing server.";
+    const start = registry.startJob("create", "main", "Main", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, diagnostic, "stderr");
+    finish(start.jobId, 1);
+    expect(registry.getSnapshot().history[0]?.status).toBe("failed");
+    expect(loadJobHistory()[0]?.rawLines).toEqual([]);
+    expect(loadJobHistory()[0]?.progress).toEqual(expect.arrayContaining([expect.objectContaining({ message: diagnostic })]));
+  });
+
+  it("does not crash registry startup when stored progress is a string", () => {
+    const saved = finalizeJobRecord(createJobRecord("saved-success"), 0);
+    localStorage.setItem("alphagsm.jobHistory", JSON.stringify([{ ...saved, progress: "" }, saved]));
+    expect(() => fixture()).not.toThrow();
+    expect(fixture().registry.getSnapshot().history).toEqual([saved]);
+  });
+
+  it("starts safely with malformed stored progress and retains valid neighboring records", () => {
+    const saved = finalizeJobRecord(createJobRecord("saved-success"), 0);
+    localStorage.setItem("alphagsm.jobHistory", JSON.stringify([
+      { ...saved, progress: "" },
+      saved,
+      { ...saved, progress: {} },
+      { ...saved, rawLines: "" },
+      null,
+    ]));
+    const { registry } = fixture();
+    expect(registry.getSnapshot().history).toEqual([saved]);
+    expect(registry.getSnapshot().activeJobs).toEqual([]);
+  });
+
+  it("publishes a cached immutable snapshot synchronously and listens before invoking", async () => {
+    const f = fixture();
+    const invoke = vi.fn(async (id: string) => {
+      expect(f.listenLine).toHaveBeenCalledTimes(1);
+      expect(f.listenFinish).toHaveBeenCalledTimes(1);
+      return id;
+    });
+    const original = f.registry.getSnapshot();
+    const start = f.registry.startJob("create", "main", "Main", invoke)!;
+    expect(f.registry.getSnapshot()).toBe(f.registry.getSnapshot());
+    expect(original.activeJobs).toEqual([]);
+    expect(f.registry.getSnapshot().activeJobs[0]?.id).toBe(start.jobId);
+    expect(invoke).not.toHaveBeenCalled();
+    await start.completion;
+    const beforeLine = f.registry.getSnapshot();
+    f.line(start.jobId, "Preparing setup");
+    expect(beforeLine.activeJobs[0]?.rawLines).toEqual([]);
+    expect(f.registry.getSnapshot().activeJobs[0]?.rawLines).toEqual(["Preparing setup"]);
+    expect(Object.isFrozen(f.registry.getSnapshot().activeJobs[0])).toBe(true);
+    f.finish(start.jobId);
+  });
+
+  it.each(["first", "second"])("archives %s listener acquisition failures and releases acquired listeners", async (position) => {
+    const f = fixture();
+    if (position === "first") f.listenLine.mockRejectedValueOnce(new Error("No event bridge"));
+    else f.listenFinish.mockRejectedValueOnce("No event bridge");
+    const invoke = vi.fn(async (id: string) => id);
+    const start = f.registry.startJob("setup", "main", undefined, invoke)!;
+    await expect(start.completion).resolves.toBe(start.jobId);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(f.registry.getSnapshot().activeJobs).toEqual([]);
+    expect(f.registry.getSnapshot().history).toHaveLength(1);
+    expect(f.registry.getSnapshot().history[0]).toMatchObject({ status: "failed", exitCode: 1, error: "No event bridge", rawLines: ["No event bridge"] });
+    expect(loadJobHistory()[0]?.error).toBe("No event bridge");
+    expect(f.disposers.every((dispose) => dispose.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("isolates equal server IDs on different machines and freezes target attribution", async () => {
+    const f = fixture();
+    const target = { transport: "ssh" as const, nodeId: "west", nodeName: "West machine" };
+    const west = f.registry.startJob("create", "main", "Main", async (id) => id, target)!;
+    const east = f.registry.startJob("create", "main", "Main", async (id) => id, { transport: "ssh", nodeId: "east" })!;
+    target.nodeId = "east";
+    target.nodeName = "Renamed";
+    await Promise.all([west.completion, east.completion]);
+    f.line(west.jobId, "Preparing west server");
+    const jobs = f.registry.getSnapshot().activeJobs;
+    expect(jobs.find((job) => job.id === west.jobId)).toMatchObject({ target: { nodeId: "west", nodeName: "West machine" }, rawLines: ["Preparing west server"] });
+    expect(jobs.find((job) => job.id === east.jobId)?.rawLines).toEqual([]);
+    f.finish(east.jobId, 1);
+    expect(f.registry.getSnapshot().activeJobs.map((job) => job.id)).toEqual([west.jobId]);
+    f.finish(west.jobId);
+  });
+
+  it("keeps collecting without subscribers and archives once after duplicate finish and late RPC rejection", async () => {
+    const f = fixture();
+    const rpc = deferred<string>();
+    const invoke = vi.fn(() => rpc.promise);
+    const observe = vi.fn();
+    const unsubscribe = f.registry.subscribe(observe);
+    const start = f.registry.startJob("create", "main", "Main", invoke)!;
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    unsubscribe();
+    const observed = observe.mock.calls.length;
+    f.line(start.jobId, "Downloading game files");
+    expect(observe).toHaveBeenCalledTimes(observed);
+    expect(f.registry.getSnapshot().activeJobs[0]?.rawLines).toContain("Downloading game files");
+    const finish = f.listenFinish.mock.calls[0]![0];
+    finish({ jobId: start.jobId, exitCode: 0 });
+    finish({ jobId: start.jobId, exitCode: 1 });
+    rpc.reject(new Error("Late transport rejection"));
+    await start.completion;
+    expect(f.registry.getSnapshot().history).toHaveLength(1);
+    expect(f.registry.getSnapshot().history[0]).toMatchObject({ id: start.jobId, status: "completed", exitCode: 0 });
+    expect(f.registry.getSnapshot().history[0]?.error).toBeUndefined();
+    expect(f.disposers.every((dispose) => dispose.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("disposes listeners that resolve after an early finish instead of invoking", async () => {
+    const f = fixture();
+    const acquired = deferred<() => void>();
+    const dispose = vi.fn();
+    f.listenFinish.mockImplementationOnce(async (handler) => {
+      handler({ jobId: f.registry.getSnapshot().activeJobs[0]!.id, exitCode: 0 });
+      return acquired.promise;
+    });
+    const invoke = vi.fn(async (id: string) => id);
+    const start = f.registry.startJob("setup", "main", undefined, invoke)!;
+    await vi.waitFor(() => expect(f.listenFinish).toHaveBeenCalled());
+    acquired.resolve(dispose);
+    await start.completion;
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(f.disposers[0]).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(f.registry.getSnapshot().history).toHaveLength(1);
+  });
+
+  it("bounds terminal history while preserving every active collector when history is cleared", async () => {
+    const f = fixture();
+    const pending = Array.from({ length: 55 }, (_, index) => f.registry.startJob("setup", `main-${index}`, undefined, async (id) => id)!);
+    await Promise.all(pending.map((start) => start.completion));
+    expect(f.registry.getSnapshot().activeJobs).toHaveLength(55);
+    for (let index = 0; index < MAX_HISTORY_SIZE + 5; index++) {
+      f.registry.addHistoryJob(finalizeJobRecord(createJobRecord(`preview-${index}`), 0));
+    }
+    expect(f.registry.getSnapshot().history).toHaveLength(MAX_HISTORY_SIZE);
+    expect(loadJobHistory()).toHaveLength(MAX_HISTORY_SIZE);
+    f.registry.clearHistory();
+    expect(f.registry.getSnapshot().history).toEqual([]);
+    expect(f.registry.getSnapshot().activeJobs).toHaveLength(55);
+    f.line(pending[0]!.jobId, "Preparing after clear");
+    expect(f.registry.getSnapshot().activeJobs.find((job) => job.id === pending[0]!.jobId)?.rawLines).toEqual(["Preparing after clear"]);
+    for (const start of pending) f.finish(start.jobId);
+    expect(f.registry.getSnapshot().activeJobs).toEqual([]);
+    expect(f.registry.getSnapshot().history).toHaveLength(MAX_HISTORY_SIZE);
+  });
+
+  it("does not touch native events or invoke in browser mode", () => {
+    const listenLine = vi.fn();
+    const listenFinish = vi.fn();
+    const invoke = vi.fn();
+    const registry = createStreamingJobRegistry({ isNative: () => false, listenLine, listenFinish });
+    expect(registry.startJob("create", "main", undefined, invoke)).toBeNull();
+    expect(registry.getSnapshot().jobs).toEqual([]);
+    expect(listenLine).not.toHaveBeenCalled();
+    expect(listenFinish).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});

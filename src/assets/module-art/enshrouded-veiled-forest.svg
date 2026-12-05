@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#060210"/>
+      <stop offset="50%" style="stop-color:#0e0520"/>
+      <stop offset="100%" style="stop-color:#060210"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Crimson mist layer -->
+  <ellipse cx="600" cy="300" rx="700" ry="120" fill="#300818" opacity="0.18"/>
+  <ellipse cx="600" cy="250" rx="550" ry="80" fill="#200510" opacity="0.12"/>
+  <!-- Enchanted forest silhouette -->
+  <polygon points="0,500 0,170 50,210 90,160 130,195 175,145 215,180 260,135 300,170 345,125 385,160 430,120 470,155 510,125 550,160 580,130 600,155 620,125 650,160 690,125 730,155 770,125 810,165 850,128 895,162 935,135 980,165 1020,128 1065,162 1110,138 1155,165 1200,145 1200,500" fill="#080314" opacity="0.97"/>
+  <!-- Mist wisps -->
+  <ellipse cx="250" cy="360" rx="220" ry="40" fill="#1a0830" opacity="0.3"/>
+  <ellipse cx="950" cy="375" rx="200" ry="35" fill="#1a0830" opacity="0.25"/>
+  <!-- Shroud rift glow -->
+  <ellipse cx="600" cy="220" rx="60" ry="100" fill="#aa1a44" opacity="0.1" filter="url(#glow)"/>
+  <ellipse cx="600" cy="220" rx="30" ry="60" fill="#dd2055" opacity="0.1" filter="url(#glow)"/>
+  <!-- Hex veil portal -->
+  <polygon points="567,170 600,148 633,170 633,217 600,239 567,217" fill="none" stroke="#cc1a55" stroke-width="2" opacity="0.55" filter="url(#glow)"/>
+  <polygon points="580,178 600,166 620,178 620,210 600,222 580,210" fill="#aa1a44" opacity="0.08"/>
+  <!-- Ground -->
+  <polygon points="0,400 1200,380 1200,500 0,500" fill="#050110" opacity="0.98"/>
+  <!-- Stars -->
+  <circle cx="80" cy="40" r="1" fill="#ff88aa" opacity="0.4"/>
+  <circle cx="350" cy="30" r="1" fill="white" opacity="0.35"/>
+  <circle cx="850" cy="45" r="1" fill="#ff88aa" opacity="0.4"/>
+  <circle cx="1100" cy="30" r="1.5" fill="white" opacity="0.4"/>
+</svg>

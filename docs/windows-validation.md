@@ -1,0 +1,62 @@
+# Windows validation
+
+The Windows desktop shell and private AlphaGSM runtime must both pass native
+Windows checks before a Windows build is accepted. A successful Linux build or
+a skipped Windows test does not establish Windows hosting support.
+
+## Supported first release candidate
+
+The first real-game acceptance target is **Windows x64, Terraria vanilla,
+process/subprocess**. The official dedicated-server archive includes
+`Windows/TerrariaServer.exe`. The versioned
+`desktop-terraria-native-platform-v1` patch selects this executable for native
+Windows hosting and retains `Linux/TerrariaServer.bin.x86_64` for Linux Docker.
+An explicitly configured executable is preserved. The packaged CLI declares
+native Terraria support for Windows/Linux x64 and rejects other native targets.
+This change applies to the matching runtime source shipped with the desktop
+bundle. Its exact source/patch hashes are recorded in the pack. The pinned
+upstream checkout remains unchanged.
+
+Terraria variants and other catalog entries do not inherit this game's support
+claim. Linux-only SteamCMD installers remain blocked on Windows even when the
+game runtime is Docker. Docker hosting also needs a working Linux-container
+engine, suitable image, and shared game-data location. The GUI checks those
+prerequisites separately. Windows ARM64 remains a desktop/runtime candidate;
+Terraria native hosting is not advertised on ARM64 until separately verified.
+
+## Required evidence
+
+The desktop release workflow runs these checks before uploading Windows bundles
+or attaching them to a draft release.
+
+| Check | What it establishes | Evidence |
+| --- | --- | --- |
+| Four upstream native Windows tests, with an exact no-skip assertion | Windows process handles, endpoint file contention, Job Object descendant cleanup, console break events | `windows-native-unit-results.xml` |
+| Private runtime pack process check with empty PATH | Bundled Python can start a process, survive the starting invocation, send console input, save/stop, restart and force cleanup without installed Python | `runtime-pack/process-verification.json` |
+| Actual Windows x64 packaged desktop GUI journey | GUI preparation, a real Terraria download, world creation, native protocol response, connection address and reopening the app | `windows-real-game.json` |
+| Native runtime installer test | Verified extraction/activation works using private Python and disposable configured data paths | CI test log |
+
+The real-game probe sends a valid Terraria connection request and reads the
+complete protocol response. It does not establish a human player's successful
+join or LAN/public reachability. A release playtest must still join from the
+actual game client and record the endpoint used. Signing, installed-app launch,
+firewall prompts, clean Windows 11 hardware and Docker Desktop/WSL setup also
+remain release checks outside this Linux development environment.
+
+Native desktop GUI automation follows
+[Tauri's Windows WebDriver setup](https://tauri.app/develop/tests/webdriver/manual-setup/).
+The workflow downloads an Edge driver matching the installed Edge version from
+Microsoft, and uses the real Tauri executable. The subprocess test keeps HOME
+unchanged and isolates storage through AlphaGSM configuration and temporary
+Windows application-data paths.
+
+## Evidence from this development environment
+
+On 2026-12-05, Linux x64 passed the packaged-process lifecycle check with private
+CPython 3.12.16 and an empty PATH. Configuration tests also verified the Windows
+process executable choice, Linux Docker choice, preservation of a custom
+executable and rejection of unsupported native operating systems. These tests
+exercise the exact patched source but simulate the host metadata. No native
+Windows runner has been executed from this development session, so Windows
+acceptance remains pending until its CI artifacts and real-client playtest are
+available.

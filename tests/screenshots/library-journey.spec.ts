@@ -1,0 +1,38 @@
+import { expect, test } from "@playwright/test";
+
+for (const width of [1440, 390]) {
+ for (const theme of ["dark", "light"] as const) {
+  test(`browse and find a game from the library at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    if (theme === "light") await page.addInitScript(() => localStorage.setItem("alphagsm.theme", "light"));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Server Library" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Explore games" })).toBeVisible();
+    await page.getByRole("link", { name: "Sandbox Minecraft" }).waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath("library.png") });
+
+    const gameCategory = page.getByRole("link", { name: "Sandbox Minecraft" });
+    await gameCategory.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("searchbox", { name: "Search games" })).toHaveValue("Minecraft");
+    await page.getByRole("link", { name: "Minecraft / Vanilla" }).click();
+    await expect(page.getByRole("heading", { name: "Minecraft / Vanilla" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download & set up" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Library", exact: true }).click();
+    await page.getByRole("link", { name: "Download a game server" }).click();
+    await expect(page.getByRole("heading", { name: "Browse games" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => Boolean((window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__))).toBe(false);
+    await page.screenshot({ path: testInfo.outputPath("games.png") });
+  });
+ }
+}
+
+test("offer computer setup from an empty desktop library", async ({ page }) => {
+  await page.goto("/?scenario=local-missing-install");
+  await page.getByRole("link", { name: "Set up this computer" }).click();
+  await expect(page).toHaveURL(/\/setup\?scenario=local-missing-install/);
+  await expect(page.getByRole("heading", { name: /set up this computer/i }).first()).toBeVisible();
+});

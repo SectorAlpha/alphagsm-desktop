@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Fixed first-world inspection and creation; no arbitrary settings or commands."""
+import contextlib
+import importlib
+import io
+import ipaddress
+import json
+import os
+from pathlib import Path
+import sys
+import subprocess
+import time
+
+TERRARIA_MODULES = frozenset(("terraria.vanilla", "terraria.tshock", "terraria.tmodloader"))
+
+
+def validate_options(values):
+    if not isinstance(values, dict) or set(values) != {"worldName", "worldSize"}:
+        raise ValueError("Choose a world name and size")
+    name, size = values["worldName"], values["worldSize"]
+    if not isinstance(name, str) or not name.strip() or len(name) > 80 or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in name):
+        raise ValueError("Choose a single-line world name up to 80 characters")
+    if type(size) is not int or size not in (1, 2, 3):
+        raise ValueError("Choose Small, Medium or Large")
+    return name.strip(), size
+
+
+def module_info(module_id):
+    from server.module_catalog import load_default_module_catalog
+    catalog = load_default_module_catalog()
+    canonical = catalog.resolve(module_id)
+    if canonical not in catalog.canonical_modules:
+        raise ValueError("Choose a registered game module")
+    module = importlib.import_module("gamemodules." + canonical)
+    spec = getattr(module, "command_args", {}).get("start")
+    supported = bool(spec and any(
+        option.keyword == "autocreate" and "autocreate" in option.longforms
+        and option.argument is None and option.value is True
+        for option in spec.options
+    ))
+    return canonical, module, supported
+
+
+def supports_world_creation(module_id):
+    return module_info(module_id)[2]
+
+
+def world_path(data):
+    directory, world = data.get("dir"), data.get("world")
+    if not isinstance(directory, str) or not os.path.isabs(directory) or not os.path.isdir(directory):
+        raise ValueError("Install the game server before creating its world")
+    if not isinstance(world, str) or not world.lower().endswith(".wld") or any(char in world for char in ("/", "\\", ":")):
+        raise ValueError("The configured world path could not be verified")
+    worlds = Path(directory) / "Worlds"
+    if worlds.is_symlink() or (worlds.exists() and not worlds.is_dir()):
+        raise ValueError("The configured world folder could not be verified")
+    return worlds / world
+
+
+def query_endpoint(server, module, runtime):
+    host, port, protocol = module.get_query_address(server)
+    if protocol != "terraria":
+        raise ValueError("The game readiness protocol is unavailable")
+    if getattr(runtime, "runtime_name", "process") != "docker":
+        return host, int(port)
+    from server.runtime import resolve_runtime_metadata
+    container = resolve_runtime_metadata(server).get("container_name")
+    if not isinstance(container, str) or not container or container.startswith("-"):
+        raise ValueError("The game container could not be identified")
+    result = subprocess.run(["docker", "inspect", "--format",
+        '{"networkMode":{{json .HostConfig.NetworkMode}},"ports":{{json .NetworkSettings.Ports}}}', container],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False)
+    if result.returncode or len(result.stdout) > 65536:
+        raise ValueError("The published game connection could not be inspected")
+    observed = json.loads(result.stdout)
+    if observed.get("networkMode") == "host":
+        return host, int(port)
+    # Terraria's native protocol uses the game's TCP listener. Its query port
+    # is never substituted, and IPv6-only bindings stay IPv6.
+    for binding in (observed.get("ports") or {}).get(str(port) + "/tcp") or ():
+        address = str(binding.get("HostIp", ""))
+        address = "127.0.0.1" if address == "0.0.0.0" else "::1" if address == "::" else address
+        published = int(binding.get("HostPort", 0))
+        if 1 <= published <= 65535:
+            return str(ipaddress.ip_address(address)), published
+    raise ValueError("The game connection has no published TCP port")
+
+
+def run_world(server_id, values):
+    name, size = validate_options(values)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        from server.server import DATAPATH, Server
+        from server.runtime import get_runtime
+        from utils.state_io import state_lock
+        from utils.query import terraria_info
+        from core import program
+    root = Path(os.environ["ALPHAGSM_ROOT"])
+    binary_name = "alphagsm.exe" if os.name == "nt" else "alphagsm"
+    program.PATH = str(root / "bin" / binary_name if (root / "bin" / binary_name).is_file() else root / binary_name)
+    # The operation is mutating and explicitly approved by the Create button.
+    # Use the CLI's paired main/secrets transaction and never serialize a whole
+    # definition ourselves or print any of its values.
+    print("Preparing world settings", flush=True)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with state_lock(os.path.join(DATAPATH, server_id + ".json")):
+            server = Server(server_id)
+            canonical, module, supported = module_info(str(server.data.get("module", "")))
+            if not supported or canonical not in TERRARIA_MODULES:
+                raise ValueError("This game does not support guided Terraria world creation")
+            path = world_path(server.data)
+            if os.path.lexists(path):
+                raise ValueError("This world already exists. Use Start to open it")
+            runtime = get_runtime(server)
+            if runtime.is_running(server):
+                raise ValueError("Stop the server before creating its first world")
+            checked_name = module.checkvalue(server, ("worldname",), name)
+            checked_size = module.checkvalue(server, ("worldsize",), str(size))
+            with server.data.transaction():
+                # Recheck the current definition after acquiring its state lock.
+                path = world_path(server.data)
+                if os.path.lexists(path):
+                    raise ValueError("This world already exists. Use Start to open it")
+                server.data["worldname"] = checked_name
+                server.data["worldsize"] = checked_size
+            server.run_command("start", autocreate=True)
+            host, port = query_endpoint(server, module, runtime)
+    print("Creating your world. Larger worlds can take several minutes.", flush=True)
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            running = runtime.is_running(server)
+        if not running:
+            raise ValueError("The game stopped before its world was ready")
+        if path.is_file() and path.stat().st_size > 0:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    terraria_info(host, port, timeout=2)
+                print("World created and game connection verified.", flush=True)
+                return
+            except Exception:
+                pass
+        time.sleep(1)
+    raise ValueError("World generation is still unverified. Check server logs before retrying")
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 7 and sys.argv[1] == "run":
+            _, _, root, system_config, user_config, server_id, options_json = sys.argv
+            os.environ["ALPHAGSM_ROOT"] = root
+            os.environ["ALPHAGSM_CONFIG_LOCATION"] = system_config
+            os.environ["ALPHAGSM_USERCONFIG_LOCATION"] = user_config
+            sys.path.insert(0, os.path.join(root, "src"))
+            run_world(server_id, json.loads(options_json))
+        elif len(sys.argv) == 2 and os.environ.get("ALPHAGSM_ROOT"):
+            sys.path.insert(0, os.path.join(os.environ["ALPHAGSM_ROOT"], "src"))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                canonical, module, supported = module_info(sys.argv[1])
+            sys.stdout.write(json.dumps({"supportsAutocreate": supported, "worldSettingsSupported": supported and canonical in TERRARIA_MODULES}))
+        else:
+            sys.exit(2)
+    except Exception:
+        # Runtime exceptions can contain configuration or credentials.
+        sys.stderr.write("World setup did not finish. Check the server logs and its current world before retrying.\n")
+        sys.exit(1)

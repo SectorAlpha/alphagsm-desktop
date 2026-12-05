@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "pythonVersion": "3.12.16",
+  "pythonBuild": "20261201",
+  "sourceProject": "https://github.com/astral-sh/python-build-standalone",
+  "redistribution": {
+    "reviewed": "2026-12-05",
+    "policy": "Retain Python and bundled library notices, wheel dist-info licenses, and the AlphaGSM GPL-3.0-or-later license and complete matching source. This pack is a separate runtime distributed with the proprietary desktop application.",
+    "sources": [
+      "https://docs.astral.sh/python-build-standalone/distributions/",
+      "https://docs.python.org/3.12/license.html"
+    ]
+  },
+  "targets": {
+    "macos-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
+      "bytes": 25406868,
+      "python": "python/bin/python3",
+      "rustTarget": "aarch64-apple-darwin"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "7ffb7d79b434bfab843c3b7cdc4a9d23a723717735c21503dc3c3bae07a2dc99",
+      "bytes": 44863830,
+      "python": "python/python.exe",
+      "rustTarget": "aarch64-pc-windows-msvc"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566",
+      "bytes": 53297029,
+      "python": "python/bin/python3",
+      "rustTarget": "aarch64-unknown-linux-gnu"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-apple-darwin-install_only.tar.gz",
+      "sha256": "5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e",
+      "bytes": 25125251,
+      "python": "python/bin/python3",
+      "rustTarget": "x86_64-apple-darwin"
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa",
+      "bytes": 47528372,
+      "python": "python/python.exe",
+      "rustTarget": "x86_64-pc-windows-msvc"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55",
+      "bytes": 68214832,
+      "python": "python/bin/python3",
+      "rustTarget": "x86_64-unknown-linux-gnu"
+    }
+  },
+  "wheels": [
+    {
+      "package": "python-crontab",
+      "version": "3.3.0",
+      "filename": "python_crontab-3.3.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/47/42/bb4afa5b088f64092036221843fc989b7db9d9d302494c1f8b024ee78a46/python_crontab-3.3.0-py3-none-any.whl",
+      "sha256": "739a778b1a771379b75654e53fd4df58e5c63a9279a63b5dfe44c0fcc3ee7884"
+    },
+    {
+      "package": "html5lib",
+      "version": "1.1",
+      "filename": "html5lib-1.1-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/6c/dd/a834df6482147d48e225a49515aabc28974ad5a4ca3215c18a882565b028/html5lib-1.1-py2.py3-none-any.whl",
+      "sha256": "0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d"
+    },
+    {
+      "package": "dnspython",
+      "version": "2.7.0",
+      "filename": "dnspython-2.7.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/68/1b/e0a87d256e40e8c888847551b20a017a6b98139178505dc7ffb96f04e954/dnspython-2.7.0-py3-none-any.whl",
+      "sha256": "b4c34b7d10b51bcc3a5071e7b8dee77939f1e878477eeecc965e9835f63c6c86"
+    },
+    {
+      "package": "six",
+      "version": "1.17.0",
+      "filename": "six-1.17.0-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl",
+      "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+    },
+    {
+      "package": "webencodings",
+      "version": "0.5.1",
+      "filename": "webencodings-0.5.1-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/f4/24/2a3e3df732393fed8b3ebf2ec078f05546de641fe1b667ee316ec1dcf3b7/webencodings-0.5.1-py2.py3-none-any.whl",
+      "sha256": "a0af1213f3c2226497a97e2b3aa01a7e4bee4f403f95be16fc9acd2947514a78"
+    }
+  ],
+  "additionalNotices": [
+    {
+      "package": "webencodings",
+      "url": "https://raw.githubusercontent.com/gsnedders/python-webencodings/v0.5.1/LICENSE",
+      "sha256": "f23bae6ada76095610a77137fb92aec7342723900211c5826d54b4c57907ca56",
+      "filename": "webencodings-0.5.1-LICENSE"
+    }
+  ],
+  "cliSource": {
+    "repository": "SectorAlpha/AlphaGSM",
+    "revision": "96655ed1f40632a1e95552fb4652336b63b82889"
+  },
+  "desktopPatches": [
+    {
+      "id": "desktop-preserve-existing-definition-v1",
+      "path": "scripts/runtime-patches/desktop-preserve-existing-definition-v1.json",
+      "sha256": "b1ae013ebf7dabe686d39aeea454e1e4babfab802dd46785b3fcab8dfe42f09b"
+    },
+    {
+      "id": "desktop-terraria-native-platform-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-native-platform-v1.json",
+      "sha256": "883b78ad6f15c3ea2f8fb3d45206d057eb987f47c48668a9d89f495d6a3c311b"
+    },
+    {
+      "id": "desktop-terraria-existing-world-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-existing-world-v1.json",
+      "sha256": "8635dbce4dd5a882261faaad0c5fc0a79f12e4e2f5d5f9213d0c1681aff42792"
+    },
+    {
+      "id": "desktop-portable-zip-v1",
+      "path": "scripts/runtime-patches/desktop-portable-zip-v1.json",
+      "sha256": "6359c3adf880e37d252fa1506b8f1070c42fa29852c00c2ae2762988b0029a89"
+    }
+  ]
+}

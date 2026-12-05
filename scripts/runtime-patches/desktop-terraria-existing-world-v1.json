@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-terraria-existing-world-v1",
+  "path": "src/utils/gamemodules/terraria/common.py",
+  "reason": "Select the configured existing Terraria world on ordinary start and restart. Existing files are never recreated; explicit autocreate remains required for a missing world.",
+  "find": "    if not autocreate or os.path.lexists(os.path.join(server.data[\"dir\"], world)):\n        return []\n",
+  "replace": "    if os.path.lexists(os.path.join(server.data[\"dir\"], world)):\n        return [\"-world\", world]\n    if not autocreate:\n        return []\n"
+}

@@ -1,0 +1,365 @@
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GamesPage } from "./GamesPage";
+import { ServerCreatePage } from "./ServerCreatePage";
+
+afterEach(cleanup);
+
+const {
+  listLocalGameModulesMock,
+  createLocalServerMock,
+  installLocalAlphaGsmMock,
+  refreshMock,
+  environmentState,
+} = vi.hoisted(() => ({
+  listLocalGameModulesMock: vi.fn(),
+  createLocalServerMock: vi.fn(),
+  installLocalAlphaGsmMock: vi.fn(),
+  refreshMock: vi.fn().mockResolvedValue(undefined),
+  environmentState: {
+    supported: true,
+    alphagsmInstalled: true,
+    configAccessible: true,
+    dockerAvailable: true,
+    runtimeBackend: "docker",
+    issues: [],
+    alphagsmRoot: "/workspace/AlphaGSM",
+    systemConfig: {
+      scope: "system",
+      path: "/workspace/AlphaGSM/alphagsm.conf",
+      exists: true,
+      contents: "",
+      readError: null,
+    },
+    userConfig: {
+      scope: "user",
+      path: "/home/user/.alphagsm/alphagsm.conf",
+      exists: true,
+      contents: "",
+      readError: null,
+    },
+    serverDataPath: "/home/user/.alphagsm/conf",
+    servers: [],
+  },
+}));
+
+vi.mock("../local/useLocalEnvironment", () => ({
+  useLocalEnvironment: () => ({
+    status: "ready",
+    environment: environmentState,
+    error: null,
+    refresh: refreshMock,
+  }),
+}));
+
+const inspectLocalSetupMock = vi.hoisted(() => vi.fn());
+const inspectGameRequirementsMock = vi.hoisted(() => vi.fn());
+vi.mock("../setup/gameRequirementsApi", () => ({ inspectLocalGameRequirements: inspectGameRequirementsMock }));
+beforeEach(() => inspectGameRequirementsMock.mockImplementation(async (moduleId: string) => ({ moduleId, requirementsKnown: false, fields: [], unsupportedInputs: [], requiresManualSetup: false, agreement: null, directoryRequiresPort: false })));
+beforeEach(() => inspectLocalSetupMock.mockImplementation(async (moduleId: string) => ({ moduleId, checks: [{ id: "host", state: "ready", message: "Ready" }] })));
+const bridgeHandlers = vi.hoisted(() => new Map<string, (event: { payload: Record<string, unknown> }) => void>());
+vi.mock("../../platform/runtime", () => ({ isTauriRuntime: () => true }));
+vi.mock("../nodes/useSshFleet", () => ({ useSshFleet: () => ({ nodes: [], inventoryByNode: {}, loading: false, error: null }) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, handler: (event: { payload: Record<string, unknown> }) => void) => { bridgeHandlers.set(name, handler); return () => bridgeHandlers.delete(name); } }));
+
+vi.mock("../local/api", () => ({
+  JOB_LINE_EVENT: "job:line", JOB_FINISH_EVENT: "job:finish",
+  createLocalServerStreaming: async (jobId: string, serverId: string, moduleId: string, runSetup: boolean, eulaAccepted?: boolean, setupValues?: Record<string, unknown>) => {
+    const result = await (setupValues && Object.keys(setupValues).length ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues) : eulaAccepted ? createLocalServerMock(serverId, moduleId, runSetup, true) : createLocalServerMock(serverId, moduleId, runSetup));
+    bridgeHandlers.get("job:line")?.({ payload: { jobId, line: result.stdout, stream: "stdout" } });
+    bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: result.exitCode } });
+    return jobId;
+  },
+  listLocalGameModules: listLocalGameModulesMock,
+  createLocalServer: createLocalServerMock,
+  installLocalAlphaGsm: installLocalAlphaGsmMock,
+  inspectLocalSetup: inspectLocalSetupMock,
+}));
+
+describe("ServerCreatePage", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    Object.assign(environmentState, {
+      supported: true,
+      alphagsmInstalled: true,
+      configAccessible: true,
+      dockerAvailable: true,
+      runtimeBackend: "docker",
+      issues: [],
+      alphagsmRoot: "/workspace/AlphaGSM",
+      systemConfig: {
+        scope: "system",
+        path: "/workspace/AlphaGSM/alphagsm.conf",
+        exists: true,
+        contents: "",
+        readError: null,
+      },
+      userConfig: {
+        scope: "user",
+        path: "/home/user/.alphagsm/alphagsm.conf",
+        exists: true,
+        contents: "",
+        readError: null,
+      },
+      serverDataPath: "/home/user/.alphagsm/conf",
+      servers: [],
+    });
+    listLocalGameModulesMock.mockReset();
+    createLocalServerMock.mockReset();
+    installLocalAlphaGsmMock.mockReset();
+    refreshMock.mockClear();
+  });
+
+  it("sends module-declared port and folder choices to download without persisting them", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "terraria.vanilla", displayName: "Terraria", namespace: "terraria", aliases: [], supported: true, disabledReason: null }]);
+    inspectGameRequirementsMock.mockResolvedValue({ moduleId: "terraria.vanilla", requirementsKnown: false, requiresManualSetup: false, directoryRequiresPort: true, agreement: null, unsupportedInputs: ["url"], fields: [
+      { key: "port", label: "Game port", description: "Game listener", valueType: "integer", required: false },
+      { key: "directory", label: "Installation folder", description: "Install location", valueType: "string", required: false },
+    ] });
+    createLocalServerMock.mockResolvedValue({ success: true, exitCode: 0, stdout: "Installed", stderr: "" });
+    render(<MemoryRouter initialEntries={["/servers/create?module=terraria.vanilla"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Game port"), { target: { value: "7788" } });
+    fireEvent.change(screen.getByLabelText("Installation folder"), { target: { value: "/tmp/private-game-folder" } });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday Terraria" } });
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-terraria", "terraria.vanilla", true, false, { port: 7788, directory: "/tmp/private-game-folder" }));
+    expect(JSON.stringify(window.localStorage)).not.toContain("/tmp/private-game-folder");
+    expect(JSON.stringify(window.localStorage)).not.toContain('"port":7788');
+  });
+
+  it("loads modules and creates a server with setup enabled", async () => {
+    listLocalGameModulesMock.mockResolvedValue([
+      {
+        id: "tf2",
+        displayName: "Team Fortress 2",
+        namespace: null,
+        aliases: ["tf"],
+        supported: true,
+        disabledReason: null,
+      },
+      {
+        id: "ark.ascended",
+        displayName: "Ark / Ascended",
+        namespace: "ark",
+        aliases: [],
+        supported: false,
+        disabledReason: "Disabled for testing",
+      },
+    ]);
+    createLocalServerMock.mockResolvedValue({
+      serverId: "tf2-main",
+      moduleId: "tf2",
+      setupRequested: true,
+      success: true,
+      exitCode: 0,
+      commandPreview: "/workspace/AlphaGSM/alphagsm tf2-main create tf2 setup --noask",
+      stdout: "Created server tf2-main\n",
+      stderr: "",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/servers/create"]}>
+        <Routes>
+          <Route path="/servers/create" element={<ServerCreatePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(listLocalGameModulesMock).toHaveBeenCalledTimes(1);
+    });
+
+    const gameArt = screen.getByRole("region", { name: "Team Fortress 2 banner" });
+    expect(gameArt.querySelector("img[src*=tf2-industrial-trainyard]")).toBeTruthy();
+    expect(within(gameArt).getByText("Howei Wang")).toBeInTheDocument();
+    expect(within(gameArt).getByText(/Logo via/i)).toBeInTheDocument();
+    expect(gameArt.querySelector("img[src*=tf2-logo]")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Server name"), {
+      target: { value: "tf2-main" },
+    });
+    fireEvent.change(screen.getByLabelText("Initial banner style"), {
+      target: { value: "teal" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /team fortress 2/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+
+    await waitFor(() => {
+      expect(createLocalServerMock).toHaveBeenCalledWith("tf2-main", "tf2", true);
+    });
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Created server tf2-main", { selector: "pre" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open server/i })).toHaveAttribute(
+      "href",
+      "/servers/tf2-main?source=local",
+    );
+    expect(screen.getByRole("link", { name: "View in activity" })).toHaveAttribute("href", expect.stringContaining("/jobs#activity-"));
+    const overrides = JSON.parse(window.localStorage.getItem("alphagsm.serverFleet.bannerOverrides")!);
+    expect(overrides[JSON.stringify(["local", "tf2-main"])]).toEqual({ kind: "preset", style: "teal" });
+    expect(screen.getByRole("button", { name: /ark \/ ascended/i })).toBeDisabled();
+  });
+
+  it("shows initials and placeholder art when a module has no official logo", async () => {
+    listLocalGameModulesMock.mockResolvedValue([
+      {
+        id: "ops.placeholder",
+        displayName: "Ops Sandbox",
+        namespace: null,
+        aliases: [],
+        supported: true,
+        disabledReason: null,
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={["/servers/create"]}>
+        <Routes>
+          <Route path="/servers/create" element={<ServerCreatePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(listLocalGameModulesMock).toHaveBeenCalledTimes(1);
+    });
+
+    const banner = screen.getByRole("region", { name: /ops sandbox banner/i });
+    expect(banner.querySelector("img")).toBeNull();
+    expect(within(banner).getByText("OS", { selector: ".games-lettermark" })).toBeInTheDocument();
+    expect(within(banner).getByRole("heading", { name: "Ops Sandbox" })).toBeInTheDocument();
+    expect(screen.queryByText(/Logo via/i)).not.toBeInTheDocument();
+  });
+
+  it("finds native modules by their game titles and preserves the destination's raw IDs and support flags", async () => {
+    const modules = [
+      { id: "teamfortress2", displayName: "Teamfortress2", supported: true },
+      { id: "counterstrike2", displayName: "Counterstrike2", supported: true },
+      { id: "l4d2server", displayName: "L4d2", supported: false },
+    ];
+    listLocalGameModulesMock.mockResolvedValue(modules.map((item) => ({ ...item, namespace: null, aliases: [], disabledReason: null })));
+    render(<MemoryRouter initialEntries={["/games?q=Team+Fortress"]}><GamesPage /></MemoryRouter>);
+    expect(await screen.findByRole("link", { name: "Team Fortress 2" })).toHaveAttribute("href", "/servers/create?module=teamfortress2");
+    const search = screen.getByRole("searchbox", { name: "Search games" });
+    fireEvent.change(search, { target: { value: "Counter-Strike" } });
+    expect(screen.getByRole("link", { name: "Counter-Strike 2" })).toHaveAttribute("href", "/servers/create?module=counterstrike2");
+    fireEvent.change(search, { target: { value: "Left 4 Dead" } });
+    expect(screen.getByText("Left 4 Dead 2")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Left 4 Dead 2" })).toBeNull();
+  });
+
+  it("keeps the real game catalog when Docker is missing and leads the operator to setup", async () => {
+    Object.assign(environmentState, { runtimeBackend: "docker", dockerAvailable: false });
+    listLocalGameModulesMock.mockResolvedValue([
+      { id: "fixture.game", displayName: "The Fixture Game", aliases: [], namespace: null, supported: true, disabledReason: null },
+    ]);
+    render(<MemoryRouter initialEntries={["/games"]}><GamesPage /></MemoryRouter>);
+    expect(await screen.findByRole("link", { name: "The Fixture Game" })).toHaveAttribute("href", "/setup?game=fixture.game");
+    expect(screen.getByText(/uses Docker/i)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Team Fortress 2" })).not.toBeInTheDocument();
+  });
+
+  it("blocks a Docker-dependent download, including submit events, and supports explicit registration", async () => {
+    Object.assign(environmentState, { runtimeBackend: "docker", dockerAvailable: false });
+    listLocalGameModulesMock.mockResolvedValue([
+      { id: "tf2", displayName: "Team Fortress 2", aliases: [], namespace: null, supported: true, disabledReason: null },
+    ]);
+    createLocalServerMock.mockResolvedValue({ stdout: "Registered", exitCode: 0 });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Team Fortress 2" });
+    const download = screen.getByRole("button", { name: "Download & set up" });
+    expect(download).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Set up this computer" })).toHaveAttribute("href", "/setup?game=tf2");
+    fireEvent.submit(download.closest("form")!);
+    expect(createLocalServerMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Advanced options"));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Register only" }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("tf2", "tf2", false));
+  });
+
+  it("blocks local create and catalog access in an unsupported environment", () => {
+    Object.assign(environmentState, { supported: false });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    const download = screen.getByRole("button", { name: "Download & set up" });
+    fireEvent.submit(download.closest("form")!);
+    expect(download).toBeDisabled();
+    expect(listLocalGameModulesMock).not.toHaveBeenCalled();
+    expect(createLocalServerMock).not.toHaveBeenCalled();
+  });
+
+  it("sends a missing local installation to guided setup with the selected game", () => {
+    Object.assign(environmentState, { alphagsmInstalled: false, alphagsmRoot: null });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+
+    expect(screen.getByRole("link", { name: "Set up this computer" })).toHaveAttribute("href", "/setup?game=tf2");
+    expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
+    expect(listLocalGameModulesMock).not.toHaveBeenCalled();
+    expect(installLocalAlphaGsmMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("guided setup choices", () => {
+  beforeEach(() => { Object.assign(environmentState, { supported: true, alphagsmInstalled: true, configAccessible: true, dockerAvailable: true, runtimeBackend: "docker", issues: [], servers: [] }); });
+  it("restores a friendly name and stable technical ID after leaving the review", async () => {
+    localStorage.clear();
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", aliases: [], namespace: null, supported: true, disabledReason: null }]);
+    const first = render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Team Fortress 2" });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    expect(screen.getByLabelText("Instance ID")).toHaveValue("friday-night");
+    first.unmount();
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByLabelText("Server name")).toHaveValue("Friday night"));
+    expect(screen.getByLabelText("Instance ID")).toHaveValue("friday-night");
+    expect(screen.getByRole("navigation", { name: "Game setup progress" })).toHaveTextContent("Start & join");
+  });
+  it("does not create on an old destination after leaving during the readiness check", async () => {
+    localStorage.clear();
+    let finish!: (report: unknown) => void;
+    inspectLocalSetupMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", aliases: [], namespace: null, supported: true, disabledReason: null }]);
+    createLocalServerMock.mockClear();
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}>
+      <Link to="/servers/create?target=ssh&nodeId=deleted&module=tf2">Change computer</Link><ServerCreatePage />
+    </MemoryRouter>);
+    await screen.findByRole("heading", { name: "Team Fortress 2" });
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Checking computer..." })).toBeDisabled());
+    fireEvent.click(screen.getByRole("link", { name: "Change computer" }));
+    await act(async () => finish({ moduleId: "tf2", checks: [{ id: "host", state: "ready", message: "Ready" }] }));
+    expect(createLocalServerMock).not.toHaveBeenCalled();
+  });
+  it("requires a fresh explicit Minecraft agreement without saving acceptance", async () => {
+    localStorage.clear();
+    listLocalGameModulesMock.mockResolvedValue([{ id: "minecraft.vanilla", displayName: "Minecraft / Vanilla", aliases: [], namespace: "minecraft", supported: true, disabledReason: null }]);
+    createLocalServerMock.mockClear();
+    createLocalServerMock.mockResolvedValue({ stdout: "Installed", exitCode: 0 });
+    render(<MemoryRouter initialEntries={["/servers/create?module=minecraft.vanilla"]}><ServerCreatePage /></MemoryRouter>);
+    await screen.findByRole("checkbox", { name: "I have read and accept the Minecraft EULA." });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "minecraft.vanilla", true, true));
+    expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).not.toContain("eula");
+  });
+  it("submits the exact machine ID for a unique reported alias, only once", async () => {
+    localStorage.clear();
+    listLocalGameModulesMock.mockResolvedValue([{ id: "machine.tf2", displayName: "Team Fortress 2", aliases: ["tf2"], namespace: null, supported: true, disabledReason: null }]);
+    createLocalServerMock.mockClear();
+    createLocalServerMock.mockResolvedValue({ stdout: "Installed", exitCode: 0 });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Team Fortress 2" });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    fireEvent.click(screen.getByRole("button", { name: /Download & set up|Checking computer/ }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "machine.tf2", true));
+    expect(createLocalServerMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+vi.mock("../setup/deviceState", () => ({ queueDeviceState: vi.fn(), persistDeviceState: vi.fn(async () => undefined) }));

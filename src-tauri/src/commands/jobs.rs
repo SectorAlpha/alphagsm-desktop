@@ -1,0 +1,250 @@
+use crate::alphagsm::actions::{
+    run_server_command, LocalServerCommandResult, MirroredServerCommand,
+};
+use crate::alphagsm::console::resolve_alphagsm_executable;
+use crate::alphagsm::discovery::DiscoveryContext;
+use crate::alphagsm::runner::{RunnerFinishEvent, RunnerLineEvent};
+use serde::Serialize;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use tauri::Emitter;
+
+pub const JOB_LINE_EVENT: &str = "job:line";
+pub const JOB_FINISH_EVENT: &str = "job:finish";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobCommandResult {
+    pub job_id: String,
+    pub server_id: String,
+    pub command: String,
+    pub result: LocalServerCommandResult,
+}
+
+/// Run a server command and return the result tagged with a job ID.
+/// This is the primary entry point for tracked job execution.
+#[tauri::command]
+pub fn run_local_server_job(
+    job_id: String,
+    server_id: String,
+    command: String,
+) -> Result<JobCommandResult, String> {
+    let result = run_server_command(&server_id, &command, None, None)?;
+    Ok(JobCommandResult {
+        job_id,
+        server_id,
+        command,
+        result,
+    })
+}
+
+/// Shared helper: spawn an alphagsm process and stream its output as Tauri events.
+/// Emits `job:line` for each stdout/stderr line and `job:finish` when the process exits.
+/// Returns immediately; the process runs on background threads.
+pub(crate) fn spawn_streaming_process(
+    app: tauri::AppHandle,
+    job_id: String,
+    executable: PathBuf,
+    args: Vec<String>,
+    held_lock: Option<std::fs::File>,
+) -> Result<(), String> {
+    let server_id = args.first().cloned().unwrap_or_default();
+    spawn_streaming_process_for_target(app, job_id, executable, args, held_lock, &server_id)
+}
+
+pub(crate) fn spawn_streaming_process_for_target(
+    app: tauri::AppHandle,
+    job_id: String,
+    executable: PathBuf,
+    args: Vec<String>,
+    held_lock: Option<std::fs::File>,
+    server_id: &str,
+) -> Result<(), String> {
+    let operation_lock = match held_lock {
+        Some(lock) => lock,
+        None => {
+            let context = DiscoveryContext::from_system().map_err(|e| e.to_string())?;
+            crate::alphagsm::operation_lock::lock_server_operation(&context, server_id)?
+        }
+    };
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    super::job_state::start(&job_id, Some(format!("server:{server_id}")))?;
+    let mut command = Command::new(&executable);
+    crate::alphagsm::runtime_paths::configure_background_command(&mut command);
+    crate::alphagsm::windows_docker::configure_docker_path(&mut command, &context);
+    let child_result = command.args(&args)
+        .stdin(Stdio::from(operation_lock))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child_result {
+        Ok(child) => child,
+        Err(error) => {
+            super::job_state::finish(&job_id, Some(1));
+            return Err(format!("Failed to start the server operation: {error}"));
+        }
+    };
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let jid = job_id.clone();
+
+    std::thread::spawn(move || {
+        let app_stdout = app.clone();
+        let jid_stdout = jid.clone();
+        let stdout_thread = stdout_pipe.map(|pipe| {
+            let reader = BufReader::new(pipe);
+            std::thread::spawn(move || {
+                for line in reader.lines().map_while(|r| r.ok()) {
+                    super::job_state::line(&jid_stdout, line.clone());
+                    let _ = app_stdout.emit(
+                        JOB_LINE_EVENT,
+                        RunnerLineEvent {
+                            job_id: jid_stdout.clone(),
+                            line,
+                            stream: "stdout".to_string(),
+                        },
+                    );
+                }
+            })
+        });
+
+        let app_stderr = app.clone();
+        let jid_stderr = jid.clone();
+        let stderr_thread = stderr_pipe.map(|pipe| {
+            let reader = BufReader::new(pipe);
+            std::thread::spawn(move || {
+                for line in reader.lines().map_while(|r| r.ok()) {
+                    super::job_state::line(&jid_stderr, line.clone());
+                    let _ = app_stderr.emit(
+                        JOB_LINE_EVENT,
+                        RunnerLineEvent {
+                            job_id: jid_stderr.clone(),
+                            line,
+                            stream: "stderr".to_string(),
+                        },
+                    );
+                }
+            })
+        });
+
+        if let Some(t) = stdout_thread {
+            let _ = t.join();
+        }
+        if let Some(t) = stderr_thread {
+            let _ = t.join();
+        }
+
+        let exit_code = child.wait().ok().and_then(|status| status.code());
+        super::job_state::finish(&jid, exit_code);
+        let _ = app.emit(
+            JOB_FINISH_EVENT,
+            RunnerFinishEvent {
+                job_id: jid,
+                exit_code,
+            },
+        );
+    });
+
+    Ok(())
+}
+
+/// Stream a mirrored server command (start, stop, restart, backup, restore, etc.) as live job events.
+/// The frontend must listen for `job:line` and `job:finish` events filtered by `jobId`.
+#[tauri::command]
+pub fn run_local_server_job_streaming(
+    job_id: String,
+    server_id: String,
+    command: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let cmd_variant = MirroredServerCommand::parse(&command)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let executable = resolve_alphagsm_executable(&context).ok_or_else(|| {
+        "AlphaGSM executable could not be resolved for streaming job.".to_string()
+    })?;
+    let args = vec![server_id, cmd_variant.as_str().to_string()];
+    spawn_streaming_process(app, job_id.clone(), executable, args, None)?;
+    Ok(job_id)
+}
+
+/// Stream a server create (+optional setup) command as live job events.
+#[tauri::command]
+pub async fn create_local_server_streaming(
+    job_id: String,
+    server_id: String,
+    module_id: String,
+    run_setup: bool,
+    eula_accepted: Option<bool>,
+    setup_values: Option<crate::alphagsm::game_requirements::GameSetupValues>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let held_lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
+    crate::alphagsm::setup_checks::validate_local_create_target(&context, &server_id, &module_id, run_setup)?;
+    let executable = resolve_alphagsm_executable(&context).ok_or_else(|| {
+        "AlphaGSM executable could not be resolved for streaming create.".to_string()
+    })?;
+    let accepted = minecraft_eula_args(&module_id, run_setup, eula_accepted.unwrap_or(false))?;
+    let setup_args = if run_setup {
+        crate::alphagsm::game_requirements::local_game_setup_args(&context, &module_id, setup_values)?
+    } else { vec![] };
+    let mut args = vec![server_id, "create".to_string(), module_id];
+    if run_setup {
+        args.push("setup".to_string());
+        args.push("--noask".to_string());
+        args.extend(accepted);
+        args.extend(setup_args);
+    }
+    spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock))?;
+    Ok(job_id)
+    }).await.map_err(|error| error.to_string())?
+}
+
+/// Retry only setup on a registered local instance.
+#[tauri::command]
+pub async fn setup_local_server_streaming(
+    job_id: String, server_id: String, eula_accepted: Option<bool>,
+    setup_values: Option<crate::alphagsm::game_requirements::GameSetupValues>, app: tauri::AppHandle,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+        let held_lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
+        let environment = crate::alphagsm::discovery::discover_local_environment_with_context(&context)
+            .map_err(|error| error.to_string())?;
+        let server = environment.servers.iter().find(|entry| entry.id == server_id)
+            .ok_or("This server is no longer registered. Refresh your library.")?;
+        let details = crate::alphagsm::server_details::read_server_details(std::path::Path::new(&server.path))
+            .map_err(|error| error.to_string())?;
+        let module = details.module.as_deref().ok_or("The server's game could not be identified.")?;
+        crate::alphagsm::setup_checks::assert_local_setup_ready(&context, module, true)?;
+        let executable = resolve_alphagsm_executable(&context).ok_or("Server software is unavailable.")?;
+        let mut args = vec![server_id, "setup".into(), "--noask".into()];
+        args.extend(minecraft_eula_args(module, true, eula_accepted.unwrap_or(false))?);
+        args.extend(crate::alphagsm::game_requirements::local_game_setup_args(&context, module, setup_values)?);
+        spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock))?;
+        Ok(job_id)
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn minecraft_eula_args(module: &str, setup: bool, accepted: bool) -> Result<Vec<String>, String> {
+    let needs_acceptance = matches!(module, "minecraft.vanilla" | "minecraft.paper");
+    if setup && needs_acceptance && !accepted {
+        return Err("Review the Minecraft EULA and confirm acceptance before downloading this server.".into());
+    }
+    Ok(if setup && needs_acceptance && accepted { vec!["--eula".into()] } else { vec![] })
+}
+
+#[cfg(test)]
+mod guided_job_tests {
+    use super::minecraft_eula_args;
+    #[test]
+    fn agreements_require_explicit_acceptance_and_stay_scoped_to_the_game() {
+        assert!(minecraft_eula_args("minecraft.vanilla", true, false).is_err());
+        assert_eq!(minecraft_eula_args("minecraft.vanilla", true, true).unwrap(), vec!["--eula"]);
+        assert!(minecraft_eula_args("teamfortress2", true, true).unwrap().is_empty());
+        assert!(minecraft_eula_args("minecraft.vanilla", false, false).unwrap().is_empty());
+    }
+}

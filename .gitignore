@@ -1,0 +1,18 @@
+node_modules
+dist
+coverage
+.vite
+*.log
+__pycache__/
+*.py[cod]
+
+# Local design and agent working documents are not project source.
+/docs/superpowers/
+/runtime-pack/
+
+src-tauri/target
+
+# Generated native private runtime artifacts; rebuilt from pinned sources in CI.
+src-tauri/resources/runtime-packs/*.zip
+src-tauri/resources/runtime-packs/manifest.json
+src-tauri/resources/runtime-packs/SOURCE-ONLY-TEST.txt
