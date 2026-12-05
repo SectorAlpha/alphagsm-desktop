@@ -1,0 +1,218 @@
+"""Remote provisioning contract tests; all source/CLI/files are temporary fixtures."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[2]
+HELPER = REPO / "src-tauri/src/alphagsm/ssh_provision_helper.py"
+RUNTIME = REPO / "src-tauri/resources/runtime/AlphaGSM"
+
+
+class ProvisionHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.root = self.home / "source"
+        self.src = self.root / "src"
+        (self.src / "server").mkdir(parents=True)
+        (self.src / "utils/settings").mkdir(parents=True)
+        (self.src / "gamemodules").mkdir()
+        for relative in ["server/module_catalog.py", "utils/platform_info.py", "utils/settings/__init__.py", "utils/settings/_settings.py"]:
+            shutil.copyfile(RUNTIME / "src" / relative, self.src / relative)
+        (self.src / "server/__init__.py").write_text("raise RuntimeError('server imported')\n")
+        (self.src / "core").mkdir()
+        (self.src / "core/__init__.py").write_text("raise RuntimeError('core imported')\n")
+        for name in ["tf2", "rust"]:
+            (self.src / "gamemodules" / (name + ".py")).write_text("raise RuntimeError('game imported')\n")
+        (self.src / "gamemodules/teamfortress2.py").write_text("ALIAS_TARGET = 'tf2'\n")
+        (self.src / "server/module_aliases.json").write_text(json.dumps({"aliases": {"teamfortress2": "tf2"}, "namespace_defaults": {}}))
+        self.config = self.root / "alphagsm.conf"
+        self.config.write_text(f"[core]\nalphagsm_path={self.home / '.alphagsm'}\nuserconf={self.home / 'user'}\n[server]\n")
+        self.data = self.home / ".alphagsm/conf"
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        self.cli = self.root / "alphagsm"
+        self.cli.write_text("""#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'src'))
+from utils.settings import settings
+d = pathlib.Path(os.path.expanduser(settings.user.getsection('server').get('datapath', os.path.join(settings.user.getsection('core').get('alphagsm_path', '~/.alphagsm'), 'conf'))))
+with open(os.environ['CALLS'], 'a') as calls: calls.write(json.dumps(sys.argv[1:]) + '\\n')
+sid, action, *rest = sys.argv[1:]
+if action == 'create':
+    print('registering fixture server', flush=True)
+    time.sleep(float(os.environ.get('CREATE_DELAY', '0')))
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (sid + '.json')).write_text(json.dumps({'module': rest[0], 'marker': 'original'}))
+if action == 'setup' or 'setup' in rest:
+    print('fixture setup output', flush=True)
+    print('fixture setup diagnostic', file=sys.stderr, flush=True)
+    sys.exit(int(os.environ.get('SETUP_EXIT', '0')))
+""")
+        self.cli.chmod(0o700)
+        (self.bin / "alphagsm").symlink_to(self.cli)
+        self.calls = self.home / "calls"
+        self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "CALLS": str(self.calls)}
+        self.env.pop("ALPHAGSM_CONFIG_LOCATION", None)
+        self.env.pop("ALPHAGSM_USERCONFIG_LOCATION", None)
+
+    def argv(self, mode="catalog", sid="", module="", setup=False, data=None, binary="alphagsm"):
+        return [sys.executable, "-u", str(HELPER), mode, binary, data or ".alphagsm/conf", sid, module, "true" if setup else "false"]
+
+    def run_helper(self, *args, **kwargs):
+        return subprocess.run(self.argv(*args, **kwargs), cwd=self.home, env=self.env, text=True, capture_output=True, timeout=10)
+
+    def assert_failure(self, result, phrase):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(phrase, result.stderr)
+
+    def test_catalog_resolves_path_symlink_without_cli_or_game_imports(self):
+        (self.root / "disabled_servers.conf").write_text("rust\tTemporarily disabled\n")
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [
+            {"id": "rust", "displayName": "Rust", "namespace": None, "aliases": [], "supported": False, "disabledReason": "Temporarily disabled"},
+            {"id": "tf2", "displayName": "Tf2", "namespace": None, "aliases": ["teamfortress2"], "supported": True, "disabledReason": None},
+        ])
+        self.assertFalse(self.calls.exists())
+
+    def test_create_and_setup_uses_only_allowlisted_cli_arguments(self):
+        result = self.run_helper("create", "new-01", "tf2", True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.calls.read_text()), ["new-01", "create", "tf2", "setup", "--noask"])
+        self.assertIn("registering fixture server", result.stdout)
+        self.assertIn("fixture setup diagnostic", result.stderr)
+
+    def test_catalog_and_failed_config_checks_do_not_write_source_bytecode(self):
+        self.assertEqual(self.run_helper().returncode, 0)
+        self.assert_failure(self.run_helper("create", "new-01", "tf2", data="wrong"), "data path does not match")
+        self.assertEqual(list(self.src.rglob("__pycache__")), [])
+
+    def test_config_layering_environment_and_relative_paths_match_cli(self):
+        self.config.write_text("[core]\nalphagsm_path = wrong-system\n[server]\n")
+        user = self.home / "override.conf"
+        user.write_text("[server]\ndatapath = relative-data\n")
+        self.env["ALPHAGSM_USERCONFIG_LOCATION"] = str(user)
+        result = self.run_helper("create", "overlay-01", "tf2", data="relative-data")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / "relative-data/overlay-01.json").exists())
+        alternate = self.home / "system.conf"
+        alternate.write_text(f"[core]\nalphagsm_path = {self.home / 'alternate'}\n")
+        self.env["ALPHAGSM_CONFIG_LOCATION"] = str(alternate)
+        self.env["ALPHAGSM_USERCONFIG_LOCATION"] = str(self.home / "missing-user.conf")
+        result = self.run_helper("create", "overlay-02", "tf2", data=str(self.home / "alternate/conf"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_data_path_mismatch_fails_before_any_mutation(self):
+        result = self.run_helper("create", "new-01", "tf2", data="somewhere-else")
+        self.assert_failure(result, "data path does not match")
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_missing_or_malformed_configuration_is_not_disclosed_or_used(self):
+        self.config.unlink()
+        self.assert_failure(self.run_helper("create", "new-01", "tf2"), "configuration")
+        self.config.write_text("[core]\n")
+        user = self.home / "bad-user.conf"
+        user.write_text("SECRET_NOT_TO_LEAK\n")
+        self.env["ALPHAGSM_USERCONFIG_LOCATION"] = str(user)
+        result = self.run_helper("create", "new-01", "tf2")
+        self.assert_failure(result, "configuration")
+        self.assertNotIn("SECRET_NOT_TO_LEAK", result.stdout + result.stderr)
+        self.assertFalse(self.calls.exists())
+
+    def test_frozen_or_missing_source_reports_explicit_unsupported_error(self):
+        (self.src / "server/module_catalog.py").unlink()
+        result = self.run_helper()
+        self.assert_failure(result, "source-backed AlphaGSM")
+        self.assertFalse(self.calls.exists())
+
+    def test_invalid_ids_are_rejected_before_source_lookup(self):
+        for sid in ["", ".", "..", "../x", "-x", "12", "all", "self-update", "START", "x\n", "a/b", "bad id"]:
+            with self.subTest(sid=sid):
+                self.assert_failure(self.run_helper("create", sid, "tf2", binary="missing"), "Server id")
+        for module in ["", "..", "../x", "-x", "12", "setup", "x\n"]:
+            with self.subTest(module=module):
+                self.assert_failure(self.run_helper("create", "new-01", module, binary="missing"), "Module id")
+
+    def test_create_rejects_alias_unknown_and_disabled_modules(self):
+        (self.root / "disabled_servers.conf").write_text("rust\tDisabled\n")
+        for module in ["teamfortress2", "unknown", "rust"]:
+            with self.subTest(module=module):
+                self.assert_failure(self.run_helper("create", "new-01", module), "supported canonical module")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.data.exists())
+
+    def test_server_secret_suffix_cannot_collide_with_another_servers_store(self):
+        self.data.mkdir(parents=True)
+        original = self.data / "game.json"
+        original.write_text("preserve original definition")
+        for sid in ["game.secrets", "game.SECRETS", "game.SeCrEtS"]:
+            for mode in ["create", "setup"]:
+                with self.subTest(sid=sid, mode=mode):
+                    result = self.run_helper(mode, sid, "tf2" if mode == "create" else "")
+                    self.assert_failure(result, "Server id")
+                    self.assertEqual(list(self.data.iterdir()), [original])
+                    self.assertEqual(original.read_text(), "preserve original definition")
+                    self.assertFalse(self.calls.exists())
+        result = self.run_helper("create", "game.foo", "tf2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.data / "game.foo.json").is_file())
+
+    def test_duplicate_dangling_definition_or_orphan_secrets_never_overwrite(self):
+        self.data.mkdir(parents=True)
+        for suffix in [".json", ".secrets.json"]:
+            for dangling in [False, True]:
+                with self.subTest(suffix=suffix, dangling=dangling):
+                    path = self.data / ("existing" + suffix)
+                    if dangling:
+                        path.symlink_to(self.home / "nonexistent")
+                    else:
+                        path.write_text("preserve")
+                    try:
+                        self.assert_failure(self.run_helper("create", "existing", "tf2"), "already exists")
+                        self.assertFalse(self.calls.exists())
+                        if not dangling:
+                            self.assertEqual(path.read_text(), "preserve")
+                    finally:
+                        path.unlink()
+
+    def test_overlapping_creates_register_exactly_once(self):
+        self.env["CREATE_DELAY"] = "0.3"
+        first = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        second = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first.communicate(timeout=10)
+        second.communicate(timeout=10)
+        self.assertEqual(sorted([first.returncode, second.returncode]), [0, 1])
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
+    def test_failed_create_setup_retains_registration_and_retry_only_runs_setup(self):
+        self.env["SETUP_EXIT"] = "7"
+        result = self.run_helper("create", "retry-01", "tf2", True)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        definition = self.data / "retry-01.json"
+        original = definition.read_bytes()
+        self.env["SETUP_EXIT"] = "0"
+        result = self.run_helper("setup", "retry-01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(definition.read_bytes(), original)
+        self.assertEqual([json.loads(line) for line in self.calls.read_text().splitlines()], [["retry-01", "create", "tf2", "setup", "--noask"], ["retry-01", "setup", "--noask"]])
+
+    def test_setup_requires_existing_regular_definition_and_matching_data_path(self):
+        self.assert_failure(self.run_helper("setup", "missing"), "existing server definition")
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "existing.json").write_text("preserve")
+        self.assert_failure(self.run_helper("setup", "existing", data="wrong"), "data path does not match")
+        self.assertFalse(self.calls.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

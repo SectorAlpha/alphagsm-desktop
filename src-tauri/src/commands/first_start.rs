@@ -15,6 +15,7 @@ pub async fn start_local_world_streaming(job_id: String, server_id: String, opti
         let context = DiscoveryContext::from_system().map_err(|_| "The computer could not be inspected.")?;
         let lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
         let report = inspect_with_context(&context, &server_id)?;
+        if report.legacy_world_detected { return Err(report.message); }
         if !report.can_create_world {
             return Err("This server does not need guided world creation. Use Start to open an existing world.".into());
         }

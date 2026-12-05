@@ -15,6 +15,7 @@ pub struct FirstStartReport {
     pub message: String,
     pub world_name: Option<String>,
     pub world_size: Option<u8>,
+    pub legacy_world_detected: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -30,7 +31,7 @@ impl WorldSetupOptions {
 }
 
 fn world_report(server_id: &str, data: &Value, supported: bool) -> FirstStartReport {
-    let mut report = FirstStartReport { server_id: server_id.into(), can_create_world: false, world_state: "unknown".into(), message: "Use Start to open this server. A guided first-world action is unavailable.".into(), world_name: None, world_size: None };
+    let mut report = FirstStartReport { server_id: server_id.into(), can_create_world: false, world_state: "unknown".into(), message: "Use Start to open this server. A guided first-world action is unavailable.".into(), world_name: None, world_size: None, legacy_world_detected: false };
     if !supported { return report; }
     report.world_name = data.get("worldname").and_then(Value::as_str).filter(|name| name.chars().count() <= 80 && !name.chars().any(char::is_control)).map(str::to_string);
     report.world_size = data.get("worldsize").and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok())).filter(|size| (1..=3).contains(size)).map(|size| size as u8);
@@ -45,6 +46,17 @@ fn world_report(server_id: &str, data: &Value, supported: bool) -> FirstStartRep
     match std::fs::symlink_metadata(worlds.join(world)) {
         Ok(_) => { report.world_state = "present".into(); report.message = "This world already exists. Use Start to open it.".into(); }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(executable) = data.get("exe_name").and_then(Value::as_str) {
+                let relative = Path::new(executable);
+                if !relative.is_absolute() && !executable.contains(':') && relative.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+                    let legacy = directory.join(relative.parent().unwrap_or_else(|| Path::new(""))).join("Worlds").join(world);
+                    if legacy != worlds.join(world) && std::fs::symlink_metadata(legacy).is_ok() {
+                        report.legacy_world_detected = true;
+                        report.message = "An existing world was found beside the game executable. Its location needs review before this guide can create or start a world.".into();
+                        return report;
+                    }
+                }
+            }
             report.can_create_world = true; report.world_state = "missing".into();
             report.message = "Create this server's first world, then start it. Existing worlds are preserved.".into();
         }
@@ -113,6 +125,20 @@ mod tests {
             assert!(!report.can_create_world);
             assert_eq!(report.world_state, "unknown");
         }
+    }
+    #[test]
+    fn legacy_executable_relative_world_blocks_duplicate_generation() {
+        let root = std::env::temp_dir().join(format!("alphagsm-legacy-world-{}", std::process::id()));
+        let legacy = root.join("Linux/Worlds/Friday.wld");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "preserved world").unwrap();
+        let report = world_report("friday", &serde_json::json!({"dir":root,"world":"Friday.wld","exe_name":"Linux/TerrariaServer.bin.x86_64"}), true);
+        assert!(!report.can_create_world);
+        assert!(report.legacy_world_detected);
+        assert_eq!(report.world_state, "unknown");
+        assert_eq!(std::fs::read_to_string(legacy).unwrap(), "preserved world");
+        assert!(!root.join("Worlds/Friday.wld").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn world_options_accept_only_a_bounded_name_and_native_size() {

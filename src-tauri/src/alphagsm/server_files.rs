@@ -1,10 +1,11 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use zip::read::ZipArchive;
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions as FileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -127,8 +128,12 @@ pub fn extract_server_archive(
     let archive_file = fs::File::open(&canonical_archive_path)?;
     let mut archive = ZipArchive::new(archive_file).map_err(zip_error)?;
 
+    let mut planned = Vec::new();
+    let mut planned_paths = HashMap::new();
+    // Validate every destination before creating any extracted files. A
+    // later entry must not follow an existing game-folder link outside root.
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(zip_error)?;
+        let entry = archive.by_index(index).map_err(zip_error)?;
         let enclosed_name = entry.enclosed_name().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -142,26 +147,50 @@ pub fn extract_server_archive(
         }
 
         let target_path = canonical_destination_root.join(&normalized_entry_path);
-        if target_path.exists() {
+        ensure_archive_target(&canonical_root, &target_path)?;
+        if planned_paths
+            .insert(normalized_entry_path.clone(), entry.is_dir())
+            .is_some()
+        {
             return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!(
-                    "Archive extraction would overwrite {}.",
-                    to_display_path(&relative_destination_root.join(&normalized_entry_path))
-                ),
+                io::ErrorKind::InvalidData,
+                "Archive contains a duplicate extraction path.",
             ));
         }
+        planned.push((index, normalized_entry_path, entry.is_dir()));
+    }
 
-        if entry.name().ends_with('/') {
+    for (_, relative_path, _) in &planned {
+        for parent in relative_path.ancestors().skip(1) {
+            if planned_paths.get(parent) == Some(&false) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Archive file conflicts with an extraction directory.",
+                ));
+            }
+        }
+    }
+
+    for (index, relative_path, is_directory) in planned {
+        let target_path = canonical_destination_root.join(relative_path);
+        // Recheck filesystem state immediately before each creation as well.
+        ensure_archive_target(&canonical_root, &target_path)?;
+        if is_directory {
             fs::create_dir_all(&target_path)?;
+            ensure_canonical_within_root(&canonical_root, &target_path)?;
             continue;
         }
 
         if let Some(parent) = target_path.parent() {
             fs::create_dir_all(parent)?;
+            ensure_canonical_within_root(&canonical_root, parent)?;
         }
 
-        let mut output = fs::File::create(&target_path)?;
+        let mut entry = archive.by_index(index).map_err(zip_error)?;
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target_path)?;
         io::copy(&mut entry, &mut output)?;
     }
 
@@ -181,6 +210,40 @@ pub fn extract_server_archive(
             destination_label
         ),
     })
+}
+
+fn ensure_archive_target(canonical_root: &Path, target: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(target) {
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Archive extraction would overwrite an existing path.",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut ancestor = target.parent();
+    while let Some(path) = ancestor {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => {
+                ensure_canonical_within_root(canonical_root, path)?;
+                if !metadata.is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Archive extraction requires an existing directory inside the server root.",
+                    ));
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ancestor = path.parent(),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "Archive extraction destination could not be verified.",
+    ))
 }
 
 pub fn move_server_path(
@@ -768,6 +831,33 @@ mod tests {
         update_server_file, upload_server_file,
     };
     use std::fs;
+
+    #[test]
+    #[cfg(unix)]
+    fn extraction_rejects_existing_link_parents_before_writing_any_entry() {
+        use std::io::Write;
+        use std::os::unix::fs::symlink;
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let temporary = std::env::temp_dir().join(format!("alphagsm-extract-link-{}-{unique}", std::process::id()));
+        let root = temporary.join("server");
+        let outside = temporary.join("other-server");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("sentinel.txt"), "keep this server unchanged").unwrap();
+        symlink(&outside, root.join("linked-folder")).unwrap();
+        let mut archive = zip::ZipWriter::new(fs::File::create(root.join("files.zip")).unwrap());
+        archive.start_file("safe.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"safe entry before the unsafe one").unwrap();
+        archive.start_file("linked-folder/escaped.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"must not leave the selected server").unwrap();
+        archive.finish().unwrap();
+
+        assert!(extract_server_archive(&root, "files.zip", None).is_err());
+        assert!(!root.join("safe.txt").exists());
+        assert!(!outside.join("escaped.txt").exists());
+        assert_eq!(fs::read_to_string(outside.join("sentinel.txt")).unwrap(), "keep this server unchanged");
+        fs::remove_dir_all(temporary).unwrap();
+    }
 
     #[test]
     fn lists_nested_server_files_without_escaping_root() {

@@ -76,10 +76,11 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
     finally { if (isCurrent()) { if (!accepted) pending.current = false; setLaunching(false); setCheckedId(captured); } }
   }
   return <>
-    <button type="button" className="action-button" disabled={disabled || busy || checkedId !== serverId}
+    <button type="button" className="action-button" disabled={disabled || busy || checkedId !== serverId || current?.legacyWorldDetected}
       onClick={() => { if (current?.canCreateWorld) begin(); else onStart?.(); }}>
       {busy ? "Creating world…" : current?.canCreateWorld ? "Set up world" : "Start"}
     </button>
+    {current?.legacyWorldDetected && <p role="status" className="panel-copy first-world-warning">{current.message}</p>}
     {open && <dialog ref={dialog} className="first-world-dialog" aria-labelledby="first-world-title" onCancel={() => setPhase(null)}>
       <div className="page-stack">
         <p className="eyebrow">{serverName || serverId} · First world</p>

@@ -299,7 +299,8 @@ fn extract_pack(archive: &Path, staging: &Path, pack: &RuntimePack) -> Result<()
     let mut unpacked = 0u64;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
-        let name = entry.name().trim_end_matches('/');
+        let entry_name = entry.name().map_err(|error| error.to_string())?;
+        let name = entry_name.trim_end_matches('/');
         let relative = safe_relative_path(name)?;
         // Match Windows case-insensitive path semantics on every builder.
         if !seen.insert(name.to_ascii_lowercase()) {
@@ -591,7 +592,7 @@ mod guided_setup_tests {
     #[test]
     #[cfg(unix)]
     fn installs_a_verified_pack_and_runs_private_python_without_system_python() {
-        use zip::write::FileOptions;
+        use zip::write::SimpleFileOptions as FileOptions;
         let root = unique_temp_dir("offline-runtime-pack").unwrap();
         let mut context = context(&root);
         let custom_config = root.join("custom.conf");
@@ -762,7 +763,7 @@ mod guided_setup_tests {
     }
 
     fn archive_entry(root: &Path, name: &str, mode: u32) -> PathBuf {
-        use zip::write::FileOptions;
+        use zip::write::SimpleFileOptions as FileOptions;
         let path = root.join("payload.zip");
         let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
         zip.start_file(name, FileOptions::default().unix_permissions(mode))
@@ -788,7 +789,7 @@ mod guided_setup_tests {
 
     #[test]
     fn install_rejects_symlink_payloads() {
-        use zip::write::FileOptions;
+        use zip::write::SimpleFileOptions as FileOptions;
         let root = unique_temp_dir("symlink-runtime-pack").unwrap();
         let archive_path = root.join("payload.zip");
         let mut zip = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());

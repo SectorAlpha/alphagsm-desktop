@@ -54,7 +54,15 @@ def world_path(data):
     worlds = Path(directory) / "Worlds"
     if worlds.is_symlink() or (worlds.exists() and not worlds.is_dir()):
         raise ValueError("The configured world folder could not be verified")
-    return worlds / world
+    expected = worlds / world
+    executable = data.get("exe_name")
+    if not os.path.lexists(expected) and isinstance(executable, str):
+        relative = Path(executable)
+        if not relative.is_absolute() and ".." not in relative.parts and ":" not in executable:
+            legacy = Path(directory) / relative.parent / "Worlds" / world
+            if legacy != expected and os.path.lexists(legacy):
+                raise ValueError("An existing executable-relative world needs its location reviewed before creating another world")
+    return expected
 
 
 def query_endpoint(server, module, runtime):

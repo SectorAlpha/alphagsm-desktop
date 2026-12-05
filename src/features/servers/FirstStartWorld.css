@@ -12,3 +12,5 @@
 .first-world-dialog h2 { margin: 0; }
 .first-world-dialog dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .5rem 1.2rem; }
 .first-world-dialog dd { margin: 0; overflow-wrap: anywhere; }
+
+.first-world-warning { grid-column: 1 / -1; }

@@ -118,12 +118,12 @@
     {
       "id": "desktop-terraria-existing-world-v1",
       "path": "scripts/runtime-patches/desktop-terraria-existing-world-v1.json",
-      "sha256": "8635dbce4dd5a882261faaad0c5fc0a79f12e4e2f5d5f9213d0c1681aff42792"
+      "sha256": "2a90c8782c1e683aeafbc00a80df9239205a22f762fca102ca87eb22638357e1"
     },
     {
       "id": "desktop-portable-zip-v1",
       "path": "scripts/runtime-patches/desktop-portable-zip-v1.json",
-      "sha256": "6359c3adf880e37d252fa1506b8f1070c42fa29852c00c2ae2762988b0029a89"
+      "sha256": "23f7ee191c11ca6280907c0ef0b2a8fb3d3d7497dc0c540ae6367ae23053be38"
     }
   ]
 }

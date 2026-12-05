@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../platform/runtime";
-export type FirstStartReport = { serverId: string; canCreateWorld: boolean; worldState: "missing" | "present" | "unknown"; message: string; worldName?: string | null; worldSize?: 1 | 2 | 3 | null };
+export type FirstStartReport = { serverId: string; canCreateWorld: boolean; worldState: "missing" | "present" | "unknown"; message: string; worldName?: string | null; worldSize?: 1 | 2 | 3 | null; legacyWorldDetected?: boolean };
 export async function inspectLocalFirstStart(serverId: string): Promise<FirstStartReport> {
   if (!isTauriRuntime()) throw new Error("World checks require AlphaGSM Desktop.");
   return invoke("inspect_local_first_start", { serverId });

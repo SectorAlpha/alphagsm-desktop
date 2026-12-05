@@ -139,7 +139,7 @@ jobs:
           print('All four native Windows cases passed without skips.')"
 
       - name: Test frontend journeys
-        run: npm test -- --maxWorkers=1 --minWorkers=1
+        run: npm test -- --maxWorkers=1
 
       - name: Build and verify pinned private runtime
         run: python scripts/build-runtime-pack.py --output runtime-pack --version "${{ steps.version.outputs.tag }}" --expected-target "${{ matrix.target }}"
@@ -149,17 +149,31 @@ jobs:
           ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
         run: npm run desktop:stage-resources
 
+      - name: Install build-only helper test dependencies
+        if: runner.os != 'Windows'
+        run: python -m pip install -r AlphaGSM/requirements-runtime.txt
+
+      - name: Verify guided setup helpers
+        run: |
+          python -m unittest discover -s src-tauri/tests -p test_game_requirements_helper.py
+          python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
+          python -m unittest discover -s src-tauri/tests -p test_server_connection_helper.py
+
+      - name: Verify SSH provisioning fixtures
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s src-tauri/tests -p test_ssh_provision_helper.py
+
       - name: Test runtime installer with empty PATH and temporary profile
         env:
           ALPHAGSM_TEST_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
-        run: cargo test --manifest-path src-tauri/Cargo.toml installs_real_built_pack_without_system_python -- --ignored --nocapture
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml installs_real_built_pack_without_system_python -- --ignored --nocapture
 
       - name: Test native Windows setup and recovery contracts
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'commands::guided_state::tests')) {
-            cargo test --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'commands::guided_state::tests')) {
+            cargo test --locked --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 

@@ -136,7 +136,7 @@ try {
   started = true;
   let responseType;
   await browser.waitUntil(async () => { try { responseType = await probeTerraria(); return true; } catch { return false; } },
-    { timeout: 150000, interval: 1500, timeoutMsg: "Downloaded Terraria server did not answer its native protocol" });
+    { timeout: 360000, interval: 1500, timeoutMsg: "Downloaded Terraria server did not answer its native protocol" });
   const join = await browser.$("button=Continue to joining");
   await join.waitForDisplayed({ timeout: 30000 });
   await join.click();

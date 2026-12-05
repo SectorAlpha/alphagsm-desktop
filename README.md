@@ -1,6 +1,6 @@
 # AlphaGSM Desktop
 
-A desktop client for managing [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) game servers.  
+A desktop client for managing [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) game servers.
 Built with Tauri 2, React 18, and TypeScript.
 
 ---
@@ -64,6 +64,8 @@ Output goes to `dist/`.
 
 Build the private runtime on the same OS and architecture as the installer. Build-only Python 3.12+ and Rust are required here; the finished installer requires neither on the user's computer.
 
+Check out [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) into `AlphaGSM/` at the `cliSource.commit` recorded in [the runtime source lock](scripts/runtime-pack-sources.v1.json). GitHub Actions performs that checkout automatically.
+
 ```bash
 python3 scripts/build-runtime-pack.py --output runtime-pack --version 0.1.0
 ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
@@ -71,7 +73,7 @@ ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
 
 On Windows, use `python` and set `ALPHAGSM_RUNTIME_PACK_DIR` in the shell environment before running the build. The builder verifies the portable Python archive and every dependency against [pinned source hashes](scripts/runtime-pack-sources.v1.json), retains redistribution notices, builds the CLI launcher, and smoke-tests the CLI and catalog with an empty PATH. No pip or developer-toolchain bootstrap runs on the user's machine.
 
-The signed native bundle contains `resources/runtime-packs/manifest.json` and its target's archive. Setup verifies it again, extracts to a new staging directory, runs the same smoke checks, and activates an immutable version under `AlphaGSM/runtimes/`. `AlphaGSM/alphagsm.conf`, user configuration and server data stay outside the version directory. A failed setup never switches the active version. [Runtime pack contract](docs/runtime-packs.md) describes fixture tests and release evidence.
+The native bundle contains `resources/runtime-packs/manifest.json` and its target's archive. Setup verifies it again, extracts to a new staging directory, runs the same smoke checks, and activates an immutable version under `AlphaGSM/runtimes/`. `AlphaGSM/alphagsm.conf`, user configuration and server data stay outside the version directory. A failed setup never switches the active version. [Runtime pack contract](docs/runtime-packs.md) describes fixture tests and release evidence.
 
 Produces a platform-native installer in `src-tauri/target/release/bundle/`.
 
@@ -84,6 +86,9 @@ npm test
 ```
 
 Runs unit tests with [Vitest](https://vitest.dev/). All tests are co-located with source files (`*.test.ts` / `*.test.tsx`).
+
+The tested frontend toolchain uses Vite 6 and Vitest 4 with React Router 7.
+[Dependency review](docs/dependency-review.md) records the verified updates and remaining development-tool advisories.
 
 Rust bridge seam tests for the real desktop AlphaGSM integration live under `src-tauri/src/alphagsm/` and can be run with:
 

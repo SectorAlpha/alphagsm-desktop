@@ -85,3 +85,14 @@ it("finishes the world check when the operator keeps browsing", async () => {
   expect(screen.getByRole("button",{name:"Start"})).toBeEnabled();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("explains an existing legacy world and prevents creating a replacement", async () => {
+  vi.mocked(inspectLocalFirstStart).mockResolvedValue({serverId:"friday",canCreateWorld:false,worldState:"unknown",legacyWorldDetected:true,message:"An existing world was found beside the game executable. Its location needs review."});
+  const onStart=vi.fn();
+  render(<FirstStartWorld serverId="friday" onStarted={vi.fn()} onStart={onStart} />);
+  expect(await screen.findByText(/existing world was found beside/)).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Start"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Start"}));
+  expect(onStart).not.toHaveBeenCalled();
+  expect(startJob).not.toHaveBeenCalled();
+});
