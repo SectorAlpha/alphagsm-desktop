@@ -5,7 +5,7 @@
   "sourceProject": "https://github.com/astral-sh/python-build-standalone",
   "redistribution": {
     "reviewed": "2026-12-05",
-    "policy": "Retain Python and bundled library notices, wheel dist-info licenses, and the AlphaGSM GPL-3.0-or-later license and complete matching source. This pack is a separate runtime distributed with the proprietary desktop application.",
+    "policy": "Retain Python and bundled library notices, wheel dist-info licenses, and the AlphaGSM GPL-3.0-or-later license and complete matching source. This pack is a separate runtime distributed with the GPL-3.0-or-later desktop application.",
     "sources": [
       "https://docs.astral.sh/python-build-standalone/distributions/",
       "https://docs.python.org/3.12/license.html"
@@ -124,6 +124,16 @@
       "id": "desktop-portable-zip-v1",
       "path": "scripts/runtime-patches/desktop-portable-zip-v1.json",
       "sha256": "23f7ee191c11ca6280907c0ef0b2a8fb3d3d7497dc0c540ae6367ae23053be38"
+    },
+    {
+      "id": "desktop-terraria-local-network-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-local-network-v1.json",
+      "sha256": "dc7dd99a3232c6834a45bae6b55fbf8c0b4af2df5cb7f7b499623be29b86e887"
+    },
+    {
+      "id": "desktop-supervisor-cleanup-wait-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-cleanup-wait-v1.json",
+      "sha256": "e9c851ffdf0d6436ecded8b991ee6603bc0978f1f0e942a347607a97c26232f1"
     }
   ]
 }

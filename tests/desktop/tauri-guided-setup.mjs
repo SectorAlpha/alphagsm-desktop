@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,6 +83,22 @@ driverProcess.stdout.on("data",(chunk)=>process.stdout.write(chunk));
 driverProcess.stderr.on("data",(chunk)=>process.stderr.write(chunk));
 let browser;
 try {
+  // Validate the owned fixture through the same interpreter/PATH before asking
+  // the desktop bridge to load its declarations. This exposes an incomplete
+  // system Python or fixture import problem without printing user configuration.
+  const fixtureChoices = spawnSync("python3", ["-c", `import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("fixture_game_requirements", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+print(json.dumps(helper.inspect("teamfortress2")))
+`, path.join(root, "src-tauri/scripts/game_requirements_helper.py")], {
+    env: { ...env, ALPHAGSM_ROOT: runtime }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(fixtureChoices.status, 0,
+    `The isolated game fixture could not be inspected by python3: ${fixtureChoices.error?.message ?? fixtureChoices.stderr}`);
+  const fixtureMetadata = JSON.parse(fixtureChoices.stdout);
+  assert.equal(fixtureMetadata.moduleId, "teamfortress2");
+  assert.equal(fixtureMetadata.requiresManualSetup, false);
   for (let attempt=0;attempt<50;attempt++) {
     try { const response = await fetch("http://127.0.0.1:4446/status"); if(response.ok) break; } catch {}
     await new Promise((resolve)=>setTimeout(resolve,200));
@@ -155,6 +171,9 @@ try {
     console.error("GUI failure state:", (await browser.$("body").getText()).slice(0,6000));
     console.error("Native inspection:", await browser.executeAsync((done) => {
       window.__TAURI_INTERNALS__.invoke("inspect_local_setup", { moduleId: "teamfortress2" }).then(done).catch((e)=>done(String(e)));
+    }));
+    console.error("Native game choice inspection:", await browser.executeAsync((done) => {
+      window.__TAURI_INTERNALS__.invoke("inspect_local_game_requirements", { moduleId: "teamfortress2" }).then(done).catch((e)=>done(String(e)));
     }));
     await browser.saveScreenshot(path.join(os.tmpdir(), "alphagsm-guided-desktop-failure.png"));
   }

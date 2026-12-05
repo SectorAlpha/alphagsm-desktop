@@ -33,12 +33,13 @@ or attaching them to a draft release.
 | --- | --- | --- |
 | Four upstream native Windows tests, with an exact no-skip assertion | Windows process handles, endpoint file contention, Job Object descendant cleanup, console break events | `windows-native-unit-results.xml` |
 | Private runtime pack process check with empty PATH | Bundled Python can start a process, survive the starting invocation, send console input, save/stop, restart and force cleanup without installed Python | `runtime-pack/process-verification.json` |
-| Actual Windows x64 packaged desktop GUI journey | GUI preparation, a real Terraria download, world creation, native protocol response, connection address and reopening the app | `windows-real-game.json` |
+| Actual Windows x64 packaged desktop GUI journey | GUI preparation, a real Terraria download, world creation/save, observed startup on the selected port, connection address, existing-world restart and reopening the app | `windows-real-game.json` |
 | Native runtime installer test | Verified extraction/activation works using private Python and disposable configured data paths | CI test log |
 
-The real-game probe sends a valid Terraria connection request and reads the
-complete protocol response. It does not establish a human player's successful
-join or LAN/public reachability. A release playtest must still join from the
+The real-game test verifies a saved world, fresh game startup logs and the
+running runtime. It does not establish a human player's successful join or
+LAN/public reachability. The older version-mismatch network probe is not used
+as a readiness gate for Terraria 1.4.6.2. A release playtest must still join from the
 actual game client and record the endpoint used. Signing, installed-app launch,
 firewall prompts, clean Windows 11 hardware and Docker Desktop/WSL setup also
 remain release checks outside this Linux development environment.

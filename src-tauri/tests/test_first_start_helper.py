@@ -53,51 +53,68 @@ class FirstStartTests(unittest.TestCase):
                 self.helper.world_path({"dir":root,"world":"Friday.wld","exe_name":"Linux/TerrariaServer.bin.x86_64"})
             self.assertEqual(legacy.read_bytes(),b"existing-world")
 
-    def test_docker_readiness_uses_actual_mapped_game_port(self):
-        module = types.SimpleNamespace(get_query_address=lambda _server:("127.0.0.1",7777,"terraria"))
-        server = types.SimpleNamespace(data={}, name="Friday")
-        runtime = types.SimpleNamespace(runtime_name="docker")
-        runtime_module = types.ModuleType("server.runtime")
-        runtime_module.resolve_runtime_metadata = lambda _server:{"container_name":"friday-game"}
-        value = {"networkMode":"bridge","ports":{"7777/tcp":[{"HostIp":"0.0.0.0","HostPort":"7788"}]}}
-        with patch.dict(sys.modules, {"server.runtime":runtime_module}), patch.object(self.helper.subprocess,"run",return_value=types.SimpleNamespace(returncode=0,stdout=__import__("json").dumps(value))):
-            self.assertEqual(self.helper.query_endpoint(server,module,runtime),("127.0.0.1",7788))
+    def test_world_readiness_ignores_stale_and_wrong_port_logs(self):
+        stale = "Listening on port 7777\n: Server started\n"
+        monitor = self.helper.WorldReadiness(stale, 7777)
+        monitor.observe(stale)
+        self.assertFalse(monitor.ready)
+        monitor.observe(stale + "Listening on port 8888\n: Server started\n")
+        self.assertFalse(monitor.ready)
+        monitor.observe("Creating a new world\nListening on port 7777\n: Server started\n")
+        self.assertTrue(monitor.ready)
 
-    def test_creation_preserves_secrets_and_waits_for_real_protocol(self):
+    def test_creation_preserves_secrets_and_requires_a_saved_world(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
             class Store(dict):
                 @contextlib.contextmanager
                 def transaction(self):
                     yield self
-            data = Store(module="terraria.vanilla", dir=root, world="Friday.wld", serverpassword="secret-marker")
+            data = Store(module="terraria.vanilla", dir=root, world="Friday.wld", port=7777, serverpassword="secret-marker")
             world = folder / "Worlds" / "Friday.wld"
+            state = {"started": False, "saved": False, "persist": True}
+            saves = []
             def start(command, **kwargs):
                 self.assertEqual((command, kwargs), ("start", {"autocreate":True}))
-                world.parent.mkdir()
-                world.write_bytes(b"world payload")
+                state["started"] = True
+                world.parent.mkdir(exist_ok=True)
+            def save(_server, text):
+                self.assertEqual(text,"save\n")
+                self.assertTrue(state["started"])
+                saves.append(text)
+                state["saved"] = True
+                if state["persist"]:
+                    world.write_bytes(b"world payload")
             server = types.SimpleNamespace(data=data, run_command=start)
             server_module = types.ModuleType("server.server")
             server_module.DATAPATH = root
             server_module.Server = lambda _id: server
             runtime_module = types.ModuleType("server.runtime")
-            runtime_module.get_runtime = lambda _server: types.SimpleNamespace(is_running=lambda _s:world.exists())
+            runtime_module.get_runtime = lambda _server: types.SimpleNamespace(is_running=lambda _s:state["started"], send_input=save, read_logs=lambda _s,lines: "Listening on port 7777\n: Server started\n" if state["started"] else "")
             state_module = types.ModuleType("utils.state_io")
             state_module.state_lock = lambda _path: contextlib.nullcontext()
-            query_module = types.ModuleType("utils.query")
-            query_module.terraria_info = lambda host, port, timeout: self.assertEqual((host,port),("127.0.0.1",7777))
             core_module = types.ModuleType("core")
             core_module.program = types.SimpleNamespace(PATH=None)
             module = types.SimpleNamespace(checkvalue=lambda _server,key,value: int(value) if key[0]=="worldsize" else value,
                 get_query_address=lambda _server:("127.0.0.1",7777,"terraria"))
             output = io.StringIO()
-            with patch.dict(sys.modules, {"server.server":server_module,"server.runtime":runtime_module,"utils.state_io":state_module,"utils.query":query_module,"core":core_module}), patch.dict(os.environ, {"ALPHAGSM_ROOT":root}), patch.object(self.helper,"module_info",return_value=("terraria.vanilla",module,True)), contextlib.redirect_stdout(output):
+            with patch.dict(sys.modules, {"server.server":server_module,"server.runtime":runtime_module,"utils.state_io":state_module,"core":core_module}), patch.dict(os.environ, {"ALPHAGSM_ROOT":root}), patch.object(self.helper,"module_info",return_value=("terraria.vanilla",module,True)), contextlib.redirect_stdout(output), patch.object(self.helper.time,"monotonic",side_effect=[0,1,301]):
                 self.helper.run_world("Friday", {"worldName":"Friday adventures","worldSize":1})
                 self.assertEqual((data["worldname"],data["worldsize"],data["serverpassword"]),("Friday adventures",1,"secret-marker"))
                 with self.assertRaises(ValueError):
                     self.helper.run_world("Friday", {"worldName":"Replacement","worldSize":3})
                 self.assertEqual(data["worldname"], "Friday adventures")
-            self.assertIn("game connection verified", output.getvalue())
+                world.unlink()
+                state["started"] = False
+                state["persist"] = False
+                saves.clear()
+                with patch.object(self.helper.time,"monotonic",side_effect=[0,1,301]), patch.object(self.helper.time,"sleep",return_value=None):
+                    with self.assertRaisesRegex(ValueError,"unverified"):
+                        self.helper.run_world("Friday", {"worldName":"Friday adventures","worldSize":1})
+                self.assertFalse(world.exists())
+                self.assertEqual(output.getvalue().count("World saved and server started"),1)
+            self.assertEqual(saves,["save\n"])
+            self.assertIn("World saved and server started", output.getvalue())
             self.assertNotIn("secret-marker", output.getvalue())
 
 if __name__ == "__main__":

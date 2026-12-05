@@ -64,7 +64,7 @@ Output goes to `dist/`.
 
 Build the private runtime on the same OS and architecture as the installer. Build-only Python 3.12+ and Rust are required here; the finished installer requires neither on the user's computer.
 
-Check out [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) into `AlphaGSM/` at the `cliSource.commit` recorded in [the runtime source lock](scripts/runtime-pack-sources.v1.json). GitHub Actions performs that checkout automatically.
+Check out [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) into `AlphaGSM/` at the `cliSource.revision` recorded in [the runtime source lock](scripts/runtime-pack-sources.v1.json). GitHub Actions performs that checkout automatically.
 
 ```bash
 python3 scripts/build-runtime-pack.py --output runtime-pack --version 0.1.0

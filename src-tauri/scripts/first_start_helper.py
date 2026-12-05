@@ -3,12 +3,11 @@
 import contextlib
 import importlib
 import io
-import ipaddress
 import json
 import os
 from pathlib import Path
 import sys
-import subprocess
+import re
 import time
 
 TERRARIA_MODULES = frozenset(("terraria.vanilla", "terraria.tshock", "terraria.tmodloader"))
@@ -65,33 +64,38 @@ def world_path(data):
     return expected
 
 
-def query_endpoint(server, module, runtime):
-    host, port, protocol = module.get_query_address(server)
-    if protocol != "terraria":
-        raise ValueError("The game readiness protocol is unavailable")
-    if getattr(runtime, "runtime_name", "process") != "docker":
-        return host, int(port)
-    from server.runtime import resolve_runtime_metadata
-    container = resolve_runtime_metadata(server).get("container_name")
-    if not isinstance(container, str) or not container or container.startswith("-"):
-        raise ValueError("The game container could not be identified")
-    result = subprocess.run(["docker", "inspect", "--format",
-        '{"networkMode":{{json .HostConfig.NetworkMode}},"ports":{{json .NetworkSettings.Ports}}}', container],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False)
-    if result.returncode or len(result.stdout) > 65536:
-        raise ValueError("The published game connection could not be inspected")
-    observed = json.loads(result.stdout)
-    if observed.get("networkMode") == "host":
-        return host, int(port)
-    # Terraria's native protocol uses the game's TCP listener. Its query port
-    # is never substituted, and IPv6-only bindings stay IPv6.
-    for binding in (observed.get("ports") or {}).get(str(port) + "/tcp") or ():
-        address = str(binding.get("HostIp", ""))
-        address = "127.0.0.1" if address == "0.0.0.0" else "::1" if address == "::" else address
-        published = int(binding.get("HostPort", 0))
-        if 1 <= published <= 65535:
-            return str(ipaddress.ip_address(address)), published
-    raise ValueError("The game connection has no published TCP port")
+class WorldReadiness:
+    """Follow only newly emitted, bounded lines from the started runtime."""
+    def __init__(self, baseline, port):
+        self.previous = str(baseline)[-65536:].splitlines()[-200:]
+        self.port = int(port)
+        self.listening = False
+        self.ready = False
+
+    def observe(self, contents):
+        current = str(contents)[-65536:].splitlines()[-200:]
+        overlap = 0
+        for count in range(min(len(self.previous),len(current)),0,-1):
+            if self.previous[-count:] == current[:count]:
+                overlap = count
+                break
+        additions = current[overlap:]
+        self.previous = current
+        for line in additions:
+            if re.fullmatch(r"\s*Listening on port " + str(self.port) + r"\s*",line):
+                self.listening = True
+            elif self.listening and re.fullmatch(r"\s*:?\s*Server started\s*",line):
+                self.ready = True
+
+
+def recent_runtime_logs(runtime, server):
+    # Never relay game output, which can contain operator data or chat, into
+    # a setup job. Inspect at most200 recent lines and keep only64KiB locally.
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            return str(runtime.read_logs(server, lines=200))[-65536:]
+        except Exception:
+            return ""
 
 
 def run_world(server_id, values):
@@ -100,7 +104,6 @@ def run_world(server_id, values):
         from server.server import DATAPATH, Server
         from server.runtime import get_runtime
         from utils.state_io import state_lock
-        from utils.query import terraria_info
         from core import program
     root = Path(os.environ["ALPHAGSM_ROOT"])
     binary_name = "alphagsm.exe" if os.name == "nt" else "alphagsm"
@@ -130,23 +133,36 @@ def run_world(server_id, values):
                     raise ValueError("This world already exists. Use Start to open it")
                 server.data["worldname"] = checked_name
                 server.data["worldsize"] = checked_size
+            port = int(server.data.get("port", 0))
+            if not 1 <= port <= 65535:
+                raise ValueError("The selected game port could not be verified")
+            readiness = WorldReadiness(recent_runtime_logs(runtime, server), port)
             server.run_command("start", autocreate=True)
-            host, port = query_endpoint(server, module, runtime)
     print("Creating your world. Larger worlds can take several minutes.", flush=True)
     deadline = time.monotonic() + 300
+    save_requested = False
     while time.monotonic() < deadline:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             running = runtime.is_running(server)
         if not running:
             raise ValueError("The game stopped before its world was ready")
-        if path.is_file() and path.stat().st_size > 0:
-            try:
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    terraria_info(host, port, timeout=2)
-                print("World created and game connection verified.", flush=True)
-                return
-            except Exception:
-                pass
+        readiness.observe(recent_runtime_logs(runtime, server))
+        if readiness.ready and not save_requested:
+            # Current vanilla Terraria can start a freshly generated world
+            # without saving it. Queue exactly one supported, fixed console
+            # command after this runtime reports its selected game listener.
+            print("Saving your first world", flush=True)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                runtime.send_input(server, "save\n")
+            save_requested = True
+            print("Verifying saved world", flush=True)
+        if save_requested and path.is_file() and path.stat().st_size > 0:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                still_running = runtime.is_running(server)
+            if not still_running:
+                raise ValueError("The game stopped before its world was saved")
+            print("World saved and server started.", flush=True)
+            return
         time.sleep(1)
     raise ValueError("World generation is still unverified. Check server logs before retrying")
 

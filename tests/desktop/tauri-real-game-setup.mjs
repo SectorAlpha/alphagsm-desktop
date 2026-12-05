@@ -2,7 +2,7 @@
 // directory and starts it on an ephemeral port. It never changes HOME.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +34,7 @@ if (windows) {
   env.APPDATA = path.join(temp, "config");
   env.LOCALAPPDATA = path.join(temp, "local-data");
   delete env.GDK_BACKEND;
+  env.WEBVIEW2_USER_DATA_FOLDER = path.join(temp, "webview");
 }
 for (const key of Object.keys(env)) if (key.startsWith("SNAP") || ["LD_LIBRARY_PATH", "GIO_MODULE_DIR", "PYTHONHOME", "PYTHONPATH"].includes(key)) delete env[key];
 const reservation = net.createServer();
@@ -47,8 +48,14 @@ driverProcess.stderr.on("data", (chunk) => process.stderr.write(chunk));
 let browser;
 let started = false;
 const connect = async () => {
+  const webviewOptions = windows ? {
+    userDataFolder: path.join(temp, "webview"),
+    ...(env.WEBVIEW2_BROWSER_EXECUTABLE_FOLDER ? { browserExecutableFolder: env.WEBVIEW2_BROWSER_EXECUTABLE_FOLDER } : {}),
+    ...(env.ALPHAGSM_WINDOWS_WEBVIEW_EVIDENCE ? { additionalBrowserArguments: ["enable-logging", "log-level=0", `log-file=${path.join(env.ALPHAGSM_WINDOWS_WEBVIEW_EVIDENCE, "webview2.log")}`] } : {}),
+  } : undefined;
   const session = await remote({ hostname: "127.0.0.1", port: 4447, logLevel: "error",
-    capabilities: { "tauri:options": { application: binary } } });
+    connectionRetryCount: 0, connectionRetryTimeout: 90000,
+    capabilities: { "tauri:options": { application: binary, ...(webviewOptions ? { webviewOptions } : {}) } } });
   await session.waitUntil(() => session.execute(() => Boolean(window.__TAURI_INTERNALS__)), { timeout: 30000 });
   return session;
 };
@@ -56,29 +63,29 @@ const invoke = (command, args) => browser.executeAsync((name, values, done) => {
   window.__TAURI_INTERNALS__.invoke(name, values).then(done).catch((error) => done({ error: String(error) }));
 }, command, args);
 
-function probeTerraria() {
-  return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    const version = Buffer.from("Terraria0");
-    const packet = Buffer.alloc(4 + version.length);
-    packet.writeUInt16LE(packet.length); packet[2] = 1; packet[3] = version.length; version.copy(packet, 4);
-    let response = Buffer.alloc(0);
-    socket.setTimeout(3000, () => socket.destroy(new Error("Terraria protocol probe timed out")));
-    socket.on("connect", () => socket.write(packet));
-    socket.on("error", reject);
-    socket.on("data", (chunk) => {
-      response = Buffer.concat([response, chunk]);
-      if (response.length < 3) return;
-      const length = response.readUInt16LE();
-      if (length < 3 || response.length > 65535) return socket.destroy(new Error("Invalid Terraria response"));
-      if (response.length < length) return;
-      const responseType = response[2];
-      socket.end();
-      if ([2, 3, 37].includes(responseType)) resolve(responseType);
-      else reject(new Error(`Unexpected Terraria response type ${responseType}`));
-    });
-    socket.on("end", () => { if (response.length < 3) reject(new Error("Incomplete Terraria response")); });
-  });
+function launchedGame() {
+  const directory = path.join(data, "logs");
+  if (!existsSync(directory)) return null;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(".session-")) continue;
+    const request = path.join(directory, entry.name, "request.json");
+    if (!existsSync(request)) continue;
+    const record = JSON.parse(readFileSync(request, "utf8"));
+    if (record.name !== "lan-adventure" || !existsSync(record.log)) continue;
+    const fd = openSync(record.log, "r");
+    try {
+      const size = fstatSync(fd).size;
+      const buffer = Buffer.alloc(Math.min(size, 65536));
+      readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+      return { command: record.command, log: buffer.toString("utf8") };
+    } finally { closeSync(fd); }
+  }
+  return null;
+}
+
+async function waitForRuntime(status, timeout = 30000) {
+  await browser.waitUntil(async () => (await invoke("inspect_local_server_connection", { serverId: "lan-adventure" })).runtimeStatus === status,
+    { timeout, interval: 1000, timeoutMsg: `The temporary game runtime was not verified ${status}` });
 }
 
 try {
@@ -97,6 +104,7 @@ try {
   await prepare.click();
   const continueLink = await browser.$("a=Continue with selected game");
   await continueLink.waitForDisplayed({ timeout: 150000 });
+  console.log("GUI prepared the private runtime.");
   assert(existsSync(path.join(managed, ".runtime-current")), "GUI preparation did not activate the private runtime");
   await continueLink.click();
   const name = await browser.$('//label[contains(.,"Server name")]/input');
@@ -122,6 +130,7 @@ try {
   assert.equal(definition.dir, gameDir, "Game setup escaped the selected installation folder");
   assert.equal(Number(definition.port), port);
   assert(existsSync(path.join(gameDir, definition.exe_name)), "Real executable was not installed");
+  console.log("GUI downloaded and installed the real dedicated server.");
   await browser.$("a=Start & join").click();
   const worldSetup = await browser.$("button=Set up world");
   await worldSetup.waitForDisplayed({ timeout: 20000 });
@@ -134,23 +143,28 @@ try {
   await browser.saveScreenshot(process.env.ALPHAGSM_REAL_GAME_EVIDENCE ? `${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.world.png` : path.join(os.tmpdir(), "alphagsm-real-world-review.png"));
   await browser.$("button=Create world & start").click();
   started = true;
-  let responseType;
-  await browser.waitUntil(async () => { try { responseType = await probeTerraria(); return true; } catch { return false; } },
-    { timeout: 360000, interval: 1500, timeoutMsg: "Downloaded Terraria server did not answer its native protocol" });
   const join = await browser.$("button=Continue to joining");
-  await join.waitForDisplayed({ timeout: 30000 });
+  await join.waitForDisplayed({ timeout: 360000 });
+  console.log("GUI created and saved the selected world.");
   await join.click();
   await browser.$("button=Check connection").click();
   await browser.waitUntil(async () => (await browser.$("body").getText()).includes(`127.0.0.1:${port}`), { timeout: 20000 });
   assert(existsSync(path.join(gameDir, "Worlds", definition.world)), "Explicit first start did not create the configured world");
+  assert(readFileSync(path.join(gameDir, "Worlds", definition.world)).length > 0, "The saved world is empty");
+  await waitForRuntime("running");
+  assert(launchedGame()?.command.includes("-noupnp"), "Local hosting did not disable automatic port forwarding");
   await browser.$("button=Stop").click();
-  await browser.waitUntil(async () => { try { await probeTerraria(); return false; } catch { return true; } },
-    { timeout: 30000, interval: 500, timeoutMsg: "The temporary server did not stop" });
+  await waitForRuntime("stopped");
   const ordinaryStart = await browser.$("button=Start");
   await ordinaryStart.waitForEnabled({ timeout: 20000 });
   await ordinaryStart.click();
-  await browser.waitUntil(async () => { try { await probeTerraria(); return true; } catch { return false; } },
-    { timeout: 90000, interval: 1500, timeoutMsg: "Ordinary Start did not reopen the existing world" });
+  await waitForRuntime("running");
+  await browser.waitUntil(() => {
+    const game = launchedGame();
+    return Boolean(game && game.log.includes(`Listening on port ${port}`) && game.log.includes("Server started"));
+  }, { timeout: 90000, interval: 1000, timeoutMsg: "Ordinary Start did not reopen the saved world" });
+  assert(!launchedGame().command.includes("-autocreate"), "Ordinary Start attempted to recreate the saved world");
+  console.log("Ordinary Start reopened the existing world.");
   await browser.deleteSession();
   browser = await connect();
   const server = await browser.$('a*=LAN adventure');
@@ -159,17 +173,18 @@ try {
   await browser.$("button=Check connection").waitForDisplayed({ timeout: 20000 });
   await browser.$("button=Check connection").click();
   await browser.waitUntil(async () => (await browser.$("body").getText()).includes(`127.0.0.1:${port}`), { timeout: 20000 });
-  await probeTerraria();
+  await waitForRuntime("running");
   const completedDefinition = JSON.parse(readFileSync(path.join(conf, "lan-adventure.json"), "utf8"));
   assert.equal(completedDefinition.worldname, "Weekend world");
   assert.equal(Number(completedDefinition.worldsize), 1);
   const activeRuntime = path.join(managed, "runtimes", readFileSync(path.join(managed, ".runtime-current"), "utf8").trim());
   const activation = JSON.parse(readFileSync(path.join(activeRuntime, ".desktop-runtime.json"), "utf8"));
   const evidence = { result: "PASS", platform: `${process.platform}-${process.arch}`, game: definition.module,
-    gameVersion: definition.version, backend: "subprocess", endpoint: `127.0.0.1:${port}`, responseType,
+    gameVersion: definition.version, backend: "subprocess", endpoint: `127.0.0.1:${port}`,
+    clientJoinVerified: false, networkReachabilityVerified: false,
     runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),
-    checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation", "native protocol response", "stop and reopen existing world", "app reopen"] };
+    checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen"] };
   console.log(JSON.stringify(evidence));
   if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(process.env.ALPHAGSM_REAL_GAME_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
 } catch (error) {
@@ -182,8 +197,12 @@ try {
   throw error;
 } finally {
   if (browser) {
-    if (started) console.log("Temporary server stop:", await invoke("run_local_server_command", { serverId: "lan-adventure", command: "stop" }));
-    await browser.deleteSession();
+    try { if (started) console.log("Temporary server stop:", await invoke("run_local_server_command", { serverId: "lan-adventure", command: "stop" })); } catch {}
+    try { await browser.deleteSession(); } catch {}
+  }
+  if (started && existsSync(path.join(managed, ".runtime-current"))) {
+    const active = path.join(managed, "runtimes", readFileSync(path.join(managed, ".runtime-current"), "utf8").trim());
+    spawnSync(path.join(active, `bin/alphagsm${windows ? ".exe" : ""}`), ["lan-adventure", "stop"], { env, timeout: 30000, stdio: "ignore" });
   }
   try {
     if (windows) spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/taskkill.exe"), ["/pid", String(driverProcess.pid), "/T", "/F"]);

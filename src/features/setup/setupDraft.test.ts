@@ -24,6 +24,18 @@ describe("durable setup choices", () => {
     expect(allocateInstanceId("x".repeat(100))).toHaveLength(64);
     expect(allocateInstanceId("_Friday")).toBe("game-_friday");
   });
+  it("keeps friendly names usable when Windows reserves their technical filename", () => {
+    for (const name of ["Con", "PRN", "aux", "NUL", "COM1", "COM9", "LPT1", "LPT9"]) {
+      expect(allocateInstanceId(name)).toBe(`game-${name.toLowerCase()}`);
+    }
+    expect(allocateInstanceId("Con", ["game-con"])).toBe("game-con-2");
+    expect(allocateInstanceId("Conan")).toBe("conan");
+    expect(allocateInstanceId("COM10")).toBe("com10");
+    const draft = saveSetupDraft({ destination: "local", moduleId: "tf2", desiredName: "Con",
+      instanceId: allocateInstanceId("Con"), step: "choose" });
+    expect(draft.desiredName).toBe("Con");
+    expect(readSetupDraft("local")?.desiredName).toBe("Con");
+  });
   it("rejects unsupported versions and malformed persisted target identities", () => {
     localStorage.setItem("alphagsm.guidedSetupDrafts", JSON.stringify({ version: 99, drafts: {} }));
     expect(readSetupDraft()).toBeNull();

@@ -53,6 +53,13 @@ def verify(root, output):
             "backend.send_input('fixture', 'stop\\n')"
         )
         base = [sys.executable, "-I", "-B", "-c"]
+        def checked(arguments, timeout):
+            result = subprocess.run(arguments, env=environment, check=False,
+                                    capture_output=True, text=True, timeout=timeout)
+            if result.returncode:
+                # These processes contain only this owned fixture. Retain the
+                # actual failure so CI never hides a supervisor/startup error.
+                raise RuntimeError(f"Private process check failed ({result.returncode}):\n{result.stdout[-8192:]}\n{result.stderr[-8192:]}")
         # Import after the explicit config environment is selected. Managed
         # workers inherit only these task-specific paths; HOME is untouched.
         previous = {key: os.environ.get(key) for key in ("ALPHAGSM_CONFIG_LOCATION", "ALPHAGSM_USERCONFIG_LOCATION")}
@@ -61,10 +68,8 @@ def verify(root, output):
         from screen.managed_subprocess import ManagedSubprocessBackend
         backend = ManagedSubprocessBackend("DesktopPack#", str(logs), 2)
         try:
-            subprocess.run(base + [launch, str(root / "src"), str(logs), str(server)], env=environment,
-                           check=True, capture_output=True, text=True, timeout=45)
-            subprocess.run(base + [control, str(root / "src"), str(logs)], env=environment,
-                           check=True, capture_output=True, text=True, timeout=15)
+            checked(base + [launch, str(root / "src"), str(logs), str(server)], 45)
+            checked(base + [control, str(root / "src"), str(logs)], 15)
             deadline = time.monotonic() + 15
             while backend.is_running("fixture") and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -74,8 +79,7 @@ def verify(root, output):
             if "hello from another invocation" not in log or "saved" not in log:
                 raise RuntimeError("The private process backend lost console input or graceful shutdown")
             # A second start checks stale-session cleanup and forced teardown.
-            subprocess.run(base + [launch, str(root / "src"), str(logs), str(server)], env=environment,
-                           check=True, capture_output=True, text=True, timeout=45)
+            checked(base + [launch, str(root / "src"), str(logs), str(server)], 45)
             if not backend.is_running("fixture"):
                 raise RuntimeError("The private process backend could not restart its fixture")
             backend.kill("fixture")

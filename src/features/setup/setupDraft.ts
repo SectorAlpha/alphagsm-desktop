@@ -51,7 +51,8 @@ export function clearSetupDraft(destination: string) {
 export function allocateInstanceId(name: string, registered: readonly string[] = []) {
   let base = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "game-server";
   const reserved = ["help", "create", "up", "down", "shell", "logs", "compose", "ps", "self-update", "setup", "start", "stop", "restart", "kill", "activate", "deactivate", "status", "send", "message", "connect", "dump", "set", "backup", "restore", "wipe", "query", "info", "doctor"];
-  if (!/^[a-z0-9]/.test(base) || /^\d+$/.test(base) || reserved.includes(base)) base = `game-${base}`;
+  const windowsDevice = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(base);
+  if (!/^[a-z0-9]/.test(base) || /^\d+$/.test(base) || reserved.includes(base) || windowsDevice) base = `game-${base}`;
   base = base.slice(0, 64);
   let id = base;
   for (let copy = 2; registered.includes(id); copy++) {

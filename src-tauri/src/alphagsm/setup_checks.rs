@@ -59,6 +59,51 @@ pub struct LocalSetupReport {
     pub checks: Vec<SetupCheck>,
 }
 
+fn validate_instance_filename(server_id: &str, windows: bool) -> Result<(), String> {
+    if !windows {
+        return Ok(());
+    }
+    // Windows reserves these stems even when the definition adds ".json".
+    let name = server_id.to_ascii_uppercase();
+    let device = matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (name.len() == 4
+            && (name.starts_with("COM") || name.starts_with("LPT"))
+            && matches!(name.as_bytes()[3], b'1'..=b'9'));
+    if device {
+        return Err("This instance ID is reserved by Windows. Choose another ID or use the suggested name.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod instance_name_tests {
+    use super::validate_instance_filename;
+
+    #[test]
+    fn windows_device_ids_are_rejected_without_changing_linux_ids() {
+        for id in ["CON", "con", "PrN", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9"] {
+            assert!(validate_instance_filename(id, true).is_err(), "{id}");
+            assert!(validate_instance_filename(id, false).is_ok(), "{id}");
+        }
+        for id in ["Conan", "com10", "lpt10", "game-con", "Friday-night"] {
+            assert!(validate_instance_filename(id, true).is_ok(), "{id}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_device_id_fails_before_environment_inspection() {
+        use crate::alphagsm::discovery::DiscoveryContext;
+        let missing = std::env::temp_dir().join("alphagsm-id-preflight-missing");
+        let context = DiscoveryContext {
+            current_dir: missing.clone(), executable_dir: missing.clone(), home_dir: missing,
+            local_app_data: None, env_system_config: None, env_user_config: None, path_env: None,
+        };
+        let error = super::validate_local_create_target(&context, "CON", "missing", false).unwrap_err();
+        assert!(error.contains("reserved by Windows"), "{error}");
+    }
+}
+
 /// Recheck immediately before a mutation; browser state is never authorization to download.
 pub fn assert_local_setup_ready(
     context: &DiscoveryContext,
@@ -84,6 +129,7 @@ pub fn validate_local_create_target(
     module_id: &str,
     run_setup: bool,
 ) -> Result<(), String> {
+    validate_instance_filename(server_id, cfg!(windows))?;
     if server_id.is_empty()
         || server_id.len() > 64
         || server_id.bytes().all(|byte| byte.is_ascii_digit())

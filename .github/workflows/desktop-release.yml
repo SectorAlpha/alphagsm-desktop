@@ -153,11 +153,14 @@ jobs:
         if: runner.os != 'Windows'
         run: python -m pip install -r AlphaGSM/requirements-runtime.txt
 
-      - name: Verify guided setup helpers
-        run: |
-          python -m unittest discover -s src-tauri/tests -p test_game_requirements_helper.py
-          python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
-          python -m unittest discover -s src-tauri/tests -p test_server_connection_helper.py
+      - name: Verify game setup requirement helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_game_requirements_helper.py
+
+      - name: Verify world creation helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
+
+      - name: Verify connection helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_server_connection_helper.py
 
       - name: Verify SSH provisioning fixtures
         if: runner.os == 'Linux'
@@ -172,7 +175,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'commands::guided_state::tests')) {
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'commands::guided_state::tests')) {
             cargo test --locked --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -186,24 +189,13 @@ jobs:
         if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
         run: cargo install tauri-driver --version 2.0.6 --locked
 
-      # Match the installed Edge/WebView2 major build instead of downloading an
-      # unrelated latest driver. See Tauri's official manual WebDriver setup.
-      - name: Install matching Windows Edge driver
+      # The raw executable bypasses the installer. Ensure the actual WebView2
+      # Runtime exists and match the driver to it, independently of Edge Stable.
+      - name: Provision Windows WebView2 and matching Edge driver
         if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 6
         shell: pwsh
-        run: |
-          $edgePaths = @("${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe", "$env:ProgramFiles/Microsoft/Edge/Application/msedge.exe")
-          $edge = $edgePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (!$edge) { throw 'Microsoft Edge is required for native desktop acceptance.' }
-          $version = (Get-Item $edge).VersionInfo.ProductVersion
-          $driverDirectory = Join-Path $env:RUNNER_TEMP 'alphagsm-edge-driver'
-          New-Item -ItemType Directory -Force -Path $driverDirectory | Out-Null
-          $archive = Join-Path $driverDirectory 'edgedriver.zip'
-          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $archive
-          Expand-Archive $archive -DestinationPath $driverDirectory -Force
-          $driver = Join-Path $driverDirectory 'msedgedriver.exe'
-          if (!(Test-Path $driver)) { throw 'Matching Microsoft Edge driver download did not contain msedgedriver.exe.' }
-          "MSEDGEDRIVER_PATH=$driver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        run: ./scripts/prepare-windows-webview.ps1
 
       - name: Verify Windows real game setup, world creation and reopen
         if: matrix.target == 'windows-x86_64'
@@ -232,6 +224,7 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json
+            windows-webview-diagnostics/**/*
           if-no-files-found: error
 
       - name: Preserve acceptance evidence on failure
@@ -243,6 +236,7 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json
+            windows-webview-diagnostics/**/*
           if-no-files-found: warn
 
       - name: Publish release files

@@ -96,8 +96,8 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
         </>}
         {phase === "review" && <>
           <dl><dt>World name</dt><dd>{worldName}</dd><dt>World size</dt><dd>{sizes[worldSize]}</dd></dl>
-          <p className="panel-copy">Difficulty and seed use this game's defaults. This AlphaGSM module does not expose them for guided setup.</p>
-          <p className="panel-copy">We’ll save these choices, generate the first world and check the game connection. Existing worlds are preserved.</p>
+          <p className="panel-copy">Difficulty and seed use this game's defaults.</p>
+          <p className="panel-copy">We’ll save these choices, generate and save the first world, then start the server. Existing worlds are preserved.</p>
           {current && !current.canCreateWorld && <p role="status">{current.message} Close this guide to use Start.</p>}
           <div className="button-row"><button className="action-button action-button-secondary" type="button" disabled={busy} onClick={() => setPhase("choose")}>Back</button>
           <button className="action-button" type="button" disabled={busy || !validName || !current?.canCreateWorld} onClick={() => void create()}>Create world & start</button></div>
@@ -105,7 +105,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
         {phase === "working" && <p role="status">World generation can take several minutes. You can keep browsing and follow this in Downloads & Activity.</p>}
         {state.job?.serverId === serverId && <JobTimeline jobs={[state.job]} />}
         {(error || state.error) && <p role="alert">{error ?? state.error}</p>}
-        {phase === "done" && <><p>The first world was saved and the game connection responded. Continue to copy your connection address and join in Terraria.</p><button className="action-button" type="button" onClick={() => { setPhase(null); onStarted(); }}>Continue to joining</button></>}
+        {phase === "done" && <><p>Your world was saved and the server started. Continue to copy the address, then check it by joining in Terraria.</p><button className="action-button" type="button" onClick={() => { setPhase(null); onStarted(); }}>Continue to joining</button></>}
         <button className="action-button action-button-secondary" type="button" onClick={() => setPhase(null)}>{phase === "working" ? "Keep browsing" : "Close"}</button>
       </div>
     </dialog>}
