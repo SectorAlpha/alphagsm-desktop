@@ -90,12 +90,17 @@ def rust_read_lock(path):
         close(handle)
 
 
-def execute(shell, script, installer, metadata=False):
+def execute(shell, script, installer, metadata=False, clean_module_path=False, trusted_module_path=None):
     started = time.monotonic()
+    environment = {**os.environ, "ALPHAGSM_WINDOWS_SUPPORT_INSTALLER": str(installer)}
+    if clean_module_path or trusted_module_path is not None:
+        environment = {key: value for key, value in environment.items() if key.casefold() != "psmodulepath"}
+    if trusted_module_path is not None:
+        environment["PSModulePath"] = str(trusted_module_path)
     try:
         result = subprocess.run(
             [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-            env={**os.environ, "ALPHAGSM_WINDOWS_SUPPORT_INSTALLER": str(installer)},
+            env=environment,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=45,
             creationflags=0x08000000,
         )
@@ -116,10 +121,14 @@ def collect():
     windows = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     if not windows.is_file():
         raise RuntimeError("windows-powershell-unavailable")
-    shells = [("windows-powershell", windows)]
+    shells = [
+        ("windows-powershell", windows, False, None),
+        ("windows-powershell-clean-module-path", windows, True, None),
+        ("windows-powershell-windows-module-path", windows, False, windows.parent / "Modules"),
+    ]
     modern = shutil.which("pwsh")
     if modern:
-        shells.append(("powershell-core", Path(modern)))
+        shells.append(("powershell-core", Path(modern), False, None))
     records = []
     with tempfile.TemporaryDirectory(prefix="alphagsm signature probe ") as temporary:
         installer = Path(temporary) / "microsoft-support.exe"
@@ -130,13 +139,13 @@ def collect():
             if len(payload) != SIZE or hashlib.sha256(payload).hexdigest() != SHA256:
                 raise RuntimeError("package-integrity-failed")
             destination.write(payload)
-        for label, shell in shells:
+        for label, shell, clean_module_path, trusted_module_path in shells:
             for mode in ("unlocked-before", "read-locked", "unlocked-after"):
                 with rust_read_lock(installer) if mode == "read-locked" else nullcontext():
                     records.append({
                         "shell": label, "mode": mode,
-                        "actualProductionScript": execute(shell, actual_script, installer),
-                        "safeMetadataProbe": execute(shell, METADATA_SCRIPT, installer, metadata=True),
+                        "actualProductionScript": execute(shell, actual_script, installer, clean_module_path=clean_module_path, trusted_module_path=trusted_module_path),
+                        "safeMetadataProbe": execute(shell, METADATA_SCRIPT, installer, metadata=True, clean_module_path=clean_module_path, trusted_module_path=trusted_module_path),
                     })
     return {"schemaVersion": 1, "package": "vc2010-sp1-x86", "packageIntegrityVerified": True, "ownedTemporaryDirectoryRemoved": True, "observations": records}
 
