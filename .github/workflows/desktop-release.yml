@@ -28,18 +28,43 @@ on:
         options:
           - all
           - windows-x86_64
+          - windows-aarch64
+          - linux-x86_64
+          - linux-aarch64
           - macos-x86_64
+          - macos-aarch64
       real_tf2:
         description: Download and validate a real TF2 server on hosted Linux x64 (needs >40 GiB free).
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
+  select-targets:
+    name: Select native desktop targets
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - name: Check out CI configuration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the requested target and release options
+        id: targets
+        env:
+          INPUT_VALIDATION_TARGET: ${{ inputs.validation_target }}
+          INPUT_REAL_TF2: ${{ inputs.real_tf2 }}
+          INPUT_PUBLISH_DRAFT: ${{ inputs.publish_draft }}
+        run: python3 -B scripts/ci-desktop-targets.py
+
   build-desktop-bundles:
+    needs: select-targets
     strategy:
       fail-fast: false
-      matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.validation_target == 'windows-x86_64' && '[{"os":"windows-2025","target":"windows-x86_64"}]' || github.event_name == 'workflow_dispatch' && inputs.validation_target == 'macos-x86_64' && '[{"os":"macos-15-intel","target":"macos-x86_64"}]' || '[{"os":"ubuntu-24.04","target":"linux-x86_64"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64"},{"os":"windows-2025","target":"windows-x86_64"},{"os":"windows-11-arm","target":"windows-aarch64"},{"os":"macos-15-intel","target":"macos-x86_64"},{"os":"macos-15","target":"macos-aarch64"}]') }}
+      matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -65,14 +90,6 @@ jobs:
           REAL_TF2: ${{ inputs.real_tf2 }}
           PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: |
-          case "$VALIDATION_TARGET" in
-            ""|all|windows-x86_64|macos-x86_64) ;;
-            *) echo "Choose a supported validation target." >&2; exit 1 ;;
-          esac
-          if [ -n "$VALIDATION_TARGET" ] && [ "$VALIDATION_TARGET" != "all" ] && { [ "$REAL_TF2" = "true" ] || [ "$PUBLISH_DRAFT" = "true" ]; }; then
-            echo "Focused validation cannot run Linux TF2 or publish a release; select all targets." >&2
-            exit 1
-          fi
           version="$REQUESTED_VERSION"
           if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
             version="${GITHUB_REF_NAME}"
@@ -93,7 +110,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Set up build-only Python

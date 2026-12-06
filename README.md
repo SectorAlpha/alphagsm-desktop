@@ -25,7 +25,7 @@ Windows hosting support depends on the selected game and runtime. See
 
 | Tool | Version |
 |------|---------|
-| Node.js | 20+ |
+| Node.js | 22 LTS (used by CI) |
 | Rust / Cargo | stable (for desktop builds) |
 | Tauri CLI | bundled via `src-tauri` |
 
@@ -257,3 +257,9 @@ AlphaGSM Desktop is licensed under [GPL-3.0-or-later](LICENSE), matching AlphaGS
 The [project notice](NOTICE) records the copyright and the permission to use
 version 3 or any later version.
 Bundled dependencies and game artwork retain their own license and attribution notices.
+
+## Continuous integration
+
+Separate workflow-quality, unit-test and native-integration pipelines provide fast feedback.
+Release validation builds Windows, Linux and macOS packages on both supported architectures.
+See [CI and release checks](docs/ci.md) for manual platform selection and validation scope.

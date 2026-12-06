@@ -1,10 +1,8 @@
-name: Desktop Tests
+name: Desktop Integration Tests
 
 on:
   push:
-    branches:
-      - main
-      - "codex/**"
+    branches: [main, "codex/**"]
     paths:
       - ".github/workflows/desktop-tests.yml"
       - "package.json"
@@ -13,6 +11,9 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "tests/desktop/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
   pull_request:
     paths:
       - ".github/workflows/desktop-tests.yml"
@@ -22,15 +23,25 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "tests/desktop/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   linux-desktop-console:
+    name: Linux Rust bridge and Tauri console integration
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository without persisted credentials
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Checkout pinned AlphaGSM runtime source
         uses: actions/checkout@v4
@@ -40,11 +51,16 @@ jobs:
           path: AlphaGSM
           persist-credentials: false
 
-      - name: Set up Node.js
+      - name: Set up supported Node.js LTS
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -85,15 +101,45 @@ jobs:
       - name: Stage explicit console-test resources
         run: npm run desktop:stage-resources -- --source-only
 
-      - name: Verify owned test-driver cleanup
-        run: node --test tests/desktop/console-harness-cleanup.test.mjs
+      - name: Install build-only AlphaGSM test dependencies
+        run: python -m pip install -r AlphaGSM/requirements-runtime.txt
+
+      - name: Verify owned test-driver cleanup and embedded session identity
+        run: |
+          node --test tests/desktop/console-harness-cleanup.test.mjs
+          node --test tests/desktop/embedded-session-guard.test.mjs
+
+      - name: Run the serial native unit suite
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1 2>&1 | tee desktop-test-logs/rust-unit.log
 
       - name: Run Rust bridge seam tests
+        shell: bash
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml runs_status_command_through_resolved_alphagsm_executable -- --nocapture
-          cargo test --manifest-path src-tauri/Cargo.toml spawns_console_session_against_resolved_alphagsm_executable -- --nocapture
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          cargo test --manifest-path src-tauri/Cargo.toml runs_status_command_through_resolved_alphagsm_executable -- --nocapture 2>&1 | tee desktop-test-logs/rust-status.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' desktop-test-logs/rust-status.log
+          cargo test --manifest-path src-tauri/Cargo.toml spawns_console_session_against_resolved_alphagsm_executable -- --nocapture 2>&1 | tee desktop-test-logs/rust-console.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' desktop-test-logs/rust-console.log
 
       - name: Run desktop console harness
+        shell: bash
         env:
-          ALPHAGSM_SOURCE_ONLY_TEST_BUILD: '1'
-        run: xvfb-run -a npm run test:desktop:console
+          ALPHAGSM_SOURCE_ONLY_TEST_BUILD: "1"
+        run: |
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:console 2>&1 | tee desktop-test-logs/tauri-console.log
+
+      - name: Upload integration diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop-integration-logs
+          path: desktop-test-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7

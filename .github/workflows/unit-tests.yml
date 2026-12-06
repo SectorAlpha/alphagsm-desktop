@@ -1,0 +1,77 @@
+name: Unit Tests
+
+on:
+  push:
+    branches: [main, "codex/**"]
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "scripts/ci-desktop-targets.py"
+      - "tests/ci/**"
+      - "package.json"
+      - "package-lock.json"
+      - "src/**"
+      - "tests/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
+      - "vitest.config.*"
+  pull_request:
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "scripts/ci-desktop-targets.py"
+      - "tests/ci/**"
+      - "package.json"
+      - "package-lock.json"
+      - "src/**"
+      - "tests/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
+      - "vitest.config.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: CI contracts, frontend unit tests, and production frontend build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run stdlib CI contract tests (at least one required)
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests/ci", pattern="test_*.py")
+          if suite.countTestCases() == 0:
+              raise SystemExit("No CI contract tests were discovered")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(0 if result.wasSuccessful() else 1)
+          PYTHON
+
+      - name: Set up supported Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies from the lockfile
+        run: npm ci
+
+      # These app checks are mandatory: a missing app or failing check fails the job.
+      - name: Run frontend unit and component tests
+        run: npm test -- --maxWorkers=1
+
+      - name: Build the frontend
+        run: npm run build
