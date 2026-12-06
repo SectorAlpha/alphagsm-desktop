@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SshNode } from "../../domain/models";
 import type { LocalEnvironmentState } from "../local/useLocalEnvironment";
+import { saveSetupDraft } from "../setup/setupDraft";
 import { ServersPage } from "./ServersPage";
 import { persistServerBannerOverrides, SERVER_BANNER_OVERRIDE_STORAGE_KEY } from "./serverVisuals";
 
@@ -49,6 +50,24 @@ describe("SSH fleet on ServersPage", () => {
     expect(await screen.findByRole("link", { name: "Set up this computer" }))
       .toHaveAttribute("href", "/setup?scenario=local-missing-install");
     expect(screen.getByRole("link", { name: "Download a game server" })).toHaveAttribute("href", "/games?scenario=local-missing-install");
+  });
+
+  it("keeps the resume link in the same layout while local inventory arrives", async () => {
+    mocks.nodes.mockResolvedValue([]);
+    mocks.local.mockReturnValue({ status: "loading", environment: null, error: null, refresh: mocks.refresh });
+    saveSetupDraft({ destination: "local", moduleId: "tf2", desiredName: "Friday night", instanceId: "friday-night", step: "join" });
+    const { rerender } = renderPage("/");
+    const resume = screen.getByRole("link", { name: "Continue setup" });
+    const initialLayout = resume.closest(".server-library")!.className;
+
+    const discovered = missingInstall();
+    discovered.environment!.servers = [{ id: "friday-night", path: "/conf/friday-night.json" }];
+    mocks.local.mockReturnValue(discovered);
+    rerender(<MemoryRouter initialEntries={["/"]}><ServersPage /></MemoryRouter>);
+
+    await screen.findByRole("link", { name: "Open server friday-night on This machine" });
+    expect(screen.getByRole("link", { name: "Continue setup" })).toBe(resume);
+    expect(resume.closest(".server-library")!.className).toBe(initialLayout);
   });
 
   it("opens the Library and filters same-ID servers by their machine", async () => {

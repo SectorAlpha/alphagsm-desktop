@@ -236,7 +236,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   }
 
   return (
-    <section className={`server-library${instances.length > 0 ? " server-library-populated" : ""}`}>
+    <section className={`server-library${continued || instances.length > 0 ? " server-library-populated" : ""}`}>
       <header className="library-hero">
         <div className="library-hero-copy">
           <h1>Server Library</h1>
