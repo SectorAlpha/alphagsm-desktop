@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "pythonVersion": "3.12.16",
+  "pythonBuild": "20261201",
+  "sourceProject": "https://github.com/astral-sh/python-build-standalone",
+  "redistribution": {
+    "reviewed": "2026-12-05",
+    "policy": "Retain Python and bundled library notices, wheel dist-info licenses, and the AlphaGSM GPL-3.0-or-later license and complete matching source. This pack is a separate runtime distributed with the GPL-3.0-or-later desktop application.",
+    "sources": [
+      "https://docs.astral.sh/python-build-standalone/distributions/",
+      "https://docs.python.org/3.12/license.html"
+    ]
+  },
+  "targets": {
+    "macos-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
+      "bytes": 25406868,
+      "python": "python/bin/python3",
+      "rustTarget": "aarch64-apple-darwin"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "7ffb7d79b434bfab843c3b7cdc4a9d23a723717735c21503dc3c3bae07a2dc99",
+      "bytes": 44863830,
+      "python": "python/python.exe",
+      "rustTarget": "aarch64-pc-windows-msvc"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566",
+      "bytes": 53297029,
+      "python": "python/bin/python3",
+      "rustTarget": "aarch64-unknown-linux-gnu"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-apple-darwin-install_only.tar.gz",
+      "sha256": "5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e",
+      "bytes": 25125251,
+      "python": "python/bin/python3",
+      "rustTarget": "x86_64-apple-darwin"
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa",
+      "bytes": 47528372,
+      "python": "python/python.exe",
+      "rustTarget": "x86_64-pc-windows-msvc"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55",
+      "bytes": 68214832,
+      "python": "python/bin/python3",
+      "rustTarget": "x86_64-unknown-linux-gnu"
+    }
+  },
+  "wheels": [
+    {
+      "package": "python-crontab",
+      "version": "3.3.0",
+      "filename": "python_crontab-3.3.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/47/42/bb4afa5b088f64092036221843fc989b7db9d9d302494c1f8b024ee78a46/python_crontab-3.3.0-py3-none-any.whl",
+      "sha256": "739a778b1a771379b75654e53fd4df58e5c63a9279a63b5dfe44c0fcc3ee7884"
+    },
+    {
+      "package": "html5lib",
+      "version": "1.1",
+      "filename": "html5lib-1.1-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/6c/dd/a834df6482147d48e225a49515aabc28974ad5a4ca3215c18a882565b028/html5lib-1.1-py2.py3-none-any.whl",
+      "sha256": "0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d"
+    },
+    {
+      "package": "dnspython",
+      "version": "2.7.0",
+      "filename": "dnspython-2.7.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/68/1b/e0a87d256e40e8c888847551b20a017a6b98139178505dc7ffb96f04e954/dnspython-2.7.0-py3-none-any.whl",
+      "sha256": "b4c34b7d10b51bcc3a5071e7b8dee77939f1e878477eeecc965e9835f63c6c86"
+    },
+    {
+      "package": "six",
+      "version": "1.17.0",
+      "filename": "six-1.17.0-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl",
+      "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+    },
+    {
+      "package": "webencodings",
+      "version": "0.5.1",
+      "filename": "webencodings-0.5.1-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/f4/24/2a3e3df732393fed8b3ebf2ec078f05546de641fe1b667ee316ec1dcf3b7/webencodings-0.5.1-py2.py3-none-any.whl",
+      "sha256": "a0af1213f3c2226497a97e2b3aa01a7e4bee4f403f95be16fc9acd2947514a78"
+    }
+  ],
+  "additionalNotices": [
+    {
+      "package": "webencodings",
+      "url": "https://raw.githubusercontent.com/gsnedders/python-webencodings/v0.5.1/LICENSE",
+      "sha256": "f23bae6ada76095610a77137fb92aec7342723900211c5826d54b4c57907ca56",
+      "filename": "webencodings-0.5.1-LICENSE"
+    }
+  ],
+  "cliSource": {
+    "repository": "SectorAlpha/AlphaGSM",
+    "revision": "96655ed1f40632a1e95552fb4652336b63b82889"
+  },
+  "desktopPatches": [
+    {
+      "id": "desktop-preserve-existing-definition-v1",
+      "path": "scripts/runtime-patches/desktop-preserve-existing-definition-v1.json",
+      "sha256": "b1ae013ebf7dabe686d39aeea454e1e4babfab802dd46785b3fcab8dfe42f09b"
+    },
+    {
+      "id": "desktop-terraria-native-platform-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-native-platform-v1.json",
+      "sha256": "883b78ad6f15c3ea2f8fb3d45206d057eb987f47c48668a9d89f495d6a3c311b"
+    },
+    {
+      "id": "desktop-terraria-existing-world-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-existing-world-v1.json",
+      "sha256": "2a90c8782c1e683aeafbc00a80df9239205a22f762fca102ca87eb22638357e1"
+    },
+    {
+      "id": "desktop-portable-zip-v1",
+      "path": "scripts/runtime-patches/desktop-portable-zip-v1.json",
+      "sha256": "23f7ee191c11ca6280907c0ef0b2a8fb3d3d7497dc0c540ae6367ae23053be38"
+    },
+    {
+      "id": "desktop-terraria-local-network-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-local-network-v1.json",
+      "sha256": "dc7dd99a3232c6834a45bae6b55fbf8c0b4af2df5cb7f7b499623be29b86e887"
+    },
+    {
+      "id": "desktop-supervisor-cleanup-wait-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-cleanup-wait-v1.json",
+      "sha256": "e9c851ffdf0d6436ecded8b991ee6603bc0978f1f0e942a347607a97c26232f1"
+    },
+    {
+      "id": "desktop-tf2-preserve-steam-sdk-v1",
+      "path": "scripts/runtime-patches/desktop-tf2-preserve-steam-sdk-v1.json",
+      "sha256": "8ca1cdf4317f8e0afb33abd3d7db8206702fd587cc54afd39d83d41f223eb10f"
+    },
+    {
+      "id": "desktop-valve-preserve-steam-sdk-v1",
+      "path": "scripts/runtime-patches/desktop-valve-preserve-steam-sdk-v1.json",
+      "sha256": "4a8def0be63823a407f111143ac97f2ff155eed362e8aef633d01de6140f8970"
+    },
+    {
+      "id": "desktop-process-launch-hook-v1",
+      "path": "scripts/runtime-patches/desktop-process-launch-hook-v1.json",
+      "sha256": "a043f3842a6fe8fc465a1a645b90c3f63363295c0f78da563e85f36db53903f0"
+    },
+    {
+      "id": "desktop-source-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-source-process-console-v1.json",
+      "sha256": "ea84f014009ee807831227da5e0629daefab7fa340dc9b3b7af10959bb3e386f"
+    },
+    {
+      "id": "desktop-tf2-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-tf2-process-console-v1.json",
+      "sha256": "150c3a9a8e6b801f30ddc2b158a4568b842bab307d0e1c1c387524f0ec95f14c"
+    },
+    {
+      "id": "desktop-valve-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-valve-process-console-v1.json",
+      "sha256": "0f0cdf6c0da63900c647d1a4997b798f22116a97ec4e986ee141d9b3e1f63d2f"
+    },
+    {
+      "id": "desktop-supervisor-no-bytecode-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-no-bytecode-v1.json",
+      "sha256": "39cc06f8154dd9647bab2197515e8296d9ab051c05bf55b7299652b4cdc7cdfb"
+    },
+    {
+      "id": "desktop-windows-supervisor-relative-command-v1",
+      "path": "scripts/runtime-patches/desktop-windows-supervisor-relative-command-v1.json",
+      "sha256": "920afa5b3d511036edf922c515bcc13083e49b64517eb86b8b8b6278971f08ee"
+    },
+    {
+      "id": "desktop-terraria-windows-input-encoding-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-windows-input-encoding-v1.json",
+      "sha256": "826f06651ad549fd97eec316ae46134308f62e7d90bc1cfda5ad94b54ffffc9f"
+    },
+    {
+      "id": "desktop-process-input-encoding-hook-v1",
+      "path": "scripts/runtime-patches/desktop-process-input-encoding-hook-v1.json",
+      "sha256": "94874c27300eda3600135965b897f935b64341e6e1acc788ae8fabcbcf2775d9"
+    },
+    {
+      "id": "desktop-process-input-encoding-facade-v1",
+      "path": "scripts/runtime-patches/desktop-process-input-encoding-facade-v1.json",
+      "sha256": "5f6f67857e8d7818d8159299687d3f18e567ef496a50a09ce4355c6bfa61e4d9"
+    },
+    {
+      "id": "desktop-managed-input-encoding-start-v1",
+      "path": "scripts/runtime-patches/desktop-managed-input-encoding-start-v1.json",
+      "sha256": "f37517d6b3b5dc35a99f8f3ba73d7a5b49ddd671958f324126329d6aab802245"
+    },
+    {
+      "id": "desktop-managed-input-encoding-request-v1",
+      "path": "scripts/runtime-patches/desktop-managed-input-encoding-request-v1.json",
+      "sha256": "bfaf40622cc9fc7f4a5b8a56377af0f1c44dbb096ab28171521792e74421a205"
+    },
+    {
+      "id": "desktop-console-writer-input-encoding-v1",
+      "path": "scripts/runtime-patches/desktop-console-writer-input-encoding-v1.json",
+      "sha256": "5f64e7337a374f85239adc765f2fae26270df4ee3cf898cd8222bcb3a551c0f0"
+    },
+    {
+      "id": "desktop-supervisor-input-encoding-validation-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-input-encoding-validation-v1.json",
+      "sha256": "44350ba83da09ff9f9c0277835af950dc62fc7abde0c91aa1a7fef7e740ad414"
+    },
+    {
+      "id": "desktop-supervisor-input-encoding-delivery-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-input-encoding-delivery-v1.json",
+      "sha256": "6589ca420a2bd4530d12b3c1995c8a81da802a910041478e015892d0813788b3"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Jobs progress lanes</title>
+  <desc id="desc">First-party jobs hero artwork showing staggered execution lanes and progress nodes in a light-mode palette.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5faff" />
+      <stop offset="55%" stop-color="#e8f1fb" />
+      <stop offset="100%" stop-color="#e5edf8" />
+    </linearGradient>
+    <linearGradient id="lane" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2a69a7" stop-opacity="0.08" />
+      <stop offset="50%" stop-color="#2a69a7" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#0e8f85" stop-opacity="0.12" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)" />
+
+  <g transform="translate(118 154)">
+    <rect x="0" y="0" width="1364" height="96" rx="28" fill="url(#lane)" />
+    <rect x="0" y="146" width="1240" height="96" rx="28" fill="url(#lane)" />
+    <rect x="0" y="292" width="1108" height="96" rx="28" fill="url(#lane)" />
+    <rect x="0" y="438" width="958" height="96" rx="28" fill="url(#lane)" />
+  </g>
+
+  <g transform="translate(162 202)">
+    <circle cx="82" cy="0" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="426" cy="0" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="820" cy="0" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="1186" cy="0" r="18" fill="#0e8f85" opacity="0.54" />
+
+    <circle cx="146" cy="146" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="532" cy="146" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="884" cy="146" r="18" fill="#c35a4c" opacity="0.48" />
+
+    <circle cx="208" cy="292" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="566" cy="292" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="930" cy="292" r="18" fill="#c35a4c" opacity="0.48" />
+
+    <circle cx="264" cy="438" r="18" fill="#2a69a7" opacity="0.62" />
+    <circle cx="612" cy="438" r="18" fill="#c35a4c" opacity="0.48" />
+  </g>
+
+  <g transform="translate(1016 132)">
+    <rect x="0" y="0" width="356" height="240" rx="26" fill="#f8fbff" fill-opacity="0.88" stroke="#2a69a7" stroke-opacity="0.18" stroke-width="3" />
+    <rect x="34" y="34" width="118" height="18" rx="9" fill="#2a69a7" fill-opacity="0.18" />
+    <rect x="34" y="84" width="248" height="12" rx="6" fill="#2a69a7" fill-opacity="0.08" />
+    <rect x="34" y="126" width="286" height="12" rx="6" fill="#2a69a7" fill-opacity="0.08" />
+    <rect x="34" y="168" width="212" height="12" rx="6" fill="#0e8f85" fill-opacity="0.14" />
+  </g>
+
+  <g transform="translate(106 740)">
+    <rect x="0" y="0" width="248" height="18" rx="9" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="286" y="0" width="248" height="18" rx="9" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="572" y="0" width="248" height="18" rx="9" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="858" y="0" width="248" height="18" rx="9" fill="#c35a4c" fill-opacity="0.14" />
+  </g>
+</svg>

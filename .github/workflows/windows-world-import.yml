@@ -1,0 +1,109 @@
+name: Windows first-world import diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      real_world:
+        description: Download Terraria 1462 and run native guided world creation
+        type: boolean
+        default: false
+      graceful_stop:
+        description: Observe the real native Stop command after world creation
+        type: boolean
+        default: false
+      console_input_encoding:
+        description: Compare the unmodified writer with an explicit owned-runtime diagnostic override
+        type: choice
+        default: utf8
+        options:
+          - utf8
+          - utf16le
+
+permissions:
+  contents: read
+
+jobs:
+  probe-private-runtime:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout desktop diagnostic
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned AlphaGSM runtime source
+        uses: actions/checkout@v4
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Set up runtime launcher compiler
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify diagnostic contracts
+        run: |
+          python -m unittest discover -s tests/desktop -p test_first_world_import_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_native_world_fixture.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_world_state_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_terraria_prerequisite_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_directx_prerequisite_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_xna_prerequisite_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build pinned private runtime only
+        run: python scripts/build-runtime-pack.py --output runtime-pack --version import-probe --expected-target windows-x86_64
+
+      - name: Compare empty and private-Python paths at installed depth
+        run: python scripts/verify-windows-world-imports.py --runtime-pack-dir runtime-pack --output windows-world-imports.json
+
+      - name: Prepare verified Terraria x86 prerequisite on disposable runner
+        if: inputs.real_world
+        shell: pwsh
+        run: ./scripts/prepare-windows-terraria.ps1
+
+      - name: Prepare verified Terraria legacy DirectX components on disposable runner
+        if: inputs.real_world
+        shell: pwsh
+        run: ./scripts/prepare-windows-directx.ps1
+
+      - name: Prepare verified Terraria XNA Framework on disposable runner
+        if: inputs.real_world
+        shell: pwsh
+        run: ./scripts/prepare-windows-xna.ps1
+
+      - name: Diagnose native Terraria first-world creation
+        if: inputs.real_world
+        timeout-minutes: 12
+        env:
+          ALPHAGSM_REAL_WORLD_TEST: '1'
+        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json ${{ inputs.graceful_stop && '--graceful-stop' || '' }} ${{ inputs.console_input_encoding == 'utf16le' && '--console-input-encoding utf16le' || '' }}
+
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-world-import-diagnostic
+          path: |
+            windows-world-imports.json
+            windows-native-world.json
+            windows-terraria-prerequisite.json
+            windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
+            runtime-pack/process-verification.json
+          if-no-files-found: warn

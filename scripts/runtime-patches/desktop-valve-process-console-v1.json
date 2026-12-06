@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-valve-process-console-v1",
+  "path": "src/utils/valve_server.py",
+  "reason": "Expose an optional host-process terminal command for shared Source modules only. GoldSrc, original payload and Docker getters, and existing Steam SDK preservation remain unchanged.",
+  "find": "    if engine == \"source\":\n        caller_globals[\"wake_a2s_query\"] = wake_source_server_for_a2s\n",
+  "replace": "    if engine == \"source\":\n        def get_process_start_command(server):\n            return import_module(\"utils.source_console\").build_source_process_start_command(server, get_start_command)\n        exported_namespace.get_process_start_command = get_process_start_command\n        caller_globals[\"get_process_start_command\"] = get_process_start_command\n        caller_globals[\"wake_a2s_query\"] = wake_source_server_for_a2s\n"
+}

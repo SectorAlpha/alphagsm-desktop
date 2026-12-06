@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-supervisor-cleanup-wait-v1",
+  "path": "src/screen/managed_subprocess.py",
+  "reason": "Wait up to five seconds for a gracefully stopped game supervisor to retire its endpoint and release ownership before removing its stale session. Preserve the immediate per-session start lock and refusal to remove evidence for a busy supervisor or live game process.",
+  "find": "            with state_lock(session / \"owner\", timeout=0):\n",
+  "replace": "            # A stopped child may be reported before its supervisor retires\n            # the endpoint. Wait for bounded cleanup before inspecting it.\n            with state_lock(session / \"owner\", timeout=5):\n"
+}

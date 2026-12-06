@@ -1,0 +1,16 @@
+.first-world-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: clamp(1.2rem, 4vw, 2rem);
+  border: 1px solid var(--accent);
+  border-radius: .6rem;
+  background: var(--panel);
+  color: var(--text);
+}
+.first-world-dialog::backdrop { background: rgb(3 10 20 / .8); }
+.first-world-dialog h2 { margin: 0; }
+.first-world-dialog dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .5rem 1.2rem; }
+.first-world-dialog dd { margin: 0; overflow-wrap: anywhere; }
+
+.first-world-warning { grid-column: 1 / -1; }
