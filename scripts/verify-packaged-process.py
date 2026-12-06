@@ -39,10 +39,11 @@ def verify(root, output):
             "print('saved', flush=True)\n", encoding="utf-8")
         logs = profile / "logs with spaces"
         launch = (
-            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import os, sys; sys.path.insert(0, sys.argv[1]); "
             "from screen.managed_subprocess import ManagedSubprocessBackend; "
             "ManagedSubprocessBackend('DesktopPack#', sys.argv[2], 2).start("
-            "'fixture', [sys.executable, '-u', sys.argv[3]])"
+            "'fixture', ['./' + os.path.basename(sys.executable), '-u', sys.argv[3]], "
+            "cwd=os.path.dirname(sys.executable))"
         )
         control = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
@@ -53,8 +54,10 @@ def verify(root, output):
             "backend.send_input('fixture', 'stop\\n')"
         )
         base = [sys.executable, "-I", "-B", "-c"]
+        if profile.resolve() == Path(sys.executable).resolve().parent:
+            raise RuntimeError("The process fixture must launch from a different parent directory")
         def checked(arguments, timeout):
-            result = subprocess.run(arguments, env=environment, check=False,
+            result = subprocess.run(arguments, env=environment, cwd=profile, check=False,
                                     capture_output=True, text=True, timeout=timeout)
             if result.returncode:
                 # These processes contain only this owned fixture. Retain the
@@ -95,6 +98,7 @@ def verify(root, output):
                     os.environ[key] = value
         evidence = {"result": "passed", "platform": sys.platform, "architecture": platform.machine(),
                     "python": platform.python_version(), "privateInterpreter": True, "emptyPath": True,
+                    "relativeExecutable": True, "unrelatedParentDirectory": True,
                     "checks": ["independent invocation", "console input", "graceful save and stop", "restart", "forced teardown"]}
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

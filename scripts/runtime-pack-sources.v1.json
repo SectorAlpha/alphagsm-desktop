@@ -169,6 +169,11 @@
       "id": "desktop-supervisor-no-bytecode-v1",
       "path": "scripts/runtime-patches/desktop-supervisor-no-bytecode-v1.json",
       "sha256": "39cc06f8154dd9647bab2197515e8296d9ab051c05bf55b7299652b4cdc7cdfb"
+    },
+    {
+      "id": "desktop-windows-supervisor-relative-command-v1",
+      "path": "scripts/runtime-patches/desktop-windows-supervisor-relative-command-v1.json",
+      "sha256": "920afa5b3d511036edf922c515bcc13083e49b64517eb86b8b8b6278971f08ee"
     }
   ]
 }
