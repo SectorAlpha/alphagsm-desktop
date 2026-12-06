@@ -56,6 +56,14 @@ if a restart is required. Component checks exercise the missing, canceled and
 failed support flows; the real GUI game journey exercises the ready state.
 Interactive UAC/license behavior still needs the Windows 11 hardware playtest.
 
+Restart requests remain authoritative across app restarts. The stored boot
+identity is compared with the next Windows boot; DLL files becoming visible
+does not clear a pending restart. The fixed PowerShell CIM query has a
+10-second bound. A [native x64/ARM timing probe](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47613591964)
+measured a healthy ARM cold query at 4.953 seconds and repeated queries at
+0.453 seconds; all boot identities were stable. A timeout keeps restart state
+pending, and CI executes the real query twice without a warm-up or skip.
+
 Terraria variants and other catalog entries do not inherit this game's support
 claim. Linux-only SteamCMD installers remain blocked on Windows even when the
 game runtime is Docker. Docker hosting also needs a working Linux-container

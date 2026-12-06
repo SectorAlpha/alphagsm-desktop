@@ -1,5 +1,7 @@
 """Execute the shipped interactive launcher's exception/result contract safely."""
 import os
+import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -60,3 +62,19 @@ $msi=New-MicrosoftSupportStartInfo '/owned/setup.msi' 'msi'
 if ($msi.Arguments -ne '/i "/owned/setup.msi"' -or !$msi.UseShellExecute -or $msi.Verb -ne 'runas') { throw 'MSI setup must use only interactive /i' }
 if ($msi.FileName -notmatch 'System32[\\/]msiexec.exe$') { throw 'MSI must use the fixed Windows system installer' }
 ''')
+
+    def test_actual_embedded_signature_script_accepts_only_valid_microsoft_signers(self):
+        source = SCRIPT.parents[1] / "src/alphagsm/windows_terraria.rs"
+        literal = re.search(r'const SIGNATURE_SCRIPT: &str = (".*?");', source.read_text()).group(1)
+        script = json.loads(literal)
+        for status, subject, expected in [
+            ("Valid", "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US", 0),
+            ("NotTrusted", "CN=Microsoft Corporation, O=Microsoft Corporation", 1),
+            ("Valid", "CN=Microsoft Corporation, O=Other Corporation", 1),
+            ("Valid", "CN=Other Publisher, O=Microsoft Corporation", 1),
+        ]:
+            with self.subTest(status=status, subject=subject):
+                prefix = "function Get-AuthenticodeSignature { [pscustomobject]@{Status=$env:ALPHAGSM_SIGNATURE_STATUS; SignerCertificate=[pscustomobject]@{Subject=$env:ALPHAGSM_SIGNATURE_SUBJECT}} }; "
+                environment = {**os.environ, "ALPHAGSM_SIGNATURE_STATUS": status, "ALPHAGSM_SIGNATURE_SUBJECT": subject}
+                result = subprocess.run([self.powershell,"-NoLogo","-NoProfile","-NonInteractive","-Command",prefix+script],env=environment,capture_output=True,text=True,timeout=15)
+                self.assertEqual(result.returncode, expected, result.stderr)

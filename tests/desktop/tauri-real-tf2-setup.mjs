@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { prepareLinuxDesktopApplication } from "./linux-package-fixture.mjs";
+import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
 import { assertOwnedDesktopProfile, assertRuntimeStopped, monitorDriver, reserveTcpPorts, waitForDriverReady, withVerifiedCleanup } from "./tf2-acceptance-safety.mjs";
 import { TF2_PROFILE_MARKER, validateTf2ResumeProfile, assertOwnedProfilePath, readTf2Activation, findTf2InstallOperation, assertTf2Installed, isTestOwnedSdkLink, requireTf2ProcessPatches } from "./tf2-acceptance-safety.mjs";
 
@@ -111,7 +112,7 @@ const connect = async () => {
   const session = await remote({ hostname: "127.0.0.1", port: driverPort, logLevel: "error", connectionRetryCount: 0, connectionRetryTimeout: 90000,
     capabilities: { "tauri:options": { application: binary } } });
   try {
-    await session.waitUntil(() => session.execute(() => Boolean(window.__TAURI_INTERNALS__)), { timeout: 30000 });
+    await assertEmbeddedDesktopSession(session);
     checkDriver();
     const discovery = await invokeFor(session, "discover_local_environment");
     assertOwnedDesktopProfile(discovery, { config, userConfig, conf });
@@ -386,7 +387,7 @@ await withVerifiedCleanup({ run: async () => {
     return evidence;
   } catch (error) {
     console.error(error);
-    if (browser) {
+    if (isVerifiedEmbeddedSession(browser)) {
       try {
         const checkpoint = await browser.executeAsync((done) => {
           window.__TAURI_INTERNALS__.invoke("load_guided_state").then((saved) => done({

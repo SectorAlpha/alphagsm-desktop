@@ -186,7 +186,9 @@ fn xna_state() -> RuntimeState {
 fn boot_id() -> Option<String> {
     let mut command = Command::new(powershell()?);
     command.args(["-NoLogo","-NoProfile","-NonInteractive","-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Console]::Write([string](Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks)"]);
-    let bytes = super::windows_docker::bounded_output(&mut command, Duration::from_secs(4))?;
+    // A healthy cold Windows ARM64 PowerShell/CIM query took 4.953 seconds in
+    // native CI. Keep this bounded while allowing the first query to initialize.
+    let bytes = super::windows_docker::bounded_output(&mut command, Duration::from_secs(10))?;
     let value = std::str::from_utf8(&bytes).ok()?.trim();
     (!value.is_empty() && value.len() <= 32 && value.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| value.to_string())

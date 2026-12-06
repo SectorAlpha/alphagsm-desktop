@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { prepareLinuxDesktopApplication } from "./linux-package-fixture.mjs";
+import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const binary = process.env.ALPHAGSM_DESKTOP_BINARY ?? path.join(root, "src-tauri/target/debug/alphagsm-desktop");
@@ -112,7 +113,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
   }
   browser=await remote({hostname:"127.0.0.1",port:4446,logLevel:"error",
     capabilities:{"tauri:options":{application:packagedApplication.application}}});
-  await browser.waitUntil(()=>browser.execute(()=>Boolean(window.__TAURI_INTERNALS__)),{timeout:30000});
+  await assertEmbeddedDesktopSession(browser);
   await browser.execute(()=>{localStorage.clear(); history.replaceState(null,"","/setup?game=teamfortress2"); window.dispatchEvent(new PopStateEvent("popstate"));});
   const continueLink=await browser.$('a=Continue with selected game');
   await continueLink.waitForDisplayed({timeout:20000});
@@ -147,7 +148,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
   await browser.deleteSession();
   browser=await remote({hostname:"127.0.0.1",port:4446,logLevel:"error",
     capabilities:{"tauri:options":{application:packagedApplication.application}}});
-  await browser.waitUntil(()=>browser.execute(()=>Boolean(window.__TAURI_INTERNALS__)),{timeout:30000});
+  await assertEmbeddedDesktopSession(browser);
   await browser.$('a=Continue setup').waitForDisplayed({timeout:15000});
   await browser.$('a=Continue setup').click();
   await browser.$('a=Open server').waitForDisplayed({timeout:15000});
@@ -174,7 +175,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
   console.log("PASS desktop GUI: inspect → name → download → navigate → restart → continue → start → mapped address → second instance.");
 } catch (error) {
   console.error(error);
-  if (browser) {
+  if (isVerifiedEmbeddedSession(browser)) {
     console.error("GUI failure state:", (await browser.$("body").getText()).slice(0,6000));
     console.error("Native inspection:", await browser.executeAsync((done) => {
       window.__TAURI_INTERNALS__.invoke("inspect_local_setup", { moduleId: "teamfortress2" }).then(done).catch((e)=>done(String(e)));
@@ -186,7 +187,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
   }
   throw error;
 } finally {
-  if(browser) await browser.deleteSession();
+  if(isVerifiedEmbeddedSession(browser)) await browser.deleteSession();
   try {
     if (process.platform !== "win32") process.kill(-driverProcess.pid, "SIGTERM");
     else driverProcess.kill();

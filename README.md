@@ -133,6 +133,31 @@ npm run test:desktop:console
 
 That harness builds the debug Tauri app, launches the real desktop window, injects a fake `alphagsm` binary into `PATH`, and verifies both one-shot server commands and the PTY-backed mounted console path.
 
+The setup and real-game harnesses use an existing desktop build. After preparing
+the private runtime pack above, build their default debug executable with the
+Tauri CLI so frontend assets and runtime resources are included:
+
+```bash
+ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npx tauri build --debug --no-bundle
+npm run test:desktop:setup
+```
+
+Standalone native tests require the embedded frontend. A plain `cargo build`
+uses the configured development URL at `localhost:5173`; the harnesses reject
+that origin before changing storage or invoking native commands. They also
+verify the AlphaGSM title and bridge after reopening the app.
+
+To select a release candidate built with `npm run desktop:build`, set its path
+explicitly instead of using the default debug executable:
+
+```bash
+ALPHAGSM_DESKTOP_BINARY="$PWD/src-tauri/target/release/alphagsm-desktop" npm run test:desktop:setup
+```
+
+The Linux setup and TF2 harnesses extract the matching Debian package for this
+release check. For Windows real-game validation, select the installed `.exe`
+with `ALPHAGSM_DESKTOP_BINARY`, as the release workflow does.
+
 An opt-in Linux TF2 journey downloads the real dedicated server with anonymous
 SteamCMD, checks its configured map through a local A2S query, and exercises
 stop/restart and reopening the app. Build a private-runtime desktop first, then

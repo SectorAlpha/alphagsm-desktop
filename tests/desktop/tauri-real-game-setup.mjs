@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { probeWindowsStartup } from "./windows-startup-probe.mjs";
+import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
 
 assert.equal(process.env.ALPHAGSM_REAL_GAME_TEST, "1", "Set ALPHAGSM_REAL_GAME_TEST=1 to authorize this real game download.");
 assert(["linux", "win32"].includes(process.platform), "This acceptance test currently supports Linux and Windows.");
@@ -59,7 +60,7 @@ const connect = async () => {
   const session = await remote({ hostname: "127.0.0.1", port: 4447, logLevel: "error",
     connectionRetryCount: 0, connectionRetryTimeout: 90000,
     capabilities: { "tauri:options": { application: binary, ...(webviewOptions ? { webviewOptions } : {}) } } });
-  await session.waitUntil(() => session.execute(() => Boolean(window.__TAURI_INTERNALS__)), { timeout: 30000 });
+  await assertEmbeddedDesktopSession(session);
   return session;
 };
 const invoke = (command, args) => browser.executeAsync((name, values, done) => {
@@ -258,7 +259,7 @@ try {
   catch { console.error("The isolated Windows world-state diagnostics could not finish."); }
   try { recordWorldImportDiagnostics(); }
   catch { console.error("The isolated world import diagnostics could not finish."); }
-  if (browser) {
+  if (isVerifiedEmbeddedSession(browser)) {
     try {
       console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));
       console.error("Setup inspection:", await invoke("inspect_local_setup", { moduleId: "terraria.vanilla" }));
@@ -268,7 +269,7 @@ try {
   throw error;
 } finally {
   if (browser) {
-    try { if (started) console.log("Temporary server stop:", await invoke("run_local_server_command", { serverId: "lan-adventure", command: "stop" })); } catch {}
+    try { if (started && isVerifiedEmbeddedSession(browser)) console.log("Temporary server stop:", await invoke("run_local_server_command", { serverId: "lan-adventure", command: "stop" })); } catch {}
     try { await browser.deleteSession(); } catch {}
   }
   if (started && existsSync(path.join(managed, ".runtime-current"))) {
