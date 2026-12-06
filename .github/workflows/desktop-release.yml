@@ -153,6 +153,18 @@ jobs:
       - name: Verify embedded desktop test identity checks
         run: node tests/desktop/embedded-session-guard.test.mjs
 
+      - name: Verify Windows retained-profile readiness policy
+        if: runner.os == 'Windows'
+        run: node tests/desktop/windows-profile-readiness.test.mjs
+
+      - name: Verify fixed Windows PowerShell process observer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $windowsPowerShell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/desktop/windows-profile-processes.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install native Windows test dependencies
         if: runner.os == 'Windows'
         run: python -m pip install -r AlphaGSM/requirements.txt

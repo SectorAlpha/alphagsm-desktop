@@ -128,6 +128,14 @@ The workflow locates or provisions the signed Microsoft WebView2 Runtime,
 downloads a signed EdgeDriver matching that runtime, and uses the real Tauri
 executable. The installed Edge browser is not used to infer the WebView2 version.
 Provisioning details and native driver logs are retained with the CI evidence.
+For app-reopen acceptance, the harness retains the same WebView profile and
+waits up to 20 seconds for the owned app/browser processes to exit and existing
+Preferences/Local State files to become readable JSON objects. EdgeDriver can
+finish Quit before WebView2 has released its profile resources; Microsoft's
+[BrowserProcessExited documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environment5)
+describes that lifecycle boundary. Readiness diagnostics contain only counts,
+flags and file sizes. The harness does not reset the profile, retry NewSession
+or extend the game lifecycle budgets.
 The subprocess test keeps HOME
 unchanged and isolates storage through AlphaGSM configuration and temporary
 Windows application-data paths.

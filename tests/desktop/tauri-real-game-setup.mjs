@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { probeWindowsStartup } from "./windows-startup-probe.mjs";
 import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
+import { waitForRetainedWindowsProfile } from "./windows-profile-readiness.mjs";
 
 assert.equal(process.env.ALPHAGSM_REAL_GAME_TEST, "1", "Set ALPHAGSM_REAL_GAME_TEST=1 to authorize this real game download.");
 assert(["linux", "win32"].includes(process.platform), "This acceptance test currently supports Linux and Windows.");
@@ -51,6 +52,7 @@ driverProcess.stderr.on("data", (chunk) => process.stderr.write(chunk));
 let browser;
 let started = false;
 let windowsPrerequisite = null;
+let windowsProfileReadiness = null;
 const connect = async () => {
   const webviewOptions = windows ? {
     userDataFolder: path.join(temp, "webview"),
@@ -228,6 +230,11 @@ try {
   assert.equal(launchedGame().inputEncoding, consoleInputEncoding, "Ordinary Start changed the game's console input encoding");
   console.log("Ordinary Start reopened the existing world.");
   await browser.deleteSession();
+  if (windows) {
+    windowsProfileReadiness = await waitForRetainedWindowsProfile({ profileRoot: temp,
+      userDataFolder: path.join(temp, "webview"), applicationPath: binary });
+    console.log("Retained Windows profile is ready for app reopen:", JSON.stringify(windowsProfileReadiness));
+  }
   browser = await connect();
   const server = await browser.$('a*=LAN adventure');
   await server.waitForDisplayed({ timeout: 20000 });
@@ -252,6 +259,7 @@ try {
     clientJoinVerified: false, networkReachabilityVerified: false, shutdownVerified: true,
     consoleInputEncoding,
     ...(windowsPrerequisite ? { windowsPrerequisite } : {}),
+    ...(windowsProfileReadiness ? { windowsProfileReadiness } : {}),
     runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),
     checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen", "verified final shutdown"] };

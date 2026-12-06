@@ -69,6 +69,9 @@ jobs:
       - name: Install frontend dependencies from the lockfile
         run: npm ci
 
+      - name: Test Windows retained-profile readiness policy
+        run: node tests/desktop/windows-profile-readiness.test.mjs
+
       # These app checks are mandatory: a missing app or failing check fails the job.
       - name: Run frontend unit and component tests
         run: npm test -- --maxWorkers=1
