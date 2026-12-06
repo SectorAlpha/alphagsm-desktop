@@ -7,6 +7,10 @@ on:
         description: Download Terraria 1462 and run native guided world creation
         type: boolean
         default: false
+      graceful_stop:
+        description: Observe the real native Stop command after world creation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,7 +85,7 @@ jobs:
         timeout-minutes: 12
         env:
           ALPHAGSM_REAL_WORLD_TEST: '1'
-        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json
+        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json ${{ inputs.graceful_stop && '--graceful-stop' || '' }}
 
       - name: Preserve diagnostic evidence
         if: always()

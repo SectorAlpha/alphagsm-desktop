@@ -26,6 +26,8 @@ PHASES = frozenset(("reading-world-options", "loading-server-tools", "locating-s
                     "preparing-world-settings", "starting-game-server", "waiting-for-world", "saving-world", "unknown"))
 CATEGORIES = frozenset(("invalid-json", "missing-python-module", "python-import", "file-access", "missing-file",
                         "timeout", "invalid-world-state", "os-error", "unexpected-error"))
+STOP_EVENTS = frozenset(("core-stop-entered", "core-stop-returned", "core-stop-error",
+                         "exit-input-entered", "exit-input-returned", "exit-input-error"))
 
 
 def safe_helper_output(stdout, stderr):
@@ -35,6 +37,20 @@ def safe_helper_output(stdout, stderr):
         if match and match[1] in PHASES and match[2] in CATEGORIES:
             failures.append({"phase": match[1], "category": match[2]})
     return {"messages": [line for line in stdout.splitlines() if line in MESSAGES], "failures": failures}
+
+
+def safe_stop_output(output, events):
+    selected = []
+    for line in events.splitlines()[:32]:
+        try:
+            event = json.loads(line).get("event")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(event, str) and event in STOP_EVENTS:
+            selected.append(event)
+    return {"coreStopEntered": bool(re.search(r"(?m)^Will try and stop server for [1-5] minutes\r?$", output)),
+            "retryObserved": bool(re.search(r"(?m)^Server isn't stopping after [1-5] minutes\r?$", output)),
+            "forceFallbackObserved": "Killing Server" in output.splitlines(), "events": selected}
 
 
 def isolated_environment(profile, runtime, config, user_config, parent):
@@ -98,6 +114,19 @@ def observe_world(helper, snapshot, *, clock=time.monotonic, sleep=time.sleep):
         sleep(1)
 
 
+def observe_graceful_stop(process, snapshot, *, clock=time.monotonic, sleep=time.sleep):
+    started = clock()
+    reports = []
+    for seconds in (5, 15, 30):
+        while clock() - started < seconds:
+            sleep(min(1, seconds - (clock() - started)))
+        report = snapshot(seconds)
+        reports.append(report)
+        if process.poll() is not None:
+            break
+    return reports
+
+
 def require_disposable_runner():
     if (sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -132,11 +161,21 @@ def runtime_control(arguments):
     mode, profile, runtime, config, user_config, port = arguments
     profile, runtime, config, user_config = map(Path, (profile, runtime, config, user_config))
     guard_profile(profile, runtime, config, user_config)
-    if mode not in ("status", "stop") or not Path(sys.executable).resolve().is_relative_to(runtime.resolve() / "python"):
+    if mode not in ("status", "stop", "observe", "trace-stop") or not Path(sys.executable).resolve().is_relative_to(runtime.resolve() / "python"):
         raise ValueError("Use the owned runtime's private interpreter")
     validate_definition(profile, profile / "game-data/conf" / (SERVER_ID + ".json"), int(port))
     os.environ.update(ALPHAGSM_ROOT=str(runtime), ALPHAGSM_CONFIG_LOCATION=str(config), ALPHAGSM_USERCONFIG_LOCATION=str(user_config))
     sys.path.insert(0, str(runtime / "src"))
+    if mode == "trace-stop":
+        return trace_core_stop(profile, runtime)
+    if mode == "observe":
+        # Never construct Server while the concurrent CLI may hold its state.
+        from types import SimpleNamespace
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            from server.runtime import ProcessRuntime
+            running = bool(ProcessRuntime().is_running(SimpleNamespace(name=SERVER_ID)))
+        print(json.dumps({"result": "passed", "running": running}))
+        return 0
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         from server.server import DATAPATH, Server
         from server.runtime import get_runtime
@@ -158,6 +197,46 @@ def runtime_control(arguments):
         running = bool(backend.is_running(server))
     print(json.dumps({"result": "passed", "running": running}))
     return 0
+
+
+def trace_core_stop(profile, runtime):
+    """Forward the real core entrypoint unchanged, recording fixed hook phases."""
+    import core
+    from server import runtime as runtime_module
+    from server.server import Server
+    events = profile / "stop-events.jsonl"
+    def mark(event):
+        if event not in STOP_EVENTS:
+            raise ValueError("Unexpected stop event")
+        with events.open("a", encoding="utf-8") as destination:
+            destination.write(json.dumps({"event": event}) + "\n")
+    original_stop = Server.stop
+    original_send = runtime_module.send_to_server
+    def stop(server, *args, **kwargs):
+        if server.name != SERVER_ID:
+            raise ValueError("Unexpected stop target")
+        mark("core-stop-entered")
+        try:
+            result = original_stop(server, *args, **kwargs)
+        except BaseException:
+            mark("core-stop-error")
+            raise
+        mark("core-stop-returned")
+        return result
+    def send(server, text):
+        if server.name != SERVER_ID or text != "\nexit\n":
+            raise ValueError("Unexpected stop input")
+        mark("exit-input-entered")
+        try:
+            result = original_send(server, text)
+        except BaseException:
+            mark("exit-input-error")
+            raise
+        mark("exit-input-returned")
+        return result
+    Server.stop = stop
+    runtime_module.send_to_server = send
+    return core.main(str(runtime / "bin/alphagsm.exe"), [SERVER_ID, "stop"])
 
 
 def extract_verified_pack(folder, profile):
@@ -213,7 +292,65 @@ def helper_output(profile):
     return safe_helper_output(read("helper.stdout"), read("helper.stderr"))
 
 
-def run_diagnostic(folder):
+def terminate_owned_stop_cli(process):
+    if process is None or process.poll() is not None:
+        return False
+    # The bundled Rust launcher waits for a private Python child. Terminating
+    # only its parent would leave that child holding metadata locks. The game
+    # belongs to the separate first-world helper, never to this Stop CLI tree.
+    taskkill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
+    result = subprocess.run([str(taskkill), "/PID", str(process.pid), "/T", "/F"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode != 0:
+        raise ValueError("The owned Stop CLI tree cleanup was not verified")
+    process.wait(timeout=10)
+    return True
+
+
+def diagnose_graceful_stop(cli, python, profile, runtime, config, user_config, port, environment, control):
+    phases = []
+    for mode in ("bundled-cli", "traced-core-entrypoint"):
+        output_path = profile / (mode + "-stop.log")
+        arguments = ([str(cli), SERVER_ID, "stop"] if mode == "bundled-cli" else
+                     [str(python), "-I", "-B", str(Path(__file__).resolve()), "--control", "trace-stop",
+                      *map(str, (profile, runtime, config, user_config, port))])
+        process = None
+        phase = {"entrypoint": mode, "observations": []}
+        phases.append(phase)
+        with output_path.open("wb") as output:
+            try:
+                process = subprocess.Popen(arguments, cwd=profile, env=environment, stdin=subprocess.DEVNULL,
+                                           stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
+                started = time.monotonic()
+                def snapshot(seconds):
+                    state = private_json(python, [REPO / "tests/desktop/windows-world-state-probe.py", profile, runtime,
+                                                  config, user_config, SERVER_ID], profile, environment)
+                    state.pop("startupText", None)
+                    state.pop("startupBytesCaptured", None)
+                    with output_path.open("rb") as source:
+                        raw = source.read(65536)
+                    event_path = profile / "stop-events.jsonl"
+                    events = event_path.read_text(encoding="utf-8")[:65536] if event_path.exists() else ""
+                    return {"seconds": seconds, "elapsedSeconds": round(time.monotonic() - started, 2),
+                            "cliRunning": process.poll() is None, "cliExitCode": process.poll(),
+                            "running": control("observe")["running"], "outputBytes": output_path.stat().st_size,
+                            "stop": safe_stop_output(raw.decode("utf-8", errors="replace"), events), "state": state}
+                observations = observe_graceful_stop(process, snapshot)
+                phase.update(observations=observations, exitCodeBeforeCleanup=process.poll(),
+                             gracefulVerified=process.poll() == 0 and observations[-1]["running"] is False,
+                             stopCliTerminatedAfterObservation=process.poll() is None)
+            finally:
+                # End only this diagnostic CLI after observing it. The core's
+                # five-minute product deadline remains unchanged; the game is
+                # still verified/force-cleaned by finish_owned_runtime below.
+                phase["stopCliTreeTerminated"] = terminate_owned_stop_cli(process)
+        if phase["gracefulVerified"] or observations[-1]["running"] is False:
+            break
+    return {"gracefulVerified": phases[0]["gracefulVerified"], "phases": phases}
+
+
+def run_diagnostic(folder, graceful_stop=False):
     report = {"result": "FAIL", "phase": "verify-runtime-pack", "shutdownVerified": False, "snapshots": []}
     profile = Path(tempfile.mkdtemp(prefix="alphagsm-native-world-"))
     helper = None
@@ -276,13 +413,21 @@ def run_diagnostic(folder):
                 candidate_pass = (helper.returncode == 0 and world.is_file() and world.stat().st_size > 0
                                   and "World saved and server started." in report["helper"]["messages"]
                                   and control("status")["running"])
+                if candidate_pass and graceful_stop:
+                    report["phase"] = "graceful-stop"
+                    report["stopCliCleanupVerified"] = False
+                    report["gracefulStop"] = diagnose_graceful_stop(cli, python, profile, runtime, config, user_config,
+                                                                   port, environment, control)
+                    report["stopCliCleanupVerified"] = True
+                    candidate_pass = report["gracefulStop"]["gracefulVerified"]
             finally:
                 try:
-                    report["shutdownVerified"] = finish_owned_runtime(helper, control)
+                    if report.get("stopCliCleanupVerified", True):
+                        report["shutdownVerified"] = finish_owned_runtime(helper, control)
                 finally:
                     report["helper"] = {"exitCode": helper.poll() if helper else None, **helper_output(profile)}
         report["result"] = "PASS" if candidate_pass else "FAIL"
-        report["phase"] = "complete" if candidate_pass else "create-world"
+        report["phase"] = "complete" if candidate_pass else "graceful-stop" if "gracefulStop" in report else "create-world"
     except Exception as error:
         report["category"] = "timeout" if isinstance(error, subprocess.TimeoutExpired | TimeoutError) else "file-access" if isinstance(error, OSError) else "invalid-diagnostic-state"
     finally:
@@ -309,8 +454,9 @@ def main():
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--runtime-pack-dir", required=True, type=Path)
         parser.add_argument("--output", required=True, type=Path)
+        parser.add_argument("--graceful-stop", action="store_true", help="Observe the real Stop CLI at 5/15/30 seconds before explicit verified cleanup")
         args = parser.parse_args()
-        report = run_diagnostic(args.runtime_pack_dir.resolve())
+        report = run_diagnostic(args.runtime_pack_dir.resolve(), graceful_stop=args.graceful_stop)
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report))
         return 0 if report["result"] == "PASS" else 1

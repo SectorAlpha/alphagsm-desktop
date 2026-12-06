@@ -9,6 +9,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/verify-windows-native-world.py"
@@ -52,6 +53,64 @@ class NativeWorldFixtureTests(unittest.TestCase):
         parse = self.function("safe_helper_output")
         report = parse("arbitrary secret-marker\n", "World setup did not finish [secret-marker; timeout]. Check the server logs and its current world before retrying.\n")
         self.assertEqual(report, {"messages": [], "failures": []})
+
+    def test_stop_observations_keep_only_fixed_cli_and_instrumentation_markers(self):
+        parse = self.function("safe_stop_output")
+        report = parse("secret-marker path\nWill try and stop server for 5 minutes\nServer isn't stopping after 1 minutes\nKilling Server\n", '\n'.join([
+            '{"event":"core-stop-entered"}', '{"event":"exit-input-entered"}',
+            '{"event":"exit-input-returned"}', '{"event":"secret-marker"}', 'private error',
+        ]))
+        self.assertEqual(report, {"coreStopEntered": True, "retryObserved": True, "forceFallbackObserved": True,
+                                  "events": ["core-stop-entered", "exit-input-entered", "exit-input-returned"]})
+        self.assertNotIn("secret-marker", json.dumps(report))
+
+    def test_graceful_stop_observations_end_at_thirty_seconds_without_extending_core_timeout(self):
+        elapsed = [0]
+        snapshots = []
+        def sleep(seconds):
+            elapsed[0] += seconds
+        def snapshot(seconds):
+            snapshots.append(seconds)
+            return {"seconds": seconds, "running": True}
+        reports = self.function("observe_graceful_stop")(
+            types.SimpleNamespace(poll=lambda: None), snapshot,
+            clock=lambda: elapsed[0], sleep=sleep,
+        )
+        self.assertEqual(snapshots, [5, 15, 30])
+        self.assertEqual(len(reports), 3)
+        self.assertEqual(elapsed[0], 30)
+
+    def test_graceful_stop_observation_preserves_an_early_verified_exit(self):
+        elapsed = [0]
+        def sleep(seconds):
+            elapsed[0] += seconds
+        reports = self.function("observe_graceful_stop")(
+            types.SimpleNamespace(poll=lambda: 0), lambda seconds: {"seconds": seconds, "running": False},
+            clock=lambda: elapsed[0], sleep=sleep,
+        )
+        self.assertEqual(reports, [{"seconds": 5, "running": False}])
+
+    def test_stop_diagnostic_ends_only_its_owned_cli_process_tree_before_comparison(self):
+        process = types.SimpleNamespace(pid=12345, poll=lambda: None, wait=mock.Mock())
+        stop = self.function("terminate_owned_stop_cli")
+        with mock.patch.dict(os.environ, {"SystemRoot": str(Path(tempfile.gettempdir()) / "fixed-windows")}), \
+                mock.patch.object(self.fixture.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(self.fixture.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
+            self.assertTrue(stop(process))
+        arguments = run.call_args.args[0]
+        self.assertEqual(arguments[1:], ["/PID", "12345", "/T", "/F"])
+        self.assertEqual(Path(arguments[0]).name, "taskkill.exe")
+        self.assertNotIn("/IM", arguments)
+        process.wait.assert_called_once_with(timeout=10)
+
+    def test_failed_owned_cli_tree_cleanup_cannot_start_the_traced_comparison(self):
+        process = types.SimpleNamespace(pid=12345, poll=lambda: None, wait=mock.Mock())
+        stop = self.function("terminate_owned_stop_cli")
+        with mock.patch.dict(os.environ, {"SystemRoot": str(Path(tempfile.gettempdir()) / "fixed-windows")}), \
+                mock.patch.object(self.fixture.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(self.fixture.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)):
+            with self.assertRaises(ValueError):
+                stop(process)
 
     def test_definition_guard_rejects_escaped_game_paths_before_runtime_control(self):
         with tempfile.TemporaryDirectory() as directory:
