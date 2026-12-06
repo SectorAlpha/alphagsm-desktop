@@ -46,6 +46,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/desktop -p test_windows_world_state_runtime.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_terraria_prerequisite_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -54,6 +56,11 @@ jobs:
 
       - name: Compare empty and private-Python paths at installed depth
         run: python scripts/verify-windows-world-imports.py --runtime-pack-dir runtime-pack --output windows-world-imports.json
+
+      - name: Prepare verified Terraria x86 prerequisite on disposable runner
+        if: inputs.real_world
+        shell: pwsh
+        run: ./scripts/prepare-windows-terraria.ps1
 
       - name: Diagnose native Terraria first-world creation
         if: inputs.real_world
@@ -70,5 +77,6 @@ jobs:
           path: |
             windows-world-imports.json
             windows-native-world.json
+            windows-terraria-prerequisite.json
             runtime-pack/process-verification.json
           if-no-files-found: warn
