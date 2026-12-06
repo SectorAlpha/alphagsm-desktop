@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "codex/**"
     paths:
       - ".github/workflows/desktop-tests.yml"
       - "package.json"
@@ -31,6 +32,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout pinned AlphaGSM runtime source
+        uses: actions/checkout@v4
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -39,6 +48,13 @@ jobs:
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache native build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: linux-console
+          cache-on-failure: true
 
       - name: Install Linux desktop dependencies
         run: |
@@ -64,7 +80,10 @@ jobs:
         run: npm ci
 
       - name: Install tauri-driver
-        run: cargo install tauri-driver --locked
+        run: cargo install tauri-driver --version 2.0.6 --locked
+
+      - name: Stage explicit console-test resources
+        run: npm run desktop:stage-resources -- --source-only
 
       - name: Run Rust bridge seam tests
         run: |
@@ -72,4 +91,6 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml spawns_console_session_against_resolved_alphagsm_executable -- --nocapture
 
       - name: Run desktop console harness
+        env:
+          ALPHAGSM_SOURCE_ONLY_TEST_BUILD: '1'
         run: xvfb-run -a npm run test:desktop:console
