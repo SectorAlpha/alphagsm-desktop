@@ -140,6 +140,8 @@ requires 40 GiB free space as a conservative test budget. This is not a publishe
 download-size declaration. A successful game-client join is a separate playtest.
 The same journey is available through the workflow's optional
 [`real_tf2` validation](docs/real-game-ci.md).
+When running a journey through Xvfb, use `-noreset` in its server arguments so
+closing the app does not reset the display immediately before the reopen check.
 
 If the desktop harness fails on Linux with a GLIBC or `libpthread.so.0` symbol lookup error, the first thing to check is whether `LD_LIBRARY_PATH` or snap-provided runtime libraries are leaking into the WebDriver process environment.
 

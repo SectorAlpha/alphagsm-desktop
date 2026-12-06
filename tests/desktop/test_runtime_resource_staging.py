@@ -85,13 +85,46 @@ class RuntimeResourceStagingTests(unittest.TestCase):
                   "unpackedBytes": sum(map(len, self.members.values()))}
         self.write(self.pack_directory / "manifest.json", json.dumps({"schemaVersion": 1, "packs": [record]}).encode())
 
-    def stage(self, source_only=False):
+    def stage(self, source_only=False, repository=None):
+        repository = repository or self.repository
         environment = dict(os.environ)
         environment.pop("ALPHAGSM_SOURCE_ONLY_TEST_BUILD", None)
         environment.update(ALPHAGSM_RUNTIME_PACK_DIR=str(self.pack_directory), ALPHAGSM_BUILD_PYTHON=sys.executable)
-        return subprocess.run([shutil.which("node"), str(self.repository / "scripts/stage-desktop-resources.mjs"),
+        return subprocess.run([shutil.which("node"), str(repository / "scripts/stage-desktop-resources.mjs"),
                                *( ["--source-only"] if source_only else [])],
-                              cwd=self.repository, env=environment, capture_output=True, text=True, timeout=20)
+                              cwd=repository, env=environment, capture_output=True, text=True, timeout=20)
+
+    def linked_repository(self):
+        alias = self.root / "symlinked desktop checkout"
+        try:
+            alias.symlink_to(self.repository, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"This host cannot create the fixture directory symlink: {error}")
+        return alias
+
+    def test_symlinked_checkout_invocation_runs_both_staging_modes(self):
+        alias = self.linked_repository()
+        for source_only in (False, True):
+            with self.subTest(source_only=source_only):
+                result = self.stage(source_only=source_only, repository=alias)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                source = self.resources / "runtime/AlphaGSM/src/main.py"
+                self.assertTrue(source.is_file(), "Successful CLI invocation must actually stage resources")
+                expected = b"print('pinned Git source')\n" if source_only else self.members["src/main.py"]
+                self.assertEqual(source.read_bytes(), expected)
+                marker = "SOURCE-ONLY-TEST.txt" if source_only else "manifest.json"
+                self.assertTrue((self.resources / "runtime-packs" / marker).is_file())
+
+    def test_symlinked_checkout_invocation_rejects_unsafe_archives(self):
+        alias = self.linked_repository()
+        sentinel = self.resources / "runtime/AlphaGSM/keep.txt"
+        self.write(sentinel, b"Existing staged source\n")
+        self.members["../escape"] = b"Rejected fixture\n"
+        self.make_pack()
+        result = self.stage(repository=alias)
+        self.assertNotEqual(result.returncode, 0, "Symlink invocation must not silently bypass validation")
+        self.assertIn("Unsafe archive path", result.stderr)
+        self.assertEqual(sentinel.read_bytes(), b"Existing staged source\n")
 
     def test_production_source_and_helpers_come_from_verified_pack_not_adjacent_checkout(self):
         result = self.stage()

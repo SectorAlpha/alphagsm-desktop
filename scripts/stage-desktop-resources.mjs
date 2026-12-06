@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -78,4 +78,8 @@ export function stageDesktopResources(options = {}) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === scriptFile) stageDesktopResources();
+// Node resolves ESM filenames through symlinks by default, while argv retains
+// the invoked path (including macOS /var aliases). Compare canonical paths so
+// an actual CLI invocation cannot silently skip resource validation/staging.
+if (process.argv[1] && existsSync(process.argv[1])
+    && realpathSync(process.argv[1]) === realpathSync(scriptFile)) stageDesktopResources();

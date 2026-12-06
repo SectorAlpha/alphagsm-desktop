@@ -108,7 +108,7 @@ const invokeFor = (session, command, args) => session.executeAsync((name, values
 const invoke = (command, args) => invokeFor(browser, command, args);
 const connect = async () => {
   checkDriver();
-  const session = await remote({ hostname: "127.0.0.1", port: driverPort, logLevel: "error", connectionRetryCount: 0,
+  const session = await remote({ hostname: "127.0.0.1", port: driverPort, logLevel: "error", connectionRetryCount: 0, connectionRetryTimeout: 90000,
     capabilities: { "tauri:options": { application: binary } } });
   try {
     await session.waitUntil(() => session.execute(() => Boolean(window.__TAURI_INTERNALS__)), { timeout: 30000 });
@@ -343,6 +343,7 @@ await withVerifiedCleanup({ run: async () => {
     started = true;
     await start.click();
     const info = await ready();
+    console.log("The real TF2 server answered its declared A2S endpoint with the configured map and name.");
     await runtimeStatus("running");
     const connection = await invoke("inspect_local_server_connection", { serverId: "tf2-acceptance" });
     const uiJoinCandidate = connection.localAddress;
@@ -351,11 +352,14 @@ await withVerifiedCleanup({ run: async () => {
     await browser.waitUntil(async () => (await browser.$("body").getText()).includes(uiJoinCandidate), { timeout: 20000 });
     const consoleStatus = runtimeProbe("console");
     assertConsoleStatus(consoleStatus);
+    console.log("Live console status confirmed the configured map and name.");
     await browser.$("button=Stop").click();
     await runtimeStatus("stopped");
+    console.log("The GUI stopped the real TF2 server.");
     await browser.$("button=Start").waitForEnabled({ timeout: 20000 });
     await browser.$("button=Start").click();
     await ready();
+    console.log("The GUI restarted TF2; reopening the desktop app.");
     await browser.deleteSession();
     browser = await connect();
     const server = await browser.$("a*=TF2 acceptance");
@@ -365,6 +369,7 @@ await withVerifiedCleanup({ run: async () => {
     await ready();
     const consoleStatusAfterReopen = runtimeProbe("console");
     assertConsoleStatus(consoleStatusAfterReopen);
+    console.log("The reopened app found the running server, and live console status still responds.");
     const evidence = { result: "PASS", platform: `linux-${process.arch}`, game: "teamfortress2", steamAppId: 232250,
       backend: "subprocess", resumed: resuming, downloadPerformedThisRun: !resuming,
       uiJoinCandidate, observedQueryEndpoint: info.endpoint, query: info.info, installationReport,
