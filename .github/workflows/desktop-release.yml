@@ -1,7 +1,7 @@
 name: Desktop Validation and Release
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.windows_only && 'windows-only' || 'full' }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.validation_target || 'all' }}
   cancel-in-progress: true
 
 on:
@@ -21,10 +21,14 @@ on:
         description: Attach successful bundles to a draft release.
         type: boolean
         default: false
-      windows_only:
-        description: Validate Windows x64 only; Linux TF2 and release publishing require the full matrix.
-        type: boolean
-        default: false
+      validation_target:
+        description: Choose a focused packaging check or all six desktop targets.
+        type: choice
+        default: all
+        options:
+          - all
+          - windows-x86_64
+          - macos-x86_64
       real_tf2:
         description: Download and validate a real TF2 server on hosted Linux x64 (needs >40 GiB free).
         type: boolean
@@ -35,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.windows_only && '[{"os":"windows-2025","target":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","target":"linux-x86_64"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64"},{"os":"windows-2025","target":"windows-x86_64"},{"os":"windows-11-arm","target":"windows-aarch64"},{"os":"macos-15-intel","target":"macos-x86_64"},{"os":"macos-15","target":"macos-aarch64"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.validation_target == 'windows-x86_64' && '[{"os":"windows-2025","target":"windows-x86_64"}]' || github.event_name == 'workflow_dispatch' && inputs.validation_target == 'macos-x86_64' && '[{"os":"macos-15-intel","target":"macos-x86_64"}]' || '[{"os":"ubuntu-24.04","target":"linux-x86_64"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64"},{"os":"windows-2025","target":"windows-x86_64"},{"os":"windows-11-arm","target":"windows-aarch64"},{"os":"macos-15-intel","target":"macos-x86_64"},{"os":"macos-15","target":"macos-aarch64"}]') }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -57,12 +61,16 @@ jobs:
         shell: bash
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
-          WINDOWS_ONLY: ${{ inputs.windows_only }}
+          VALIDATION_TARGET: ${{ inputs.validation_target }}
           REAL_TF2: ${{ inputs.real_tf2 }}
           PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: |
-          if [ "$WINDOWS_ONLY" = "true" ] && { [ "$REAL_TF2" = "true" ] || [ "$PUBLISH_DRAFT" = "true" ]; }; then
-            echo "Windows-only validation cannot run Linux TF2 or publish a release; select the full matrix." >&2
+          case "$VALIDATION_TARGET" in
+            ""|all|windows-x86_64|macos-x86_64) ;;
+            *) echo "Choose a supported validation target." >&2; exit 1 ;;
+          esac
+          if [ -n "$VALIDATION_TARGET" ] && [ "$VALIDATION_TARGET" != "all" ] && { [ "$REAL_TF2" = "true" ] || [ "$PUBLISH_DRAFT" = "true" ]; }; then
+            echo "Focused validation cannot run Linux TF2 or publish a release; select all targets." >&2
             exit 1
           fi
           version="$REQUESTED_VERSION"
@@ -220,7 +228,7 @@ jobs:
       - name: Build desktop bundle
         env:
           ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
-        run: npm run desktop:build
+        run: npm run desktop:build -- --verbose
 
       - name: Install desktop test driver
         if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
@@ -306,6 +314,9 @@ jobs:
             windows-directx-prerequisite.json
             windows-xna-prerequisite.json
             windows-support-preparation.log
+            src-tauri/target/release/bundle/dmg/*.sh
+            src-tauri/target/release/bundle/dmg/*.log
+            src-tauri/target/release/bundle/dmg/*.applescript
             windows-webview-diagnostics/**/*
             tf2-real-game.json*
             tf2-ci-storage.json
@@ -324,6 +335,9 @@ jobs:
             windows-directx-prerequisite.json
             windows-xna-prerequisite.json
             windows-support-preparation.log
+            src-tauri/target/release/bundle/dmg/*.sh
+            src-tauri/target/release/bundle/dmg/*.log
+            src-tauri/target/release/bundle/dmg/*.applescript
             windows-webview-diagnostics/**/*
             tf2-real-game.json*
             tf2-ci-storage.json
