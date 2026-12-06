@@ -53,3 +53,14 @@ The manifest records the patch ID in `desktopPatches`; `runtime-sources.json`, `
 `desktop-terraria-native-platform-v1` selects the official Windows Terraria executable for Windows process hosting and preserves the Linux executable for Docker. It declares native Windows/Linux x64 support and preserves explicit executable overrides. Every produced pack also runs the bundled Python process supervisor across independent invocations with an empty PATH, checks input/save/stop/restart/forced teardown, and emits `process-verification.json`. [Windows validation](windows-validation.md) defines the native OS and real-game GUI gates; configuration tests on Linux alone do not verify Windows hosting.
 
 `desktop-windows-supervisor-relative-command-v1` resolves an explicit relative Windows executable against the requested game directory before process creation. Absolute paths, bare PATH commands, drive-relative paths and later arguments retain their original behavior. Suspended creation and Job Object ownership remain in place. The private-process smoke now launches its worker using a relative executable from a different parent directory, then checks the same console, stop, restart and forced cleanup behavior on every native target.
+
+Eight subsequent input-encoding patches carry a per-game selection from the
+process runtime through the screen adapter and private session request to the
+supervisor. Only native Windows vanilla Terraria selects `utf-16-le`, matching
+the official game's input reader. Default calls and older requests retain
+`utf-8`; unsupported values or backends fail before a game is spawned. Encoding
+affects only game stdin, with no BOM. Control messages, game output and logs
+remain UTF-8. The private-process smoke exercises Unicode, LF/CRLF, independent
+control invocations, restart and forced teardown in both encodings on every
+native target. The original 14 patch records remain unchanged; the source lock
+now contains 22 records.

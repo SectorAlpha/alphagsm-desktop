@@ -300,13 +300,17 @@ pub fn remove_local_server_desired_mod_command(
 }
 
 #[tauri::command]
-pub fn run_local_server_command(
+pub async fn run_local_server_command(
     server_id: String,
     command: String,
     input: Option<String>,
     lines: Option<u32>,
 ) -> Result<LocalServerCommandResult, String> {
-    run_server_command(&server_id, &command, input.as_deref(), lines)
+    tauri::async_runtime::spawn_blocking(move || {
+        run_server_command(&server_id, &command, input.as_deref(), lines)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

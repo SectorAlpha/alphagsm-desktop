@@ -108,6 +108,23 @@ class NativeWorldFixtureTests(unittest.TestCase):
                 configure(profile, runtime, "utf16le")
             self.assertEqual(source.read_bytes(), b"different private source")
 
+    def test_production_encoding_route_is_observed_without_a_diagnostic_override(self):
+        configure = self.function("configure_console_input_encoding")
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            runtime = profile / "runtime"
+            source = runtime / "src/screen/supervisor.py"
+            source.parent.mkdir(parents=True)
+            original = b'self.pending.put_nowait(text.encode(self.input_encoding))\n'
+            source.write_bytes(original)
+            report = configure(profile, runtime, "utf8")
+            self.assertEqual(report["encoding"], "runtime-declared")
+            self.assertFalse(report["diagnosticOverride"])
+            self.assertEqual(report["beforeSha256"], report["afterSha256"])
+            with self.assertRaises(ValueError):
+                configure(profile, runtime, "utf16le")
+            self.assertEqual(source.read_bytes(), original)
+
     def test_graceful_stop_observations_end_at_thirty_seconds_without_extending_core_timeout(self):
         elapsed = [0]
         snapshots = []

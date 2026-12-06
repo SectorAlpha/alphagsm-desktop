@@ -174,6 +174,46 @@
       "id": "desktop-windows-supervisor-relative-command-v1",
       "path": "scripts/runtime-patches/desktop-windows-supervisor-relative-command-v1.json",
       "sha256": "920afa5b3d511036edf922c515bcc13083e49b64517eb86b8b8b6278971f08ee"
+    },
+    {
+      "id": "desktop-terraria-windows-input-encoding-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-windows-input-encoding-v1.json",
+      "sha256": "826f06651ad549fd97eec316ae46134308f62e7d90bc1cfda5ad94b54ffffc9f"
+    },
+    {
+      "id": "desktop-process-input-encoding-hook-v1",
+      "path": "scripts/runtime-patches/desktop-process-input-encoding-hook-v1.json",
+      "sha256": "94874c27300eda3600135965b897f935b64341e6e1acc788ae8fabcbcf2775d9"
+    },
+    {
+      "id": "desktop-process-input-encoding-facade-v1",
+      "path": "scripts/runtime-patches/desktop-process-input-encoding-facade-v1.json",
+      "sha256": "5f6f67857e8d7818d8159299687d3f18e567ef496a50a09ce4355c6bfa61e4d9"
+    },
+    {
+      "id": "desktop-managed-input-encoding-start-v1",
+      "path": "scripts/runtime-patches/desktop-managed-input-encoding-start-v1.json",
+      "sha256": "f37517d6b3b5dc35a99f8f3ba73d7a5b49ddd671958f324126329d6aab802245"
+    },
+    {
+      "id": "desktop-managed-input-encoding-request-v1",
+      "path": "scripts/runtime-patches/desktop-managed-input-encoding-request-v1.json",
+      "sha256": "bfaf40622cc9fc7f4a5b8a56377af0f1c44dbb096ab28171521792e74421a205"
+    },
+    {
+      "id": "desktop-console-writer-input-encoding-v1",
+      "path": "scripts/runtime-patches/desktop-console-writer-input-encoding-v1.json",
+      "sha256": "5f64e7337a374f85239adc765f2fae26270df4ee3cf898cd8222bcb3a551c0f0"
+    },
+    {
+      "id": "desktop-supervisor-input-encoding-validation-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-input-encoding-validation-v1.json",
+      "sha256": "44350ba83da09ff9f9c0277835af950dc62fc7abde0c91aa1a7fef7e740ad414"
+    },
+    {
+      "id": "desktop-supervisor-input-encoding-delivery-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-input-encoding-delivery-v1.json",
+      "sha256": "6589ca420a2bd4530d12b3c1995c8a81da802a910041478e015892d0813788b3"
     }
   ]
 }

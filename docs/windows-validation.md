@@ -73,6 +73,20 @@ valid with the matching system-module directory, including while protected by
 the application's read lock. The production download/signature/extraction test
 checks all three actual packages before installed-app acceptance.
 
+The real Windows game also exposed a console-input difference. Terraria
+1.4.6.2 selects UTF-16LE for its standard input on Windows, while its output
+remains UTF-8. A [controlled native comparison](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47621155850)
+changed only input encoding in a disposable extracted runtime. The original
+AlphaGSM Stop command then exited successfully, with the game and supervisor
+absent and their endpoint retired before cleanup. This diagnostic establishes
+the cause of the earlier shutdown failure; it is separate from acceptance of
+the production patch and installed application.
+
+Long lifecycle commands also run off the desktop UI dispatcher. The native
+console harness holds a fixture Stop command open and requires a separate
+environment-inspection request to finish before releasing Stop. This checks
+that inventory and connection checks remain responsive during shutdown.
+
 Terraria variants and other catalog entries do not inherit this game's support
 claim. Linux-only SteamCMD installers remain blocked on Windows even when the
 game runtime is Docker. Docker hosting also needs a working Linux-container

@@ -9,7 +9,7 @@ requirements explicit.
 
 On 2026-12-06, the desktop's static declaration reader inspected all **247**
 canonical modules from pinned AlphaGSM commit
-`96655ed1f40632a1e95552fb4652336b63b82889`, with the desktop's 14 source patches.
+`96655ed1f40632a1e95552fb4652336b63b82889`, with the desktop's source patches.
 It found **397** requirement notices without executing provider or runtime
 hooks:
 

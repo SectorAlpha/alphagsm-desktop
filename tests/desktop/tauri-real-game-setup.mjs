@@ -81,7 +81,7 @@ function launchedGame() {
       const size = fstatSync(fd).size;
       const buffer = Buffer.alloc(Math.min(size, 65536));
       readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-      return { command: record.command, log: buffer.toString("utf8") };
+      return { command: record.command, inputEncoding: record.input_encoding ?? "utf-8", log: buffer.toString("utf8") };
     } finally { closeSync(fd); }
   }
   return null;
@@ -212,6 +212,8 @@ try {
   assert(readFileSync(path.join(gameDir, "Worlds", definition.world)).length > 0, "The saved world is empty");
   await waitForRuntime("running");
   assert(launchedGame()?.command.includes("-noupnp"), "Local hosting did not disable automatic port forwarding");
+  const consoleInputEncoding = launchedGame()?.inputEncoding;
+  assert.equal(consoleInputEncoding, windows ? "utf-16-le" : "utf-8", "World setup selected the wrong game console input encoding");
   await browser.$("button=Stop").click();
   await waitForRuntime("stopped");
   const ordinaryStart = await browser.$("button=Start");
@@ -223,6 +225,7 @@ try {
     return Boolean(game && game.log.includes(`Listening on port ${port}`) && game.log.includes("Server started"));
   }, { timeout: 90000, interval: 1000, timeoutMsg: "Ordinary Start did not reopen the saved world" });
   assert(!launchedGame().command.includes("-autocreate"), "Ordinary Start attempted to recreate the saved world");
+  assert.equal(launchedGame().inputEncoding, consoleInputEncoding, "Ordinary Start changed the game's console input encoding");
   console.log("Ordinary Start reopened the existing world.");
   await browser.deleteSession();
   browser = await connect();
@@ -247,6 +250,7 @@ try {
   const evidence = { result: "PASS", platform: `${process.platform}-${process.arch}`, game: definition.module,
     gameVersion: definition.version, backend: "subprocess", endpoint: `127.0.0.1:${port}`,
     clientJoinVerified: false, networkReachabilityVerified: false, shutdownVerified: true,
+    consoleInputEncoding,
     ...(windowsPrerequisite ? { windowsPrerequisite } : {}),
     runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),

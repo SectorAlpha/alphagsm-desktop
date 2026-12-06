@@ -5,8 +5,10 @@ import json
 import ntpath
 from pathlib import Path
 import posixpath
+import queue
 import sys
 import tempfile
+import threading
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -88,6 +90,41 @@ class WindowsSupervisorCommandTests(unittest.TestCase):
         self.assertEqual(launch.call_args.kwargs["creationflags"], 516)
         self.assertNotIn("shell", launch.call_args.kwargs)
         job.close.assert_called_once()
+
+    def console_writer(self):
+        scope = {"queue": queue, "threading": threading}
+        definitions = [node for node in self.tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
+        exec(compile(ast.Module(body=definitions, type_ignores=[]), "copied-supervisor.py", "exec"), scope)
+        return scope["ConsoleWriter"]
+
+    def assert_console_bytes(self, writer_factory, expected):
+        class PartialPipe:
+            def __init__(self):
+                self.data = bytearray()
+                self.closed = False
+            def write(self, payload):
+                count = min(3, len(payload))
+                self.data.extend(payload[:count])
+                return count
+            def close(self):
+                self.closed = True
+        pipe = PartialPipe()
+        writer = writer_factory(pipe)
+        writer.submit("\nexit\nsay café ☃\r\n")
+        writer.close()
+        self.assertFalse(writer.thread.is_alive())
+        self.assertIsNone(writer.error)
+        self.assertTrue(pipe.closed)
+        self.assertEqual(bytes(pipe.data), expected)
+
+    def test_default_console_writer_preserves_utf8_unicode_and_newline_bytes(self):
+        writer = self.console_writer()
+        self.assert_console_bytes(writer, "\nexit\nsay café ☃\r\n".encode("utf-8"))
+
+    def test_explicit_console_writer_preserves_bom_free_utf16_unicode_and_newline_bytes(self):
+        writer = self.console_writer()
+        self.assert_console_bytes(lambda pipe: writer(pipe, input_encoding="utf-16-le"),
+                                  "\nexit\nsay café ☃\r\n".encode("utf-16-le"))
 
 
 if __name__ == "__main__":

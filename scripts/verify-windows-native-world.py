@@ -297,14 +297,18 @@ def configure_console_input_encoding(profile, runtime, selected):
         original = source.read(1048577)
     before = b'self.pending.put_nowait(text.encode("utf-8"))'
     after = b'self.pending.put_nowait(text.encode("utf-16-le"))'
-    if len(original) > 1048576 or original.count(before) != 1:
+    declared = b'self.pending.put_nowait(text.encode(self.input_encoding))'
+    production_routing = original.count(declared) == 1 and original.count(before) == 0
+    if len(original) > 1048576 or not (original.count(before) == 1 or production_routing):
         raise ValueError("The diagnostic writer did not match the pinned implementation")
+    if selected == "utf16le" and production_routing:
+        raise ValueError("A diagnostic override cannot replace production encoding routing")
     patched = original.replace(before, after) if selected == "utf16le" else original
     if selected == "utf16le":
         # Evidence-only override in this newly extracted disposable copy. The
         # downloaded archive, source checkout and production patch set stay exact.
         path.write_bytes(patched)
-    return {"encoding": "utf-16-le" if selected == "utf16le" else "utf-8",
+    return {"encoding": "runtime-declared" if production_routing else "utf-16-le" if selected == "utf16le" else "utf-8",
             "diagnosticOverride": selected == "utf16le", "scope": "owned-extracted-runtime-only",
             "beforeSha256": hashlib.sha256(original).hexdigest(), "afterSha256": hashlib.sha256(patched).hexdigest()}
 

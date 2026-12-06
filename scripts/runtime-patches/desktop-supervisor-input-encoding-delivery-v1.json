@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-supervisor-input-encoding-delivery-v1",
+  "path": "src/screen/supervisor.py",
+  "reason": "Pass the persisted and validated stdin encoding to the game console writer without changing process creation flags, suspended Job Object ownership, control JSON or log encoding.",
+  "find": "                writer = ConsoleWriter(process.stdin)\n",
+  "replace": "                writer = ConsoleWriter(process.stdin, input_encoding=input_encoding)\n"
+}

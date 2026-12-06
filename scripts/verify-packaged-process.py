@@ -31,27 +31,28 @@ def verify(root, output):
         environment.pop("PYTHONPATH", None)
         server = profile / "sample server.py"
         server.write_text(
-            "import sys\n"
+            "import json, sys\n"
+            "sys.stdin.reconfigure(encoding=sys.argv[1], newline=None)\n"
+            "sys.stdout.reconfigure(encoding='utf-8')\n"
             "print('ready', flush=True)\n"
             "for line in sys.stdin:\n"
-            " print(line.strip(), flush=True)\n"
+            " print(json.dumps({'line': line.rstrip('\\r\\n')}), flush=True)\n"
             " if line.strip() == 'stop': break\n"
             "print('saved', flush=True)\n", encoding="utf-8")
         logs = profile / "logs with spaces"
         launch = (
-            "import os, sys; sys.path.insert(0, sys.argv[1]); "
+            "import json, os, sys; sys.path.insert(0, sys.argv[1]); "
             "from screen.managed_subprocess import ManagedSubprocessBackend; "
             "ManagedSubprocessBackend('DesktopPack#', sys.argv[2], 2).start("
-            "'fixture', ['./' + os.path.basename(sys.executable), '-u', sys.argv[3]], "
-            "cwd=os.path.dirname(sys.executable))"
+            "sys.argv[4], ['./' + os.path.basename(sys.executable), '-u', sys.argv[3], sys.argv[5]], "
+            "cwd=os.path.dirname(sys.executable), **json.loads(sys.argv[6]))"
         )
         control = (
-            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import json, sys; sys.path.insert(0, sys.argv[1]); "
             "from screen.managed_subprocess import ManagedSubprocessBackend; "
             "backend=ManagedSubprocessBackend('DesktopPack#', sys.argv[2], 2); "
-            "assert backend.is_running('fixture'), 'Process did not survive its starting invocation'; "
-            "backend.send_input('fixture', 'hello from another invocation\\n'); "
-            "backend.send_input('fixture', 'stop\\n')"
+            "assert backend.is_running(sys.argv[3]), 'Process did not survive its starting invocation'; "
+            "[backend.send_input(sys.argv[3], text) for text in json.loads(sys.argv[4])]"
         )
         base = [sys.executable, "-I", "-B", "-c"]
         if profile.resolve() == Path(sys.executable).resolve().parent:
@@ -70,27 +71,41 @@ def verify(root, output):
         sys.path.insert(0, str(root / "src"))
         from screen.managed_subprocess import ManagedSubprocessBackend
         backend = ManagedSubprocessBackend("DesktopPack#", str(logs), 2)
+        unicode_line = "hello from another invocation — café ☃"
+        crlf_line = "CRLF input — 世界"
+        cases = (("fixture-default", "utf-8", {}),
+                 ("fixture-utf16le", "utf-16-le", {"input_encoding": "utf-16-le"}))
+        encoding_checks = []
         try:
-            checked(base + [launch, str(root / "src"), str(logs), str(server)], 45)
-            checked(base + [control, str(root / "src"), str(logs)], 15)
-            deadline = time.monotonic() + 15
-            while backend.is_running("fixture") and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if backend.is_running("fixture"):
-                raise RuntimeError("The private process backend did not stop its game fixture")
-            log = Path(backend.logpath("fixture")).read_text(encoding="utf-8")
-            if "hello from another invocation" not in log or "saved" not in log:
-                raise RuntimeError("The private process backend lost console input or graceful shutdown")
-            # A second start checks stale-session cleanup and forced teardown.
-            checked(base + [launch, str(root / "src"), str(logs), str(server)], 45)
-            if not backend.is_running("fixture"):
-                raise RuntimeError("The private process backend could not restart its fixture")
-            backend.kill("fixture")
-            if backend.is_running("fixture"):
-                raise RuntimeError("The private process backend did not finish forced teardown")
+            for name, encoding, options in cases:
+                arguments = [launch, str(root / "src"), str(logs), str(server), name, encoding, json.dumps(options)]
+                checked(base + arguments, 45)
+                checked(base + [control, str(root / "src"), str(logs), name,
+                                json.dumps([unicode_line + "\n", crlf_line + "\r\n", "stop\n"])], 15)
+                deadline = time.monotonic() + 15
+                while backend.is_running(name) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if backend.is_running(name):
+                    raise RuntimeError(f"The {encoding} private process fixture did not stop")
+                log = Path(backend.logpath(name)).read_text(encoding="utf-8")
+                expected = (json.dumps({"line": unicode_line}), json.dumps({"line": crlf_line}))
+                if any(line not in log.splitlines() for line in expected) or "saved" not in log.splitlines():
+                    raise RuntimeError(f"The {encoding} private process fixture lost Unicode/newline input or graceful shutdown")
+                # Repeat both encodings to cover stale-session cleanup and the
+                # native Job Object/forced teardown path without changing it.
+                checked(base + arguments, 45)
+                if not backend.is_running(name):
+                    raise RuntimeError(f"The {encoding} private process fixture could not restart")
+                backend.kill(name)
+                if backend.is_running(name):
+                    raise RuntimeError(f"The {encoding} private process fixture did not finish forced teardown")
+                encoding_checks.append({"encoding": encoding, "selection": "explicit" if options else "default",
+                                        "independentInvocations": True, "unicode": True, "lf": True, "crlf": True,
+                                        "gracefulSaveAndStop": True, "restart": True, "forcedTeardown": True})
         finally:
-            if backend.is_running("fixture"):
-                backend.kill("fixture")
+            for name, _encoding, _options in cases:
+                if backend.is_running(name):
+                    backend.kill(name)
             for key, value in previous.items():
                 if value is None:
                     os.environ.pop(key, None)
@@ -99,6 +114,7 @@ def verify(root, output):
         evidence = {"result": "passed", "platform": sys.platform, "architecture": platform.machine(),
                     "python": platform.python_version(), "privateInterpreter": True, "emptyPath": True,
                     "relativeExecutable": True, "unrelatedParentDirectory": True,
+                    "consoleInputEncodings": encoding_checks,
                     "checks": ["independent invocation", "console input", "graceful save and stop", "restart", "forced teardown"]}
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
