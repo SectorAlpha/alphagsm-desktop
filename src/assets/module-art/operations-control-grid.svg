@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Operations control grid</title>
+  <desc id="desc">First-party blue operations dashboard artwork for generic server management visuals.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07131d" />
+      <stop offset="55%" stop-color="#0d2230" />
+      <stop offset="100%" stop-color="#163246" />
+    </linearGradient>
+    <linearGradient id="panel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#56ceff" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#5ff1d2" stop-opacity="0.08" />
+    </linearGradient>
+    <pattern id="grid" width="72" height="72" patternUnits="userSpaceOnUse">
+      <path d="M72 0 L0 0 0 72" fill="none" stroke="#88dfff" stroke-opacity="0.08" stroke-width="2" />
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)" />
+  <rect width="1600" height="900" fill="url(#grid)" />
+
+  <g transform="translate(110 110)">
+    <rect x="0" y="0" width="1380" height="680" rx="40" fill="#091825" fill-opacity="0.56" stroke="#6ad4ff" stroke-opacity="0.2" stroke-width="3" />
+    <rect x="46" y="46" width="420" height="250" rx="26" fill="url(#panel)" stroke="#7fe5ff" stroke-opacity="0.24" stroke-width="2" />
+    <rect x="516" y="46" width="818" height="164" rx="26" fill="url(#panel)" stroke="#7fe5ff" stroke-opacity="0.24" stroke-width="2" />
+    <rect x="516" y="246" width="372" height="374" rx="26" fill="url(#panel)" stroke="#7fe5ff" stroke-opacity="0.24" stroke-width="2" />
+    <rect x="928" y="246" width="406" height="374" rx="26" fill="url(#panel)" stroke="#7fe5ff" stroke-opacity="0.24" stroke-width="2" />
+  </g>
+
+  <g transform="translate(182 192)">
+    <path d="M0 168 H300" stroke="#8eeeff" stroke-opacity="0.24" stroke-width="4" />
+    <path d="M0 126 H216" stroke="#8eeeff" stroke-opacity="0.18" stroke-width="3" />
+    <path d="M0 84 H338" stroke="#8eeeff" stroke-opacity="0.18" stroke-width="3" />
+    <path d="M0 42 H258" stroke="#8eeeff" stroke-opacity="0.18" stroke-width="3" />
+    <circle cx="48" cy="168" r="10" fill="#8ef3ff" />
+    <circle cx="126" cy="126" r="10" fill="#8ef3ff" />
+    <circle cx="224" cy="84" r="10" fill="#8ef3ff" />
+    <circle cx="292" cy="42" r="10" fill="#8ef3ff" />
+  </g>
+
+  <g transform="translate(690 134)">
+    <rect x="0" y="0" width="122" height="24" rx="12" fill="#8ef3ff" fill-opacity="0.24" />
+    <rect x="0" y="52" width="566" height="16" rx="8" fill="#8ef3ff" fill-opacity="0.12" />
+    <rect x="0" y="92" width="468" height="16" rx="8" fill="#8ef3ff" fill-opacity="0.12" />
+  </g>
+
+  <g transform="translate(680 318)">
+    <circle cx="110" cy="110" r="88" fill="none" stroke="#7de8ff" stroke-opacity="0.24" stroke-width="12" />
+    <path d="M110 30 A80 80 0 0 1 188 110" fill="none" stroke="#7de8ff" stroke-width="14" />
+    <path d="M110 110 L162 64" stroke="#a3fbff" stroke-width="10" stroke-linecap="round" />
+    <circle cx="110" cy="110" r="16" fill="#a3fbff" />
+  </g>
+
+  <g transform="translate(1044 326)">
+    <path d="M0 220 C86 142 182 142 264 70 C314 26 348 0 406 0" fill="none" stroke="#7de8ff" stroke-opacity="0.18" stroke-width="8" />
+    <path d="M0 276 C126 208 214 212 320 126 C356 96 384 70 406 46" fill="none" stroke="#62d7ff" stroke-opacity="0.12" stroke-width="4" />
+    <circle cx="84" cy="178" r="14" fill="#a3fbff" />
+    <circle cx="198" cy="124" r="14" fill="#a3fbff" />
+    <circle cx="300" cy="68" r="14" fill="#a3fbff" />
+  </g>
+</svg>

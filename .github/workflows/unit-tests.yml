@@ -1,4 +1,4 @@
-name: Unit Tests Bootstrap
+name: Unit Tests
 
 on:
   push:
@@ -7,21 +7,37 @@ on:
       - ".github/workflows/unit-tests.yml"
       - "scripts/ci-desktop-targets.py"
       - "tests/ci/**"
+      - "package.json"
+      - "package-lock.json"
+      - "src/**"
+      - "tests/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
+      - "vitest.config.*"
   pull_request:
     paths:
       - ".github/workflows/unit-tests.yml"
       - "scripts/ci-desktop-targets.py"
       - "tests/ci/**"
+      - "package.json"
+      - "package-lock.json"
+      - "src/**"
+      - "tests/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
+      - "vitest.config.*"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  ci-contract-tests:
-    name: CI contract tests only (bootstrap; no app dependencies)
+  unit-tests:
+    name: CI contracts, frontend unit tests, and production frontend build
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - name: Checkout repository without persisted credentials
         uses: actions/checkout@v4
@@ -43,3 +59,22 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           raise SystemExit(0 if result.wasSuccessful() else 1)
           PYTHON
+
+      - name: Set up supported Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies from the lockfile
+        run: npm ci
+
+      - name: Test Windows retained-profile readiness policy
+        run: node tests/desktop/windows-profile-readiness.test.mjs
+
+      # These app checks are mandatory: a missing app or failing check fails the job.
+      - name: Run frontend unit and component tests
+        run: npm test -- --maxWorkers=1
+
+      - name: Build the frontend
+        run: npm run build

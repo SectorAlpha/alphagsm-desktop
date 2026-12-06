@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#060304"/>
+      <stop offset="55%" style="stop-color:#0a0406"/>
+      <stop offset="100%" style="stop-color:#0c0508"/>
+    </linearGradient>
+    <linearGradient id="floor-glow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#660000;stop-opacity:0.18"/>
+      <stop offset="100%" style="stop-color:#440000;stop-opacity:0"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="bigGlow">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Corridor ceiling band -->
+  <polygon points="0,0 1200,0 1200,105 1100,140 100,140 0,105" fill="#07030505" opacity="0.98"/>
+  <rect x="0" y="0" width="1200" height="105" fill="#070305" opacity="0.98"/>
+  <!-- Corridor floor band -->
+  <polygon points="0,500 1200,500 1100,350 100,350 0,500" fill="#080406" opacity="0.96"/>
+  <!-- Left side wall panel -->
+  <rect x="0" y="0" width="130" height="500" fill="#080406" opacity="0.90"/>
+  <!-- Right side wall panel -->
+  <rect x="1070" y="0" width="130" height="500" fill="#080406" opacity="0.90"/>
+  <!-- Horizontal pipes (left wall) -->
+  <rect x="0" y="168" width="128" height="7" fill="#0d060a" opacity="0.88"/>
+  <rect x="0" y="220" width="128" height="5" fill="#0d060a" opacity="0.78"/>
+  <rect x="0" y="288" width="128" height="7" fill="#0d060a" opacity="0.88"/>
+  <rect x="0" y="318" width="128" height="4" fill="#0d060a" opacity="0.70"/>
+  <!-- Horizontal pipes (right wall) -->
+  <rect x="1072" y="168" width="128" height="7" fill="#0d060a" opacity="0.88"/>
+  <rect x="1072" y="220" width="128" height="5" fill="#0d060a" opacity="0.78"/>
+  <rect x="1072" y="288" width="128" height="7" fill="#0d060a" opacity="0.88"/>
+  <rect x="1072" y="318" width="128" height="4" fill="#0d060a" opacity="0.70"/>
+  <!-- Emergency light 1 (left) — hanging from ceiling -->
+  <rect x="278" y="105" width="8" height="16" fill="#0e0508" opacity="0.85"/>
+  <circle cx="282" cy="136" r="10" fill="#cc0000" opacity="0.50" filter="url(#bigGlow)"/>
+  <circle cx="282" cy="136" r="4" fill="#ff1100" opacity="0.80" filter="url(#glow)"/>
+  <ellipse cx="282" cy="355" rx="55" ry="22" fill="url(#floor-glow)" opacity="0.70"/>
+  <!-- Emergency light 2 (centre) -->
+  <rect x="596" y="105" width="8" height="16" fill="#0e0508" opacity="0.85"/>
+  <circle cx="600" cy="136" r="10" fill="#cc0000" opacity="0.55" filter="url(#bigGlow)"/>
+  <circle cx="600" cy="136" r="4" fill="#ff1100" opacity="0.85" filter="url(#glow)"/>
+  <ellipse cx="600" cy="355" rx="55" ry="22" fill="url(#floor-glow)" opacity="0.75"/>
+  <!-- Emergency light 3 (right) -->
+  <rect x="914" y="105" width="8" height="16" fill="#0e0508" opacity="0.85"/>
+  <circle cx="918" cy="136" r="10" fill="#cc0000" opacity="0.50" filter="url(#bigGlow)"/>
+  <circle cx="918" cy="136" r="4" fill="#ff1100" opacity="0.80" filter="url(#glow)"/>
+  <ellipse cx="918" cy="355" rx="55" ry="22" fill="url(#floor-glow)" opacity="0.70"/>
+  <!-- Central containment tank -->
+  <rect x="490" y="155" width="220" height="195" rx="14" ry="14" fill="#0b0508" opacity="0.92"/>
+  <!-- Tank bands -->
+  <rect x="490" y="185" width="220" height="7" fill="#110809" opacity="0.80"/>
+  <rect x="490" y="260" width="220" height="7" fill="#110809" opacity="0.80"/>
+  <rect x="490" y="318" width="220" height="7" fill="#110809" opacity="0.80"/>
+  <!-- Tank inner glow (red) -->
+  <rect x="510" y="196" width="180" height="64" rx="4" ry="4" fill="#330000" opacity="0.28"/>
+  <!-- Tank viewport -->
+  <ellipse cx="600" cy="228" rx="42" ry="38" fill="#120608" opacity="0.90"/>
+  <ellipse cx="600" cy="228" rx="42" ry="38" fill="none" stroke="#cc0000" stroke-width="1.2" opacity="0.30" filter="url(#glow)"/>
+  <!-- Tank fluid hint -->
+  <ellipse cx="600" cy="228" rx="28" ry="24" fill="#280008" opacity="0.55"/>
+  <!-- Hex mark — red -->
+  <polygon points="48,400 82,380 116,400 116,440 82,460 48,440" fill="none" stroke="#cc0000" stroke-width="1.5" opacity="0.44" filter="url(#glow)"/>
+  <text x="82" y="424" text-anchor="middle" dominant-baseline="middle" font-family="monospace" font-size="8" fill="#cc0000" opacity="0.52" letter-spacing="1">KF2</text>
+</svg>

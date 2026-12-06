@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-tf2-process-console-v1",
+  "path": "src/gamemodules/teamfortress2/main.py",
+  "reason": "Opt the TF2 host process into the Source terminal relay without changing its raw game command, Docker command, configured ports or Steam SDK preservation.",
+  "find": "from utils.source_console import build_source_container_start_command\n",
+  "replace": "from utils.source_console import build_source_container_start_command, build_source_process_start_command\n\n\ndef get_process_start_command(server):\n    \"\"\"Keep console input and requested shutdown usable in managed processes.\"\"\"\n    return build_source_process_start_command(server, get_start_command)\n\n"
+}

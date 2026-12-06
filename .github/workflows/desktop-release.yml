@@ -1,12 +1,16 @@
-# Runner registration only; the implementation PR supplies native packaging.
 name: Desktop Validation and Release
 
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.validation_target || 'all' }}
+  cancel-in-progress: true
+
 on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "codex/**"
   pull_request:
-    paths:
-      - ".github/workflows/**"
-      - "scripts/ci-desktop-targets.py"
-      - "tests/ci/**"
   workflow_dispatch:
     inputs:
       version:
@@ -56,36 +60,325 @@ jobs:
           INPUT_PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: python3 -B scripts/ci-desktop-targets.py
 
-  desktop-ci-bootstrap:
-    name: Register ${{ matrix.target }} release validation
+  build-desktop-bundles:
     needs: select-targets
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
-      - name: Set up native Python for the runner smoke
-        uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Keep this ref synchronized with cliSource in runtime-pack-sources.v1.json.
+      - name: Checkout pinned AlphaGSM runtime source
+        uses: actions/checkout@v4
         with:
-          python-version: "3.12"
-          architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
-      - name: Verify native platform identity and record bootstrap scope
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+
+      - name: Resolve release tag
+        id: version
         shell: bash
         env:
-          EXPECTED_TARGET: ${{ matrix.target }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          VALIDATION_TARGET: ${{ inputs.validation_target }}
+          REAL_TF2: ${{ inputs.real_tf2 }}
+          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: |
-          python - <<'PYTHON'
-          import os
-          from pathlib import Path
-          import platform
-          import sys
-          systems = {"win32": "windows", "linux": "linux", "darwin": "macos"}
-          architectures = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}
-          actual = systems[sys.platform] + "-" + architectures[platform.machine().lower()]
-          assert actual == os.environ["EXPECTED_TARGET"], "The runner did not provide the selected native architecture"
-          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-              summary.write(f"## {actual} CI entry point ready\n\n")
-              summary.write("Native runner smoke only. The implementation PR supplies application build, package and game tests.\n")
-              summary.write("The repository default branch is unchanged.\n")
-          PYTHON
+          version="$REQUESTED_VERSION"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$version" ]; then
+            version="validation-${GITHUB_SHA:0:12}"
+          fi
+          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            echo "Invalid runtime version label" >&2
+            exit 1
+          fi
+          case "$version" in
+            v*) tag="$version" ;;
+            *) tag="v$version" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache native build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Prepare optional TF2 hosted runner
+        if: github.event_name == 'workflow_dispatch' && inputs.real_tf2 && matrix.target == 'linux-x86_64'
+        timeout-minutes: 10
+        env:
+          ALPHAGSM_REAL_TF2_TEST: '1'
+          ALPHAGSM_GAME_TEST_ROOT: ${{ runner.temp }}/alphagsm-tf2-acceptance
+          TF2_CI_STORAGE_REPORT: ${{ github.workspace }}/tf2-ci-storage.json
+        run: bash scripts/prepare-tf2-ci.sh prepare
+
+      - name: Verify versioned desktop source patches
+        run: python -m unittest discover -s tests/desktop -p "test_*runtime*.py"
+
+      - name: Verify embedded desktop test identity checks
+        run: node tests/desktop/embedded-session-guard.test.mjs
+
+      - name: Verify Windows retained-profile readiness policy
+        if: runner.os == 'Windows'
+        run: node tests/desktop/windows-profile-readiness.test.mjs
+
+      - name: Verify fixed Windows PowerShell process observer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $windowsPowerShell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/desktop/windows-profile-processes.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install native Windows test dependencies
+        if: runner.os == 'Windows'
+        run: python -m pip install -r AlphaGSM/requirements.txt
+
+      - name: Test AlphaGSM native Windows process ownership and console
+        if: runner.os == 'Windows'
+        working-directory: AlphaGSM
+        env:
+          PYTHONPATH: .;src
+        run: >-
+          python -m pytest
+          tests/unit_tests/core/test_binary_update.py
+          tests/unit_tests/screen/test_supervisor_cleanup.py
+          tests/unit_tests/screen/test_managed_subprocess.py
+          -m native_windows --strict-markers --timeout=60
+          --junitxml=../windows-native-unit-results.xml -v
+
+      - name: Require four native Windows passes without skips
+        if: runner.os == 'Windows'
+        run: >-
+          python -c "import sys, xml.etree.ElementTree as ET;
+          assert sys.platform == 'win32', sys.platform;
+          cases = ET.parse('windows-native-unit-results.xml').getroot().findall('.//testcase');
+          expected = {'test_wait_for_real_windows_process_exit',
+          'test_native_windows_endpoint_reader_can_finish_during_cleanup',
+          'test_windows_job_cleans_descendant_after_parent_exits',
+          'test_windows_console_break_reaches_server'};
+          assert len(cases) == 4, len(cases);
+          assert {case.attrib['name'] for case in cases} == expected;
+          assert not any(case.find(kind) is not None for case in cases for kind in ('skipped', 'failure', 'error'));
+          print('All four native Windows cases passed without skips.')"
+
+      - name: Test frontend journeys
+        run: npm test -- --maxWorkers=1
+
+      - name: Build and verify pinned private runtime
+        run: python scripts/build-runtime-pack.py --output runtime-pack --version "${{ steps.version.outputs.tag }}" --expected-target "${{ matrix.target }}"
+
+      - name: Stage verified native resources
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: npm run desktop:stage-resources
+
+      - name: Install build-only helper test dependencies
+        if: runner.os != 'Windows'
+        run: python -m pip install -r AlphaGSM/requirements-runtime.txt
+
+      - name: Verify game setup requirement helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_game_requirements_helper.py
+
+      - name: Verify world creation helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
+
+      - name: Verify connection helpers
+        run: python -m unittest discover -s src-tauri/tests -p test_server_connection_helper.py
+
+      - name: Verify SSH provisioning fixtures
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s src-tauri/tests -p test_ssh_provision_helper.py
+
+      - name: Verify Linux packaged-application fixtures
+        if: runner.os == 'Linux'
+        run: node --test tests/desktop/linux-package-fixture.test.mjs
+
+      - name: Test runtime installer with empty PATH and temporary profile
+        env:
+          ALPHAGSM_TEST_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml installs_real_built_pack_without_system_python -- --ignored --nocapture
+
+      - name: Test native Windows setup and recovery contracts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::windows_terraria::tests', 'alphagsm::vc2010_runtime::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'commands::guided_state::tests', 'webview_automation::tests')) {
+            cargo test --locked --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Verify desktop Microsoft package preparation without OS installation
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          ALPHAGSM_VERIFY_WINDOWS_SUPPORT_DOWNLOADS: '1'
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml prepares_real_microsoft_support_packages_without_installing -- --ignored --nocapture 2>&1 | Tee-Object -FilePath windows-support-preparation.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content windows-support-preparation.log -Raw) -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw 'The real desktop package-preparation test must run once without skips.' }
+
+      - name: Build desktop bundle
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: npm run desktop:build -- --verbose
+
+      - name: Install desktop test driver
+        if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
+        run: cargo install tauri-driver --version 2.0.6 --locked
+
+      # Provision the actual WebView2 Runtime, independently of Edge Stable.
+      - name: Provision Windows WebView2 and matching Edge driver
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./scripts/prepare-windows-webview.ps1
+
+      - name: Install and verify Windows distributable in disposable runner
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/install-windows-ci-bundle.ps1
+
+      # Install the publisher's legacy x86 dependency only on the disposable
+      # hosted test machine. The product opens an interactive installer instead.
+      - name: Prepare official Windows Terraria prerequisite
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./scripts/prepare-windows-terraria.ps1
+
+      - name: Prepare official legacy DirectX components for Terraria
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/prepare-windows-directx.ps1
+
+      - name: Prepare official XNA Framework for Terraria
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/prepare-windows-xna.ps1
+
+      - name: Verify Windows real game setup, world creation and reopen
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 15
+        env:
+          ALPHAGSM_REAL_GAME_TEST: '1'
+          ALPHAGSM_REAL_GAME_EVIDENCE: ${{ github.workspace }}/windows-real-game.json
+        run: npm run test:desktop:real-game
+
+      - name: Verify desktop download, resume and join journey
+        if: runner.os == 'Linux'
+        env:
+          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop
+          WEBKIT_WEBDRIVER_PATH: /usr/bin/WebKitWebDriver
+        # Keep the display alive while the journey closes and reopens the app.
+        run: xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:setup
+
+      - name: Verify optional real TF2 GUI journey
+        if: github.event_name == 'workflow_dispatch' && inputs.real_tf2 && matrix.target == 'linux-x86_64'
+        timeout-minutes: 45
+        env:
+          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop
+          WEBKIT_WEBDRIVER_PATH: /usr/bin/WebKitWebDriver
+          ALPHAGSM_REAL_TF2_TEST: '1'
+          ALPHAGSM_GAME_TEST_ROOT: ${{ runner.temp }}/alphagsm-tf2-acceptance
+          ALPHAGSM_TF2_EVIDENCE: ${{ github.workspace }}/tf2-real-game.json
+          TF2_CI_STORAGE_REPORT: ${{ github.workspace }}/tf2-ci-storage.json
+        run: |
+          bash scripts/prepare-tf2-ci.sh check
+          xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:tf2
+
+      - name: Upload workflow artifact
+        # The opt-in game run above contributes only its evidence, never the
+        # downloaded Valve payload or the disposable server directories.
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-bundle-${{ matrix.target }}
+          path: |
+            src-tauri/target/release/bundle/**/*
+            runtime-pack/manifest.json
+            runtime-pack/*.zip
+            runtime-pack/process-verification.json
+            windows-native-unit-results.xml
+            windows-real-game.json*
+            windows-terraria-prerequisite.json
+            windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
+            windows-support-preparation.log
+            src-tauri/target/release/bundle/dmg/*.sh
+            src-tauri/target/release/bundle/dmg/*.log
+            src-tauri/target/release/bundle/dmg/*.applescript
+            windows-webview-diagnostics/**/*
+            tf2-real-game.json*
+            tf2-ci-storage.json
+          if-no-files-found: error
+
+      - name: Preserve acceptance evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-failure-evidence-${{ matrix.target }}
+          path: |
+            runtime-pack/process-verification.json
+            windows-native-unit-results.xml
+            windows-real-game.json*
+            windows-terraria-prerequisite.json
+            windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
+            windows-support-preparation.log
+            src-tauri/target/release/bundle/dmg/*.sh
+            src-tauri/target/release/bundle/dmg/*.log
+            src-tauri/target/release/bundle/dmg/*.applescript
+            windows-webview-diagnostics/**/*
+            tf2-real-game.json*
+            tf2-ci-storage.json
+          if-no-files-found: warn
+
+      - name: Publish release files
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft)
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: AlphaGSM Ops ${{ steps.version.outputs.tag }}
+          draft: true
+          files: |
+            src-tauri/target/release/bundle/**/*
+            runtime-pack/*.zip

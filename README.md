@@ -1,19 +1,265 @@
-# AlphaGSM Desktop CI foundation
+# AlphaGSM Desktop
 
-This review branch introduces CI registration before the desktop application.
-The existing repository default and validated implementation branch are unchanged.
+A desktop client for managing [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) game servers.
+Built with Tauri 2, React 18, and TypeScript.
 
-- Desktop Validation and Release selects Windows, Linux and macOS on x64 and ARM64. Bootstrap jobs verify native runner identity only.
-- Unit Tests Bootstrap runs actual standard-library CI selector and CLI tests.
-- Desktop Integration Bootstrap registers the Linux native-integration entry point. Real bridge and console tests are supplied by implementation PR #2.
-- CI Quality checks every workflow with checksum-pinned actionlint.
+Open the Library to manage existing servers, or browse games to download a new
+dedicated server. Guided setup prepares this computer, tracks downloads and
+helps create a first Terraria world. The finished desktop installer carries its
+own AlphaGSM runtime; players do not need to install Python or Node.js.
 
-The implementation PR replaces registration jobs with real native packages,
-frontend tests, serial Rust tests and Tauri console integration. Manual platform
-selection uses the same input schema in both PRs; draft publication remains an
-explicit all-six-target action.
+Game setup reads AlphaGSM's declared ports, runtime dependencies and publisher
+instructions, including Java, .NET, Steam account requirements and game tokens.
+These declarations do not establish complete prerequisites or successful hosting
+for every catalog entry. Unknown requirements remain explicit in the setup UI.
+See [game support evidence](docs/game-support.md) for the catalog review and
+the routes exercised with real game servers.
 
-Merge this CI PR with a merge commit before retargeting implementation PR #2 to
-main. No release is published by the bootstrap jobs.
+Windows hosting support depends on the selected game and runtime. See
+[Windows validation](docs/windows-validation.md) and the
+[guided Docker setup](docs/windows-docker-setup.md) for current coverage.
 
-Licensed under GPL-3.0-or-later, matching AlphaGSM.
+---
+
+## Contributor prerequisites
+
+| Tool | Version |
+|------|---------|
+| Node.js | 22 LTS (used by CI) |
+| Rust / Cargo | stable (for desktop builds) |
+| Tauri CLI | bundled via `src-tauri` |
+
+On Linux, desktop builds and desktop WebDriver tests also require the native Tauri dependencies plus `WebKitWebDriver` from `webkit2gtk-driver`.
+
+Typical Ubuntu / Debian setup:
+
+```bash
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config libgtk-3-dev libglib2.0-dev libpango1.0-dev webkit2gtk-driver
+```
+
+---
+
+## Getting Started
+
+### Install dependencies
+
+```bash
+npm install
+```
+
+### Run the web preview
+
+```bash
+npm run dev
+```
+
+Opens at `http://localhost:5173`. Uses mocked data — no AlphaGSM installation required.
+
+### Run the desktop app
+
+From a fresh checkout, prepare the private runtime described under **Desktop
+installer**, then stage it before starting the development shell:
+
+```bash
+ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:stage-resources
+```
+
+```bash
+npm run desktop:dev
+```
+
+Launches the full Tauri desktop shell. Requires Rust and the native platform dependencies described in the [Tauri v2 prerequisites guide](https://tauri.app/start/prerequisites/).
+UI and bridge development can instead explicitly stage `--source-only` resources
+with build-only Python 3.12+ after checking out the pinned AlphaGSM source. That mode cannot prepare a clean
+computer; testing that flow requires the real private runtime pack.
+
+---
+
+## Building
+
+### Web bundle (frontend only)
+
+```bash
+npm run build
+```
+
+Output goes to `dist/`.
+
+### Desktop installer
+
+Build the private runtime on the same OS and architecture as the installer. Build-only Python 3.12+ and Rust are required here; the finished installer requires neither on the user's computer.
+
+Check out [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) into `AlphaGSM/` at the `cliSource.revision` recorded in [the runtime source lock](scripts/runtime-pack-sources.v1.json). GitHub Actions performs that checkout automatically.
+
+```bash
+python3 scripts/build-runtime-pack.py --output runtime-pack --version 0.1.0
+ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
+```
+
+On Windows, use `python` and set `ALPHAGSM_RUNTIME_PACK_DIR` in the shell environment before running the build. Resource staging also uses build-only Python 3.12+ (`ALPHAGSM_BUILD_PYTHON` can select its executable). Production fallback source and helpers come from the verified pack; source-only development exports the pinned Git source. The builder verifies the portable Python archive and every dependency against [pinned source hashes](scripts/runtime-pack-sources.v1.json), retains redistribution notices, builds the CLI launcher, and smoke-tests the CLI and catalog with an empty PATH. No pip or developer-toolchain bootstrap runs on the user's machine.
+
+The native bundle contains `resources/runtime-packs/manifest.json` and its target's archive. Setup verifies it again, extracts to a new staging directory, runs the same smoke checks, and activates an immutable version under `AlphaGSM/runtimes/`. `AlphaGSM/alphagsm.conf`, user configuration and server data stay outside the version directory. A failed setup never switches the active version. [Runtime pack contract](docs/runtime-packs.md) describes fixture tests and release evidence.
+
+Produces a platform-native installer in `src-tauri/target/release/bundle/`.
+
+---
+
+## Testing
+
+```bash
+npm test
+```
+
+Runs unit tests with [Vitest](https://vitest.dev/). All tests are co-located with source files (`*.test.ts` / `*.test.tsx`).
+
+The tested frontend toolchain uses Vite 6 and Vitest 4 with React Router 7.
+[Dependency review](docs/dependency-review.md) records the verified updates and remaining development-tool advisories.
+
+Rust bridge seam tests for the real desktop AlphaGSM integration live under `src-tauri/src/alphagsm/` and can be run with:
+
+```bash
+source $HOME/.cargo/env
+cargo test --manifest-path src-tauri/Cargo.toml runs_status_command_through_resolved_alphagsm_executable -- --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml spawns_console_session_against_resolved_alphagsm_executable -- --nocapture
+```
+
+There is also a live desktop window harness that drives the real Tauri app through `tauri-driver` and `WebKitWebDriver`:
+
+```bash
+source $HOME/.cargo/env
+npm run test:desktop:console
+```
+
+That harness builds the debug Tauri app, launches the real desktop window, injects a fake `alphagsm` binary into `PATH`, and verifies both one-shot server commands and the PTY-backed mounted console path.
+
+The setup and real-game harnesses use an existing desktop build. After preparing
+the private runtime pack above, build their default debug executable with the
+Tauri CLI so frontend assets and runtime resources are included:
+
+```bash
+ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npx tauri build --debug --no-bundle
+npm run test:desktop:setup
+```
+
+Standalone native tests require the embedded frontend. A plain `cargo build`
+uses the configured development URL at `localhost:5173`; the harnesses reject
+that origin before changing storage or invoking native commands. They also
+verify the AlphaGSM title and bridge after reopening the app.
+
+To select a release candidate built with `npm run desktop:build`, set its path
+explicitly instead of using the default debug executable:
+
+```bash
+ALPHAGSM_DESKTOP_BINARY="$PWD/src-tauri/target/release/alphagsm-desktop" npm run test:desktop:setup
+```
+
+The Linux setup and TF2 harnesses extract the matching Debian package for this
+release check. For Windows real-game validation, select the installed `.exe`
+with `ALPHAGSM_DESKTOP_BINARY`, as the release workflow does.
+
+An opt-in Linux TF2 journey downloads the real dedicated server with anonymous
+SteamCMD, checks its configured map through a local A2S query, and exercises
+stop/restart and reopening the app. Build a private-runtime desktop first, then
+run `ALPHAGSM_REAL_TF2_TEST=1 npm run test:desktop:tf2` with a working native
+WebDriver. Its disposable data lives under ignored `.game-acceptance/`; the test
+requires 40 GiB free space as a conservative test budget. This is not a publisher
+download-size declaration. A successful game-client join is a separate playtest.
+The same journey is available through the workflow's optional
+[`real_tf2` validation](docs/real-game-ci.md).
+When running a journey through Xvfb, use `-noreset` in its server arguments so
+closing the app does not reset the display immediately before the reopen check.
+
+If the desktop harness fails on Linux with a GLIBC or `libpthread.so.0` symbol lookup error, the first thing to check is whether `LD_LIBRARY_PATH` or snap-provided runtime libraries are leaking into the WebDriver process environment.
+
+To run in watch mode:
+
+```bash
+npm run test:watch
+```
+
+---
+
+## Project Structure
+
+```
+src/
+  app/           # Router and top-level App component
+  components/    # Shared UI components (StatCard, JobTimeline, ConsolePanel, Sidebar)
+  domain/        # Core domain models (GameServer, ServerStatus, JobRecord, etc.)
+  features/
+    jobs/        # Job tracking system (progressParser, jobStore, JobsPage)
+    local/       # Local AlphaGSM environment detection and API
+    servers/     # Server list, server detail, module artwork registry
+  platform/      # Runtime capability detection and adapters
+  styles/        # Global CSS theme and component styles
+  assets/
+    module-art/  # Game-specific background artwork (SVG and photo)
+    module-logos/# Official game logos (with attribution)
+
+src-tauri/
+  src/
+    alphagsm/    # Local AlphaGSM discovery, config reading, runner
+    commands/    # Tauri command handlers (local_env, config, jobs)
+    main.rs      # Tauri app entry point and command registration
+```
+
+---
+
+## Architecture Overview
+
+The UI layer never calls AlphaGSM directly. All local operations go through the **Tauri bridge** (`src-tauri/src/commands/`), which:
+
+- discovers the local AlphaGSM installation
+- reads and writes config files
+- invokes CLI commands and streams output
+- normalises output lines into job progress events
+
+The frontend receives data through a **capability adapter** (`src/platform/`), which detects whether the app is running in desktop mode (real Tauri bridge) or web mode (mocked adapters). This keeps the UI decoupled from the underlying data source.
+
+Remote operations are **mocked** during this phase. Mock adapters live in `src/platform/mockRemote.ts`. When real `alphagsm-api` integration is added, those adapters are replaced without touching UI components.
+
+---
+
+## Local AlphaGSM Discovery
+
+On startup, the desktop app looks for a local AlphaGSM installation by:
+
+1. Checking `ALPHAGSM_PATH` environment variable
+2. Searching common install locations (`~/linuxgsm`, `/home/*/linuxgsm.sh`, etc.)
+3. Reading the detected server index to populate the server list
+
+The required runtime backend (subprocess or Docker) is detected from the local AlphaGSM config. If AlphaGSM is not found, the app displays a clear setup prompt instead of failing silently.
+
+---
+
+## Remote Mode (Mocked)
+
+Remote access via `alphagsm-api` is designed in but not yet wired to a real API. The mock feeds live data-shaped responses that let the UI architecture be validated end-to-end before backend services are available.
+
+When integrating real remote services, replace the mock adapters in `src/platform/mockRemote.ts` with live API clients. No UI component changes should be required.
+
+---
+
+## Attribution
+
+Game module artwork uses either:
+
+- **First-party SVG illustrations** created for this project (tagged _Repository Asset_, first-party license)
+- **Unsplash photos** (respective photographer credit and Unsplash License)
+- **Wikimedia Commons logos** where official game logos appear (per-entry attribution in `moduleArtwork.ts`)
+
+All attribution data is stored in `src/features/servers/moduleArtwork.ts` and surfaced in the UI.
+
+## License
+
+AlphaGSM Desktop is licensed under [GPL-3.0-or-later](LICENSE), matching AlphaGSM.
+The [project notice](NOTICE) records the copyright and the permission to use
+version 3 or any later version.
+Bundled dependencies and game artwork retain their own license and attribution notices.
+
+## Continuous integration
+
+Separate workflow-quality, unit-test and native-integration pipelines provide fast feedback.
+Release validation builds Windows, Linux and macOS packages on both supported architectures.
+See [CI and release checks](docs/ci.md) for manual platform selection and validation scope.

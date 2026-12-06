@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-process-input-encoding-facade-v1",
+  "path": "src/screen/__init__.py",
+  "reason": "Validate the small stdin encoding allowlist, retain legacy UTF-8 dispatch, and reject nondefault input on backends that have not explicitly opted into encoding support before launching them.",
+  "find": "def start_screen(name, command, cwd=None):\n    \"\"\"Start a detached server process.\"\"\"\n    return _get_backend().start(name, command, cwd=cwd)\n",
+  "replace": "def start_screen(name, command, cwd=None, *, input_encoding=\"utf-8\"):\n    \"\"\"Start a detached process with optional supported stdin encoding.\"\"\"\n    if input_encoding not in (\"utf-8\", \"utf-16-le\"):\n        raise ProcessError(\"Unsupported process input encoding\")\n    backend = _get_backend()\n    if input_encoding == \"utf-8\":\n        return backend.start(name, command, cwd=cwd)\n    if getattr(backend, \"supports_input_encoding\", False) is not True:\n        raise ProcessError(\"Process backend does not support this input encoding\")\n    return backend.start(name, command, cwd=cwd, input_encoding=input_encoding)\n"
+}

@@ -1,0 +1,320 @@
+use crate::alphagsm::actions::{run_server_command, LocalServerCommandResult};
+use crate::alphagsm::activity::{
+    read_local_server_activity as read_local_server_activity_records, LocalServerActivityRecord,
+};
+use crate::alphagsm::catalog::{list_local_game_modules, LocalGameModule};
+use crate::alphagsm::console_session::{
+    close_console_session, resize_console_session, send_console_session_input,
+    start_console_session, ConsoleLaunchResult, ConsoleSessionManager,
+};
+use crate::alphagsm::create::{create_local_server, CreateLocalServerResult};
+use crate::alphagsm::mod_state::{
+    read_local_server_mod_state, remove_local_server_desired_mod, LocalServerModState,
+};
+use crate::alphagsm::module_commands::{
+    read_local_server_module_commands, run_local_server_module_command,
+    LocalServerModuleCommandResult, LocalServerModuleCommandsPayload,
+};
+use crate::alphagsm::schedules::{
+    create_local_server_schedule as create_local_schedule_record,
+    delete_local_server_schedule as delete_local_schedule_record,
+    read_local_server_schedules as read_local_schedule_records,
+    set_local_server_schedule_enabled as set_local_schedule_enabled_state,
+    LocalServerScheduleMutationResult, LocalServerScheduleRecord,
+};
+use crate::alphagsm::server_details::{read_server_details, LocalServerDetails};
+use crate::alphagsm::server_files::{
+    archive_server_path, create_server_directory, create_server_file, delete_server_path,
+    extract_server_archive, move_server_path, read_server_file_content, read_server_files,
+    update_server_file, upload_server_file, LocalServerFileContent, LocalServerFileListing,
+    LocalServerFileOperationResult,
+};
+use crate::alphagsm::settings::{
+    read_local_server_settings, write_local_server_setting, LocalServerSettingUpdateResult,
+    LocalServerSettingsPayload,
+};
+
+#[tauri::command]
+pub fn read_local_server_details(path: String) -> Result<LocalServerDetails, String> {
+    read_server_details(std::path::Path::new(&path)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn read_local_server_files(
+    root_path: String,
+    relative_path: Option<String>,
+) -> Result<LocalServerFileListing, String> {
+    read_server_files(std::path::Path::new(&root_path), relative_path.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn read_local_server_file_content(
+    root_path: String,
+    relative_path: String,
+) -> Result<LocalServerFileContent, String> {
+    read_server_file_content(std::path::Path::new(&root_path), &relative_path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn create_local_server_directory(
+    root_path: String,
+    parent_path: Option<String>,
+    name: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    create_server_directory(
+        std::path::Path::new(&root_path),
+        parent_path.as_deref(),
+        &name,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn create_local_server_file(
+    root_path: String,
+    relative_path: String,
+    content: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    create_server_file(std::path::Path::new(&root_path), &relative_path, &content)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn update_local_server_file(
+    root_path: String,
+    relative_path: String,
+    content: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    update_server_file(std::path::Path::new(&root_path), &relative_path, &content)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn upload_local_server_file(
+    root_path: String,
+    target_path: Option<String>,
+    file_name: String,
+    content: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    upload_server_file(
+        std::path::Path::new(&root_path),
+        target_path.as_deref(),
+        &file_name,
+        &content,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn delete_local_server_path(
+    root_path: String,
+    relative_path: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    delete_server_path(std::path::Path::new(&root_path), &relative_path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn move_local_server_path(
+    root_path: String,
+    source_path: String,
+    destination_path: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    move_server_path(
+        std::path::Path::new(&root_path),
+        &source_path,
+        &destination_path,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn archive_local_server_path(
+    root_path: String,
+    source_path: String,
+    destination_path: String,
+) -> Result<LocalServerFileOperationResult, String> {
+    archive_server_path(
+        std::path::Path::new(&root_path),
+        &source_path,
+        &destination_path,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn extract_local_server_archive(
+    root_path: String,
+    archive_path: String,
+    destination_path: Option<String>,
+) -> Result<LocalServerFileOperationResult, String> {
+    extract_server_archive(
+        std::path::Path::new(&root_path),
+        &archive_path,
+        destination_path.as_deref(),
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn connect_local_server_console(
+    server_id: String,
+    app: tauri::AppHandle,
+    sessions: tauri::State<ConsoleSessionManager>,
+) -> Result<ConsoleLaunchResult, String> {
+    start_console_session(&server_id, &app, sessions.inner())
+}
+
+#[tauri::command]
+pub fn send_local_server_console_input(
+    session_id: String,
+    input: String,
+    sessions: tauri::State<ConsoleSessionManager>,
+) -> Result<(), String> {
+    send_console_session_input(sessions.inner(), &session_id, &input)
+}
+
+#[tauri::command]
+pub fn resize_local_server_console_session(
+    session_id: String,
+    cols: u16,
+    rows: u16,
+    sessions: tauri::State<ConsoleSessionManager>,
+) -> Result<(), String> {
+    resize_console_session(sessions.inner(), &session_id, cols, rows)
+}
+
+#[tauri::command]
+pub fn close_local_server_console_session(
+    session_id: String,
+    app: tauri::AppHandle,
+    sessions: tauri::State<ConsoleSessionManager>,
+) -> Result<(), String> {
+    close_console_session(&app, sessions.inner(), &session_id)
+}
+
+#[tauri::command]
+pub fn list_local_game_modules_command() -> Result<Vec<LocalGameModule>, String> {
+    list_local_game_modules()
+}
+
+#[tauri::command]
+pub fn create_local_server_command(
+    server_id: String,
+    module_id: String,
+    run_setup: bool,
+) -> Result<CreateLocalServerResult, String> {
+    create_local_server(&server_id, &module_id, run_setup)
+}
+
+#[tauri::command]
+pub fn read_local_server_settings_command(
+    server_id: String,
+) -> Result<LocalServerSettingsPayload, String> {
+    read_local_server_settings(&server_id)
+}
+
+#[tauri::command]
+pub fn write_local_server_setting_command(
+    server_id: String,
+    key: String,
+    value: String,
+) -> Result<LocalServerSettingUpdateResult, String> {
+    write_local_server_setting(&server_id, &key, &value)
+}
+
+#[tauri::command]
+pub fn read_local_server_module_commands_command(
+    server_id: String,
+) -> Result<LocalServerModuleCommandsPayload, String> {
+    read_local_server_module_commands(&server_id)
+}
+
+#[tauri::command]
+pub fn run_local_server_module_command_command(
+    server_id: String,
+    command: String,
+    args: Vec<String>,
+) -> Result<LocalServerModuleCommandResult, String> {
+    run_local_server_module_command(&server_id, &command, &args)
+}
+
+#[tauri::command]
+pub fn read_local_server_mod_state_command(
+    server_id: String,
+) -> Result<LocalServerModState, String> {
+    read_local_server_mod_state(&server_id)
+}
+
+#[tauri::command]
+pub fn read_local_server_activity(
+    server_id: String,
+) -> Result<Vec<LocalServerActivityRecord>, String> {
+    read_local_server_activity_records(&server_id)
+}
+
+#[tauri::command]
+pub fn read_local_server_schedules(
+    server_id: String,
+) -> Result<Vec<LocalServerScheduleRecord>, String> {
+    read_local_schedule_records(&server_id)
+}
+
+#[tauri::command]
+pub fn create_local_server_schedule(
+    server_id: String,
+    name: String,
+    action: String,
+    cadence: String,
+    command: Option<String>,
+) -> Result<LocalServerScheduleRecord, String> {
+    create_local_schedule_record(&server_id, &name, &action, &cadence, command.as_deref())
+}
+
+#[tauri::command]
+pub fn set_local_server_schedule_enabled(
+    server_id: String,
+    schedule_id: String,
+    enabled: bool,
+) -> Result<LocalServerScheduleRecord, String> {
+    set_local_schedule_enabled_state(&server_id, &schedule_id, enabled)
+}
+
+#[tauri::command]
+pub fn delete_local_server_schedule(
+    server_id: String,
+    schedule_id: String,
+) -> Result<LocalServerScheduleMutationResult, String> {
+    delete_local_schedule_record(&server_id, &schedule_id)
+}
+
+#[tauri::command]
+pub fn remove_local_server_desired_mod_command(
+    server_id: String,
+    source: String,
+    index: usize,
+) -> Result<LocalServerModState, String> {
+    remove_local_server_desired_mod(&server_id, &source, index)
+}
+
+#[tauri::command]
+pub async fn run_local_server_command(
+    server_id: String,
+    command: String,
+    input: Option<String>,
+    lines: Option<u32>,
+) -> Result<LocalServerCommandResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_server_command(&server_id, &command, input.as_deref(), lines)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn inspect_local_server_connection(server_id: String) -> Result<crate::alphagsm::server_connection::ServerConnectionReport, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::alphagsm::server_connection::inspect_local_server_connection(&server_id))
+        .await.map_err(|error| error.to_string())?
+}
