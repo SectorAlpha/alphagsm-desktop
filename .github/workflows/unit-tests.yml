@@ -1,0 +1,45 @@
+name: Unit Tests Bootstrap
+
+on:
+  push:
+    branches: [main, "codex/**"]
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "scripts/ci-desktop-targets.py"
+      - "tests/ci/**"
+  pull_request:
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "scripts/ci-desktop-targets.py"
+      - "tests/ci/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci-contract-tests:
+    name: CI contract tests only (bootstrap; no app dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run stdlib CI contract tests (at least one required)
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests/ci", pattern="test_*.py")
+          if suite.countTestCases() == 0:
+              raise SystemExit("No CI contract tests were discovered")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(0 if result.wasSuccessful() else 1)
+          PYTHON

@@ -1,0 +1,28 @@
+name: Desktop Integration Tests Bootstrap
+
+on:
+  push:
+    branches: [main, "codex/**"]
+    paths:
+      - ".github/workflows/desktop-tests.yml"
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  register-linux-integration-runner:
+    name: Register Linux runner only (bootstrap; no build or app tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Register the future desktop integration entrypoint
+        shell: bash
+        run: |
+          printf '%s\n' \
+            'Linux desktop integration runner registered.' \
+            'Bootstrap only: no application source, build, Rust seam tests, or Tauri WebDriver tests run in this job.' \
+            >> "$GITHUB_STEP_SUMMARY"

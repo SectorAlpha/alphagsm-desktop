@@ -1,11 +1,12 @@
-# Registers the Windows CI entry point without requiring application source.
-# The implementation PR replaces this bootstrap job with real build/game checks.
+# Runner registration only; the implementation PR supplies native packaging.
 name: Desktop Validation and Release
 
 on:
   pull_request:
     paths:
-      - ".github/workflows/desktop-release.yml"
+      - ".github/workflows/**"
+      - "scripts/ci-desktop-targets.py"
+      - "tests/ci/**"
   workflow_dispatch:
     inputs:
       version:
@@ -23,7 +24,11 @@ on:
         options:
           - all
           - windows-x86_64
+          - windows-aarch64
+          - linux-x86_64
+          - linux-aarch64
           - macos-x86_64
+          - macos-aarch64
       real_tf2:
         description: Download and validate a real TF2 server on hosted Linux x64 (needs >40 GiB free).
         type: boolean
@@ -33,21 +38,54 @@ permissions:
   contents: read
 
 jobs:
-  windows-ci-bootstrap:
-    name: Register Windows desktop validation
-    runs-on: windows-2025
+  select-targets:
+    name: Select native desktop targets
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - name: Check out CI configuration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the requested target and release options
+        id: targets
+        env:
+          INPUT_VALIDATION_TARGET: ${{ inputs.validation_target }}
+          INPUT_REAL_TF2: ${{ inputs.real_tf2 }}
+          INPUT_PUBLISH_DRAFT: ${{ inputs.publish_draft }}
+        run: python3 -B scripts/ci-desktop-targets.py
+
+  desktop-ci-bootstrap:
+    name: Register ${{ matrix.target }} release validation
+    needs: select-targets
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-      - name: Confirm Windows runner and explain bootstrap scope
-        shell: pwsh
+      - name: Set up native Python for the runner smoke
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
+      - name: Verify native platform identity and record bootstrap scope
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
         run: |
-          if (-not [System.OperatingSystem]::IsWindows()) {
-            throw 'This bootstrap check requires a Windows runner.'
-          }
-          @'
-          ## Windows CI entry point registered
-          This job verifies the Windows runner only. It does not build or test the desktop app.
-          The implementation PR supplies the real native build and Terraria GUI checks.
-          This review baseline does not change the repository default branch.
-          The existing validation branch already supplies real build and game checks.
-          '@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import platform
+          import sys
+          systems = {"win32": "windows", "linux": "linux", "darwin": "macos"}
+          architectures = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}
+          actual = systems[sys.platform] + "-" + architectures[platform.machine().lower()]
+          assert actual == os.environ["EXPECTED_TARGET"], "The runner did not provide the selected native architecture"
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write(f"## {actual} CI entry point ready\n\n")
+              summary.write("Native runner smoke only. The implementation PR supplies application build, package and game tests.\n")
+              summary.write("The repository default branch is unchanged.\n")
+          PYTHON
