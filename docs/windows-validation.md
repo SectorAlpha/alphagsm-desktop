@@ -64,6 +64,15 @@ measured a healthy ARM cold query at 4.953 seconds and repeated queries at
 0.453 seconds; all boot identities were stable. A timeout keeps restart state
 pending, and CI executes the real query twice without a warm-up or skip.
 
+Windows support helpers use the fixed Windows PowerShell executable and its
+own system modules, with no change to the parent environment. A
+[native signature diagnostic](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47615017605)
+confirmed that inheriting PowerShell 7 module paths could prevent the built-in
+Windows PowerShell signature cmdlet from loading. The same pinned files were
+valid with the matching system-module directory, including while protected by
+the application's read lock. The production download/signature/extraction test
+checks all three actual packages before installed-app acceptance.
+
 Terraria variants and other catalog entries do not inherit this game's support
 claim. Linux-only SteamCMD installers remain blocked on Windows even when the
 game runtime is Docker. Docker hosting also needs a working Linux-container

@@ -126,6 +126,9 @@ jobs:
       - name: Verify versioned desktop source patches
         run: python -m unittest discover -s tests/desktop -p "test_*runtime*.py"
 
+      - name: Verify embedded desktop test identity checks
+        run: node tests/desktop/embedded-session-guard.test.mjs
+
       - name: Install native Windows test dependencies
         if: runner.os == 'Windows'
         run: python -m pip install -r AlphaGSM/requirements.txt

@@ -129,9 +129,17 @@ function activeRuntime() {
 function runtimeProbe(command) {
   const active = activeRuntime();
   assertOwnedProfilePath(temp, path.join(active, "python/bin/python3"));
+  const probeStarted = performance.now();
   const answer = spawnSync(path.join(active, "python/bin/python3"), ["-I", "-B", path.join(root, "tests/desktop/tf2-runtime-probe.py"), command, active, "tf2-acceptance"],
     { env, encoding: "utf8", timeout: 10000, maxBuffer: 65536 });
-  assert.equal(answer.status, 0, "The owned TF2 runtime probe could not run");
+  const failureMetadata = {
+    code: answer.error?.code ?? null,
+    signal: answer.signal,
+    elapsedMs: Math.round(performance.now() - probeStarted),
+    stdoutBytes: Buffer.byteLength(answer.stdout ?? ""),
+    stderrBytes: Buffer.byteLength(answer.stderr ?? ""),
+  };
+  assert.equal(answer.status, 0, `The owned TF2 runtime probe could not run: ${JSON.stringify(failureMetadata)}`);
   return JSON.parse(answer.stdout);
 }
 function verifyRuntimePaths() {

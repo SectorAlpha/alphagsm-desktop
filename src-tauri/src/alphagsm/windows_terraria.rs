@@ -161,11 +161,25 @@ fn native_backend(context: &DiscoveryContext) -> Result<bool, String> {
 fn powershell() -> Option<PathBuf> {
     super::windows_docker::windows_system_tool("WindowsPowerShell/v1.0/powershell.exe")
 }
+fn powershell_command_at(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    // An app launched by PowerShell 7 can inherit Core-only module paths that
+    // break Windows PowerShell's built-in Authenticode cmdlet. Use only the
+    // matching Windows installation's modules in this child process.
+    command.env(
+        "PSModulePath",
+        executable
+            .parent()
+            .expect("The fixed Windows PowerShell executable has a parent")
+            .join("Modules"),
+    );
+    command
+}
 fn xna_state() -> RuntimeState {
     let Some(path) = powershell() else {
         return RuntimeState::Unverified;
     };
-    let mut command = Command::new(path);
+    let mut command = powershell_command_at(&path);
     command.args([
         "-NoLogo",
         "-NoProfile",
@@ -184,7 +198,7 @@ fn xna_state() -> RuntimeState {
     }
 }
 fn boot_id() -> Option<String> {
-    let mut command = Command::new(powershell()?);
+    let mut command = powershell_command_at(&powershell()?);
     command.args(["-NoLogo","-NoProfile","-NonInteractive","-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Console]::Write([string](Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks)"]);
     // A healthy cold Windows ARM64 PowerShell/CIM query took 4.953 seconds in
     // native CI. Keep this bounded while allowing the first query to initialize.
@@ -287,7 +301,7 @@ pub fn assert_server_ready(context: &DiscoveryContext, server_id: &str) -> Resul
     Ok(())
 }
 fn command(script: &str, installer: &Path) -> Result<Command, String> {
-    let mut command=Command::new(powershell().ok_or("Windows PowerShell is unavailable. Use the official Microsoft installer page, then check again.")?);
+    let mut command=powershell_command_at(&powershell().ok_or("Windows PowerShell is unavailable. Use the official Microsoft installer page, then check again.")?);
     command
         .args([
             "-NoLogo",
@@ -649,6 +663,28 @@ pub async fn install_windows_terraria_prerequisite(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn powershell_support_commands_use_only_the_matching_windows_modules() {
+        let executable = std::env::temp_dir()
+            .join("owned Windows PowerShell")
+            .join("powershell.exe");
+        let parent_modules = std::env::var_os("PSModulePath");
+        let parent_path = std::env::var_os("PATH");
+        let command = powershell_command_at(&executable);
+        assert_eq!(command.get_program(), executable.as_os_str());
+        let modules = executable.parent().unwrap().join("Modules");
+        let environment: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            environment,
+            vec![(
+                std::ffi::OsStr::new("PSModulePath"),
+                Some(modules.as_os_str())
+            )]
+        );
+        assert_eq!(std::env::var_os("PSModulePath"), parent_modules);
+        assert_eq!(std::env::var_os("PATH"), parent_path);
+        assert_eq!(command.get_args().count(), 0);
+    }
     #[test]
     #[cfg(windows)]
     #[ignore = "Downloads the three official packages; never installs or opens interactive setup"]
