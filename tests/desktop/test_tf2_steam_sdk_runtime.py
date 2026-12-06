@@ -97,7 +97,9 @@ class SteamSdkContract:
     def test_missing_sdk_link_is_created_from_existing_steamcmd_source(self):
         self.prestart()
         self.assertTrue(self.destination.is_symlink())
-        self.assertEqual(os.readlink(self.destination), str(self.source))
+        # Windows readlink exposes the extended-path prefix (\\?\) while the
+        # original path need not contain it. Verify the actual file identity.
+        self.assertTrue(os.path.samefile(self.destination, self.source))
         self.assertEqual(self.destination.read_bytes(), b"owned SteamCMD SDK fixture")
 
     def test_missing_source_does_not_create_sdk_directories(self):
