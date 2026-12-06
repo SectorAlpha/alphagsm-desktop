@@ -1,0 +1,53 @@
+# Registers the Windows CI entry point without requiring application source.
+# The implementation PR replaces this bootstrap job with real build/game checks.
+name: Desktop Validation and Release
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-release.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Runtime version label for this build.
+        required: false
+        default: validation
+      publish_draft:
+        description: Attach successful bundles to a draft release.
+        type: boolean
+        default: false
+      validation_target:
+        description: Choose a focused packaging check or all six desktop targets.
+        type: choice
+        default: all
+        options:
+          - all
+          - windows-x86_64
+          - macos-x86_64
+      real_tf2:
+        description: Download and validate a real TF2 server on hosted Linux x64 (needs >40 GiB free).
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ci-bootstrap:
+    name: Register Windows desktop validation
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Confirm Windows runner and explain bootstrap scope
+        shell: pwsh
+        run: |
+          if (-not [System.OperatingSystem]::IsWindows()) {
+            throw 'This bootstrap check requires a Windows runner.'
+          }
+          @'
+          ## Windows CI entry point registered
+          This job verifies the Windows runner only. It does not build or test the desktop app.
+          The implementation PR supplies the real native build and Terraria GUI checks.
+          This review baseline does not change the repository default branch.
+          The existing validation branch already supplies real build and game checks.
+          '@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
