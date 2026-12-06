@@ -195,12 +195,17 @@ def summarize_request(request, game, executable, world, port, size):
         return {"validArguments": False}
     def matches(flag, expected):
         return command.count(flag) == 1 and command.index(flag) + 1 < len(command) and command[command.index(flag) + 1] == str(expected)
+    def matches_path(flag, expected):
+        if command.count(flag) != 1 or command.index(flag) + 1 >= len(command):
+            return False
+        actual = Path(command[command.index(flag) + 1])
+        return actual.is_absolute() and actual.resolve() == expected.resolve()
     candidate = Path(command[0]) if command else Path("")
     if not candidate.is_absolute():
         candidate = game / candidate
-    return {"validArguments": bool(command), "cwdMatches": Path(request.get("cwd", "")).resolve() == game,
-            "executableMatches": candidate.resolve() == executable, "autocreateMatches": matches("-autocreate", size),
-            "worldMatches": matches("-world", world), "worldpathMatches": matches("-worldpath", world.parent),
+    return {"validArguments": bool(command), "cwdMatches": Path(request.get("cwd", "")).resolve() == game.resolve(),
+            "executableMatches": candidate.resolve() == executable.resolve(), "autocreateMatches": matches("-autocreate", size),
+            "worldMatches": matches_path("-world", world), "worldpathMatches": matches_path("-worldpath", world.parent),
             "portMatches": matches("-port", port), "automaticPortForwardingDisabled": "-noupnp" in command,
             "passwordArgumentPresent": "-password" in command}
 

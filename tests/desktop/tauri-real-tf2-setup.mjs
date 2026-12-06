@@ -362,8 +362,12 @@ await withVerifiedCleanup({ run: async () => {
     console.log("The GUI restarted TF2; reopening the desktop app.");
     await browser.deleteSession();
     browser = await connect();
+    const reopenedInventory = await invoke("discover_local_environment");
+    assert(!reopenedInventory.servers.some((entry) => entry.id.toLowerCase().endsWith(".secrets")), "The Library discovered a secret sidecar as a server");
+    assert.equal(reopenedInventory.servers.find((entry) => entry.id === "tf2-acceptance")?.module, "teamfortress2", "The Library did not receive the installed game identity");
     const server = await browser.$("a*=TF2 acceptance");
     await server.waitForDisplayed({ timeout: 20000 });
+    if (process.env.ALPHAGSM_TF2_EVIDENCE) await browser.saveScreenshot(`${process.env.ALPHAGSM_TF2_EVIDENCE}.library.png`);
     await server.click();
     await runtimeStatus("running");
     await ready();
