@@ -11,6 +11,13 @@ on:
         description: Observe the real native Stop command after world creation
         type: boolean
         default: false
+      console_input_encoding:
+        description: Compare the unmodified writer with an explicit owned-runtime diagnostic override
+        type: choice
+        default: utf8
+        options:
+          - utf8
+          - utf16le
 
 permissions:
   contents: read
@@ -85,7 +92,7 @@ jobs:
         timeout-minutes: 12
         env:
           ALPHAGSM_REAL_WORLD_TEST: '1'
-        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json ${{ inputs.graceful_stop && '--graceful-stop' || '' }}
+        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json ${{ inputs.graceful_stop && '--graceful-stop' || '' }} ${{ inputs.console_input_encoding == 'utf16le' && '--console-input-encoding utf16le' || '' }}
 
       - name: Preserve diagnostic evidence
         if: always()

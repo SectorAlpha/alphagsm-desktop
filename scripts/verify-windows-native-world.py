@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -51,6 +52,19 @@ def safe_stop_output(output, events):
     return {"coreStopEntered": bool(re.search(r"(?m)^Will try and stop server for [1-5] minutes\r?$", output)),
             "retryObserved": bool(re.search(r"(?m)^Server isn't stopping after [1-5] minutes\r?$", output)),
             "forceFallbackObserved": "Killing Server" in output.splitlines(), "events": selected}
+
+
+def exit_payload(mode):
+    if mode not in ("lf", "crlf"):
+        raise ValueError("Choose one fixed exit newline")
+    return "exit\n" if mode == "lf" else "exit\r\n"
+
+
+def safe_exit_output(raw):
+    text = raw[:65536].decode("utf-8", errors="replace").lower()
+    return {"savingWorld": "saving world" in text, "worldSaved": "world saved" in text,
+            "invalidCommand": "invalid command" in text or "unknown command" in text,
+            "shutdown": "server shutting down" in text or "server stopped" in text}
 
 
 def isolated_environment(profile, runtime, config, user_config, parent):
@@ -161,13 +175,15 @@ def runtime_control(arguments):
     mode, profile, runtime, config, user_config, port = arguments
     profile, runtime, config, user_config = map(Path, (profile, runtime, config, user_config))
     guard_profile(profile, runtime, config, user_config)
-    if mode not in ("status", "stop", "observe", "trace-stop") or not Path(sys.executable).resolve().is_relative_to(runtime.resolve() / "python"):
+    if mode not in ("status", "stop", "observe", "trace-stop", "input-lf", "input-crlf", "input-state") or not Path(sys.executable).resolve().is_relative_to(runtime.resolve() / "python"):
         raise ValueError("Use the owned runtime's private interpreter")
     validate_definition(profile, profile / "game-data/conf" / (SERVER_ID + ".json"), int(port))
     os.environ.update(ALPHAGSM_ROOT=str(runtime), ALPHAGSM_CONFIG_LOCATION=str(config), ALPHAGSM_USERCONFIG_LOCATION=str(user_config))
     sys.path.insert(0, str(runtime / "src"))
     if mode == "trace-stop":
         return trace_core_stop(profile, runtime)
+    if mode.startswith("input-"):
+        return exit_input_control(mode, profile)
     if mode == "observe":
         # Never construct Server while the concurrent CLI may hold its state.
         from types import SimpleNamespace
@@ -196,6 +212,38 @@ def runtime_control(arguments):
                 time.sleep(0.25)
         running = bool(backend.is_running(server))
     print(json.dumps({"result": "passed", "running": running}))
+    return 0
+
+
+def exit_input_control(mode, profile):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        from server.runtime import ProcessRuntime
+        from screen import screen
+        backend = ProcessRuntime()
+        server = SimpleNamespace(name=SERVER_ID)
+        log = Path(screen.logpath(SERVER_ID)).resolve()
+        if not log.is_relative_to(profile.resolve()):
+            raise ValueError("The game log escaped the diagnostic profile")
+        baseline = profile / "exit-input-baseline.json"
+        if mode in ("input-lf", "input-crlf"):
+            selected = mode.removeprefix("input-")
+            # Capture the byte boundary before this one input. No leading-blank
+            # Stop command has run in this fresh profile.
+            with baseline.open("x", encoding="utf-8") as destination:
+                json.dump({"mode": selected, "logOffset": log.stat().st_size}, destination)
+            backend.send_input(server, exit_payload(selected))
+            report = {"result": "passed", "mode": selected, "inputAccepted": True}
+        else:
+            values = read_json(baseline, 1024)
+            offset = values.get("logOffset")
+            if values.get("mode") not in ("lf", "crlf") or type(offset) is not int or not 0 <= offset <= 16777216:
+                raise ValueError("Invalid post-input observation boundary")
+            with log.open("rb") as source:
+                source.seek(offset)
+                raw = source.read(65536)
+            report = {"result": "passed", "running": bool(backend.is_running(server)),
+                      "postInputBytes": max(0, log.stat().st_size - offset), "markers": safe_exit_output(raw)}
+    print(json.dumps(report))
     return 0
 
 
@@ -237,6 +285,28 @@ def trace_core_stop(profile, runtime):
     Server.stop = stop
     runtime_module.send_to_server = send
     return core.main(str(runtime / "bin/alphagsm.exe"), [SERVER_ID, "stop"])
+
+
+def configure_console_input_encoding(profile, runtime, selected):
+    if selected not in ("utf8", "utf16le") or not runtime.resolve().is_relative_to(profile.resolve()):
+        raise ValueError("Choose a fixed encoding inside the owned extracted runtime")
+    path = runtime / "src/screen/supervisor.py"
+    if not path.resolve().is_relative_to(runtime.resolve()) or path.is_symlink():
+        raise ValueError("The console writer escaped the extracted runtime")
+    with path.open("rb") as source:
+        original = source.read(1048577)
+    before = b'self.pending.put_nowait(text.encode("utf-8"))'
+    after = b'self.pending.put_nowait(text.encode("utf-16-le"))'
+    if len(original) > 1048576 or original.count(before) != 1:
+        raise ValueError("The diagnostic writer did not match the pinned implementation")
+    patched = original.replace(before, after) if selected == "utf16le" else original
+    if selected == "utf16le":
+        # Evidence-only override in this newly extracted disposable copy. The
+        # downloaded archive, source checkout and production patch set stay exact.
+        path.write_bytes(patched)
+    return {"encoding": "utf-16-le" if selected == "utf16le" else "utf-8",
+            "diagnosticOverride": selected == "utf16le", "scope": "owned-extracted-runtime-only",
+            "beforeSha256": hashlib.sha256(original).hexdigest(), "afterSha256": hashlib.sha256(patched).hexdigest()}
 
 
 def extract_verified_pack(folder, profile):
@@ -350,7 +420,35 @@ def diagnose_graceful_stop(cli, python, profile, runtime, config, user_config, p
     return {"gracefulVerified": phases[0]["gracefulVerified"], "phases": phases}
 
 
-def run_diagnostic(folder, graceful_stop=False):
+def diagnose_exit_input(mode, python, profile, runtime, config, user_config, port, environment):
+    exit_payload(mode)  # Reject any freeform command before touching the game.
+    prefix = [Path(__file__).resolve(), "--control"]
+    context = [profile, runtime, config, user_config, port]
+    accepted = private_json(python, [*prefix, "input-" + mode, *context], profile, environment)
+    if accepted != {"result": "passed", "mode": mode, "inputAccepted": True}:
+        raise ValueError("The fixed game input was not accepted")
+    running = [True]
+    started = time.monotonic()
+    def snapshot(seconds):
+        input_state = private_json(python, [*prefix, "input-state", *context], profile, environment)
+        if input_state.get("result") != "passed" or type(input_state.get("running")) is not bool:
+            raise ValueError("Unexpected input observation result")
+        state = private_json(python, [REPO / "tests/desktop/windows-world-state-probe.py", profile, runtime,
+                                     config, user_config, SERVER_ID], profile, environment)
+        state.pop("startupText", None)
+        state.pop("startupBytesCaptured", None)
+        running[0] = input_state["running"]
+        return {"seconds": seconds, "elapsedSeconds": round(time.monotonic() - started, 2),
+                "input": input_state, "state": state}
+    observations = observe_graceful_stop(SimpleNamespace(poll=lambda: None if running[0] else 0), snapshot)
+    final = observations[-1]
+    stopped = (final["input"]["running"] is False and final["state"].get("endpointPresent") is False
+               and final["state"].get("processes", {}).get("game", {}).get("present") is False)
+    return {"mode": mode, "inputAccepted": True, "freshBeforeLeadingBlankStop": True,
+            "gracefulVerified": stopped, "observations": observations}
+
+
+def run_diagnostic(folder, graceful_stop=False, exit_input=None, console_input_encoding="utf8"):
     report = {"result": "FAIL", "phase": "verify-runtime-pack", "shutdownVerified": False, "snapshots": []}
     profile = Path(tempfile.mkdtemp(prefix="alphagsm-native-world-"))
     helper = None
@@ -369,6 +467,7 @@ def run_diagnostic(folder, graceful_stop=False):
         user_config.write_text("# Empty owned diagnostic configuration\n")
         environment = isolated_environment(profile, runtime, config, user_config, os.environ)
         guard_profile(profile, runtime, config, user_config)
+        report["consoleInput"] = configure_console_input_encoding(profile, runtime, console_input_encoding)
         python, cli = runtime / "python/python.exe", runtime / "bin/alphagsm.exe"
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
@@ -420,6 +519,11 @@ def run_diagnostic(folder, graceful_stop=False):
                                                                    port, environment, control)
                     report["stopCliCleanupVerified"] = True
                     candidate_pass = report["gracefulStop"]["gracefulVerified"]
+                elif candidate_pass and exit_input is not None:
+                    report["phase"] = "exit-input"
+                    report["exitInput"] = diagnose_exit_input(exit_input, python, profile, runtime, config, user_config,
+                                                               port, environment)
+                    candidate_pass = report["exitInput"]["gracefulVerified"]
             finally:
                 try:
                     if report.get("stopCliCleanupVerified", True):
@@ -427,7 +531,8 @@ def run_diagnostic(folder, graceful_stop=False):
                 finally:
                     report["helper"] = {"exitCode": helper.poll() if helper else None, **helper_output(profile)}
         report["result"] = "PASS" if candidate_pass else "FAIL"
-        report["phase"] = "complete" if candidate_pass else "graceful-stop" if "gracefulStop" in report else "create-world"
+        report["phase"] = ("complete" if candidate_pass else "graceful-stop" if "gracefulStop" in report
+                           else "exit-input" if "exitInput" in report else "create-world")
     except Exception as error:
         report["category"] = "timeout" if isinstance(error, subprocess.TimeoutExpired | TimeoutError) else "file-access" if isinstance(error, OSError) else "invalid-diagnostic-state"
     finally:
@@ -454,9 +559,14 @@ def main():
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--runtime-pack-dir", required=True, type=Path)
         parser.add_argument("--output", required=True, type=Path)
-        parser.add_argument("--graceful-stop", action="store_true", help="Observe the real Stop CLI at 5/15/30 seconds before explicit verified cleanup")
+        comparison = parser.add_mutually_exclusive_group()
+        comparison.add_argument("--graceful-stop", action="store_true", help="Observe the real Stop CLI at 5/15/30 seconds before explicit verified cleanup")
+        comparison.add_argument("--exit-input", choices=("lf", "crlf"), help="Compare one exact exit newline in a fresh profile before any core Stop command")
+        parser.add_argument("--console-input-encoding", choices=("utf8", "utf16le"), default="utf8",
+                            help="Evidence-only writer-encoding comparison in the owned extracted runtime, before any game input")
         args = parser.parse_args()
-        report = run_diagnostic(args.runtime_pack_dir.resolve(), graceful_stop=args.graceful_stop)
+        report = run_diagnostic(args.runtime_pack_dir.resolve(), graceful_stop=args.graceful_stop, exit_input=args.exit_input,
+                                console_input_encoding=args.console_input_encoding)
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report))
         return 0 if report["result"] == "PASS" else 1

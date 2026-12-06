@@ -64,6 +64,50 @@ class NativeWorldFixtureTests(unittest.TestCase):
                                   "events": ["core-stop-entered", "exit-input-entered", "exit-input-returned"]})
         self.assertNotIn("secret-marker", json.dumps(report))
 
+    def test_exit_input_comparison_reports_only_fixed_post_input_game_markers(self):
+        parse = self.function("safe_exit_output")
+        value = parse(b"private secret-marker\r\nSaving world data\r\nWorld saved\r\nInvalid command\r\nServer shutting down\r\n")
+        self.assertEqual(value, {"savingWorld": True, "worldSaved": True, "invalidCommand": True, "shutdown": True})
+        self.assertNotIn("secret-marker", json.dumps(value))
+
+    def test_exit_payload_is_exactly_the_selected_newline_without_a_leading_blank(self):
+        payload = self.function("exit_payload")
+        self.assertEqual(payload("lf"), "exit\n")
+        self.assertEqual(payload("crlf"), "exit\r\n")
+        for mode in ("leading-blank", "secret-marker", ""):
+            with self.assertRaises(ValueError):
+                payload(mode)
+
+    def test_utf16_console_comparison_changes_only_the_owned_extracted_writer_encoder(self):
+        configure = self.function("configure_console_input_encoding")
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            runtime = profile / "runtime"
+            source = runtime / "src/screen/supervisor.py"
+            source.parent.mkdir(parents=True)
+            original = b'prefix\nself.pending.put_nowait(text.encode("utf-8"))\nsuffix\n'
+            source.write_bytes(original)
+            baseline = configure(profile, runtime, "utf8")
+            self.assertFalse(baseline["diagnosticOverride"])
+            self.assertEqual(source.read_bytes(), original)
+            report = configure(profile, runtime, "utf16le")
+            self.assertTrue(report["diagnosticOverride"])
+            self.assertEqual(report["encoding"], "utf-16-le")
+            self.assertNotEqual(report["beforeSha256"], report["afterSha256"])
+            self.assertEqual(source.read_bytes(), original.replace(b'encode("utf-8")', b'encode("utf-16-le")'))
+
+    def test_console_comparison_rejects_unexpected_source_without_mutating_it(self):
+        configure = self.function("configure_console_input_encoding")
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            runtime = profile / "runtime"
+            source = runtime / "src/screen/supervisor.py"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"different private source")
+            with self.assertRaises(ValueError):
+                configure(profile, runtime, "utf16le")
+            self.assertEqual(source.read_bytes(), b"different private source")
+
     def test_graceful_stop_observations_end_at_thirty_seconds_without_extending_core_timeout(self):
         elapsed = [0]
         snapshots = []
