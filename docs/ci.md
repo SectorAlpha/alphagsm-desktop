@@ -18,6 +18,11 @@ The application pipelines use supported Node.js 22. The native integration
 harness requires Linux Tauri packages and WebKitWebDriver; it does not require
 an existing game server or use a developer's normal configuration.
 
+The console harness waits for processes carrying its exact temporary fixture
+marker to exit before removing their files. Native installation tests claim
+separate temporary directories atomically, including when Windows gives several
+parallel tests the same clock timestamp.
+
 ## Native builds
 
 | Target | Hosted runner |

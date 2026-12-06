@@ -160,7 +160,7 @@ async function main() {
       await browser.deleteSession().catch(() => undefined);
     }
     if (driverProcess) {
-      await terminateOwnedDriver(driverProcess);
+      await terminateOwnedDriver(driverProcess, { fixtureRoot: fakeRoot });
     }
     rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

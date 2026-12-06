@@ -523,21 +523,36 @@ mod tests {
     use serde_json::json;
     use sha2::{Digest, Sha256};
 
+    static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     struct Fixture {
         root: std::path::PathBuf,
     }
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "alphagsm-installation-{}-{}",
-                std::process::id(),
+            Self::at_timestamp(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(root.join("definitions/.provenance")).unwrap();
-            Self { root }
+                    .as_nanos(),
+            )
+        }
+        fn at_timestamp(timestamp: u128) -> Self {
+            let root = loop {
+                let sequence = NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let root = std::env::temp_dir().join(format!(
+                    "alphagsm-installation-{}-{timestamp}-{sequence}",
+                    std::process::id(),
+                ));
+                match fs::create_dir(&root) {
+                    Ok(()) => break root,
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("Could not claim an installation test fixture: {error}"),
+                }
+            };
+            let fixture = Self { root };
+            fs::create_dir_all(fixture.root.join("definitions/.provenance")).unwrap();
+            fixture
         }
         fn path(&self) -> std::path::PathBuf {
             self.root.join("definitions/friday.json")
@@ -567,6 +582,44 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn parallel_fixtures_with_the_same_clock_tick_own_distinct_directories() {
+        let fixtures = std::thread::scope(|scope| {
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    let barrier = barrier.clone();
+                    scope.spawn(move || {
+                        barrier.wait();
+                        Fixture::at_timestamp(0)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let paths: std::collections::HashSet<_> =
+            fixtures.iter().map(|fixture| &fixture.root).collect();
+        assert_eq!(
+            paths.len(),
+            fixtures.len(),
+            "Parallel fixtures reused a directory on one clock tick."
+        );
+        for (index, fixture) in fixtures.iter().enumerate() {
+            fs::write(fixture.root.join("owner"), index.to_string()).unwrap();
+        }
+        let mut fixtures = fixtures;
+        drop(fixtures.pop());
+        for (index, fixture) in fixtures.iter().enumerate() {
+            assert_eq!(
+                fs::read_to_string(fixture.root.join("owner")).unwrap(),
+                index.to_string()
+            );
         }
     }
 

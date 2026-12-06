@@ -214,6 +214,11 @@
       "id": "desktop-supervisor-input-encoding-delivery-v1",
       "path": "scripts/runtime-patches/desktop-supervisor-input-encoding-delivery-v1.json",
       "sha256": "6589ca420a2bd4530d12b3c1995c8a81da802a910041478e015892d0813788b3"
+    },
+    {
+      "id": "desktop-terraria-handshake-greeting-v1",
+      "path": "scripts/runtime-patches/desktop-terraria-handshake-greeting-v1.json",
+      "sha256": "d497d7efb5b46202147028bc9cb0e9cb49f819bce5492f20662c76805dc05847"
     }
   ]
 }
