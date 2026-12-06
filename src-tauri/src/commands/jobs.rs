@@ -161,6 +161,9 @@ pub fn run_local_server_job_streaming(
 ) -> Result<String, String> {
     let cmd_variant = MirroredServerCommand::parse(&command)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    if matches!(cmd_variant, MirroredServerCommand::Start | MirroredServerCommand::Restart) {
+        crate::alphagsm::windows_terraria::assert_server_ready(&context, &server_id)?;
+    }
     let executable = resolve_alphagsm_executable(&context).ok_or_else(|| {
         "AlphaGSM executable could not be resolved for streaming job.".to_string()
     })?;

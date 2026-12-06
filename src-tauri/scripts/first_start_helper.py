@@ -211,7 +211,7 @@ def main(arguments=None):
             sys.path.insert(0, os.path.join(os.environ["ALPHAGSM_ROOT"], "src"))
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 canonical, module, supported = module_info(arguments[0])
-            sys.stdout.write(json.dumps({"supportsAutocreate": supported, "worldSettingsSupported": supported and canonical in TERRARIA_MODULES}))
+            sys.stdout.write(json.dumps({"moduleId": canonical, "supportsAutocreate": supported, "worldSettingsSupported": supported and canonical in TERRARIA_MODULES}))
         else:
             return 2
         return 0

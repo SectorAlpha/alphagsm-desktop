@@ -10,6 +10,7 @@ use super::runtime_paths::{configure_managed_command, resolve_support_script, re
 #[serde(rename_all = "camelCase")]
 pub struct FirstStartReport {
     pub server_id: String,
+    pub module_id: Option<String>,
     pub can_create_world: bool,
     pub world_state: String,
     pub message: String,
@@ -31,7 +32,7 @@ impl WorldSetupOptions {
 }
 
 fn world_report(server_id: &str, data: &Value, supported: bool) -> FirstStartReport {
-    let mut report = FirstStartReport { server_id: server_id.into(), can_create_world: false, world_state: "unknown".into(), message: "Use Start to open this server. A guided first-world action is unavailable.".into(), world_name: None, world_size: None, legacy_world_detected: false };
+    let mut report = FirstStartReport { server_id: server_id.into(), module_id: data.get("module").and_then(Value::as_str).map(str::to_string), can_create_world: false, world_state: "unknown".into(), message: "Use Start to open this server. A guided first-world action is unavailable.".into(), world_name: None, world_size: None, legacy_world_detected: false };
     if !supported { return report; }
     report.world_name = data.get("worldname").and_then(Value::as_str).filter(|name| name.chars().count() <= 80 && !name.chars().any(char::is_control)).map(str::to_string);
     report.world_size = data.get("worldsize").and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok())).filter(|size| (1..=3).contains(size)).map(|size| size as u8);
@@ -99,7 +100,11 @@ pub fn inspect_with_context(context: &DiscoveryContext, server_id: &str) -> Resu
     }
     let output = child.wait_with_output().map_err(|_| "The world check did not finish.")?;
     let metadata: Value = serde_json::from_slice(&output.stdout).map_err(|_| "The game returned an invalid first-world declaration.")?;
-    Ok(world_report(server_id, &data, metadata.get("supportsAutocreate").and_then(Value::as_bool) == Some(true) && metadata.get("worldSettingsSupported").and_then(Value::as_bool) == Some(true)))
+    let mut report = world_report(server_id, &data, metadata.get("supportsAutocreate").and_then(Value::as_bool) == Some(true) && metadata.get("worldSettingsSupported").and_then(Value::as_bool) == Some(true));
+    if let Some(canonical) = metadata.get("moduleId").and_then(Value::as_str).filter(|value| value.len() <= 128 && !value.chars().any(char::is_control)) {
+        report.module_id = Some(canonical.to_string());
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

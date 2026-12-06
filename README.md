@@ -12,6 +12,8 @@ Game setup reads AlphaGSM's declared ports, runtime dependencies and publisher
 instructions, including Java, .NET, Steam account requirements and game tokens.
 These declarations do not establish complete prerequisites or successful hosting
 for every catalog entry. Unknown requirements remain explicit in the setup UI.
+See [game support evidence](docs/game-support.md) for the catalog review and
+the routes exercised with real game servers.
 
 Windows hosting support depends on the selected game and runtime. See
 [Windows validation](docs/windows-validation.md) and the

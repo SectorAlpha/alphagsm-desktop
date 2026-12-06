@@ -236,7 +236,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   }
 
   return (
-    <section className="server-library">
+    <section className={`server-library${instances.length > 0 ? " server-library-populated" : ""}`}>
       <header className="library-hero">
         <div className="library-hero-copy">
           <h1>Server Library</h1>
@@ -251,7 +251,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         <a className="library-hero-credit" href={heroPhoto.sourceUrl} rel="noreferrer" target="_blank">Photo by {heroPhoto.photographerName}</a>
       </header>
 
-      {continued && continueHref && <div className="library-empty">
+      {continued && continueHref && <div className="library-empty library-continue">
         <h2>Pick up where you left off</h2>
         <p>{continued.desiredName || "Your next game server"}</p>
         <Link className="library-preview-link" to={continueHref}>Continue setup</Link>

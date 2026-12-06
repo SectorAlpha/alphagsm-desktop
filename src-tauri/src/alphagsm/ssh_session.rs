@@ -762,6 +762,15 @@ pub fn start_forward(
     target: &SshTarget,
     known_hosts: &Path,
 ) -> Result<ForwardHandle, String> {
+    start_forward_with_elapsed(program, target, known_hosts, |started| started.elapsed())
+}
+
+fn start_forward_with_elapsed(
+    program: &Path,
+    target: &SshTarget,
+    known_hosts: &Path,
+    mut elapsed_since: impl FnMut(Instant) -> Duration,
+) -> Result<ForwardHandle, String> {
     // ssh_forward_args rejects a missing port and an option-like jump or destination.
     // Do that before binding a port and before the process exists.
     ssh_forward_args(target, known_hosts, 1)?;
@@ -778,7 +787,7 @@ pub fn start_forward(
                 return Ok(ForwardHandle { local_port, child });
             }
             Ok(ForwardWait::Exited { signal_group }) => {
-                let immediate = attempt_started.elapsed() <= Duration::from_millis(200);
+                let immediate = elapsed_since(attempt_started) <= Duration::from_millis(200);
                 // Signal before reading stderr. A grandchild can still hold the pipe.
                 if signal_group {
                     kill_child_group(&mut child);
@@ -2580,7 +2589,12 @@ mod tests {
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         target.identity_file = Some(identity);
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let mut elapsed_checks = 0;
+        let error = start_forward_with_elapsed(&program, &target, &root.join("known_hosts"), |_| {
+            elapsed_checks += 1;
+            Duration::from_millis(200)
+        })
+        .unwrap_err();
         assert!(error.contains("exited immediately"), "{error}");
         assert!(error.contains("127.0.0.1"), "{error}");
         assert!(!error.contains("0.0.0.0"), "{error}");
@@ -2588,6 +2602,7 @@ mod tests {
         assert!(!error.contains("id_ed25519"), "{error}");
         assert!(!error.contains('\n'));
         assert_eq!(fs::read_to_string(root.join("count")).unwrap().trim(), "3");
+        assert_eq!(elapsed_checks, 3);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2885,25 +2900,23 @@ while true; do sleep 30; done
         let root = temp_dir("ssh-forward-late-exit");
         let program = write_fake_ssh(
             &root,
-            r#"#!/bin/sh
-root=$(dirname "$0")/..
-count=0
-if [ -f "$root/count" ]; then count=$(cat "$root/count"); fi
-count=$((count + 1))
-printf '%s\n' "$count" > "$root/count"
-sleep 0.35
-exit 1
-"#,
+            "#!/bin/sh\nroot=${0%/*}/..\ncount=0\nif [ -f \"$root/count\" ]; then IFS= read -r count < \"$root/count\"; fi\ncount=$((count + 1))\nprintf '%s\\n' \"$count\" > \"$root/count\"\nexit 1\n",
         );
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let mut elapsed_checks = 0;
+        let error = start_forward_with_elapsed(&program, &target, &root.join("known_hosts"), |_| {
+            elapsed_checks += 1;
+            Duration::from_millis(201)
+        })
+        .unwrap_err();
         assert!(
             error.contains("exited before it accepted a connection"),
             "{error}"
         );
         assert!(!error.contains('\n'));
         assert_eq!(fs::read_to_string(root.join("count")).unwrap().trim(), "1");
+        assert_eq!(elapsed_checks, 1);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -11,6 +11,7 @@ import { openLocalSetupAction } from "./setupApi";
 import { nextSetupStep } from "./nextSetupStep";
 import { GuidedSetupSteps } from "./GuidedSetupSteps";
 import { WindowsDockerSetup } from "./WindowsDockerSetup";
+import { WindowsTerrariaSetup } from "./WindowsTerrariaSetup";
 import "./setup.css";
 
 const checkNames: Record<SetupCheck["id"], string> = {
@@ -88,6 +89,7 @@ function LiveComputerSetup({ game }: { game: string | null }) {
           <RefreshCw size={15} aria-hidden="true" />Check again</button>}
       </div>
       {actionMessage && <p role="status">{actionMessage}</p>}
+      {ready && report?.moduleId && <WindowsTerrariaSetup moduleId={report.moduleId} disabled={installing} />}
       <WindowsDockerSetup optional={!needsBackend} onRecheck={recheckDocker} onPlatform={setDockerPlatform} />
       {needsBackend && dockerPlatform !== "windows" && <p className="setup-footnote">Docker may ask for permission through your operating system.</p>}
       {job && <JobTimeline jobs={[job]} />}

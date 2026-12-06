@@ -199,10 +199,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'commands::guided_state::tests', 'webview_automation::tests')) {
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::windows_terraria::tests', 'alphagsm::vc2010_runtime::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'commands::guided_state::tests', 'webview_automation::tests')) {
             cargo test --locked --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Verify desktop Microsoft package preparation without OS installation
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          ALPHAGSM_VERIFY_WINDOWS_SUPPORT_DOWNLOADS: '1'
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml prepares_real_microsoft_support_packages_without_installing -- --ignored --nocapture 2>&1 | Tee-Object -FilePath windows-support-preparation.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content windows-support-preparation.log -Raw) -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw 'The real desktop package-preparation test must run once without skips.' }
 
       - name: Build desktop bundle
         env:
@@ -225,6 +236,26 @@ jobs:
         timeout-minutes: 7
         shell: pwsh
         run: ./scripts/install-windows-ci-bundle.ps1
+
+      # Install the publisher's legacy x86 dependency only on the disposable
+      # hosted test machine. The product opens an interactive installer instead.
+      - name: Prepare official Windows Terraria prerequisite
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./scripts/prepare-windows-terraria.ps1
+
+      - name: Prepare official legacy DirectX components for Terraria
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/prepare-windows-directx.ps1
+
+      - name: Prepare official XNA Framework for Terraria
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/prepare-windows-xna.ps1
 
       - name: Verify Windows real game setup, world creation and reopen
         if: matrix.target == 'windows-x86_64'
@@ -269,6 +300,10 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*
+            windows-terraria-prerequisite.json
+            windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
+            windows-support-preparation.log
             windows-webview-diagnostics/**/*
             tf2-real-game.json*
             tf2-ci-storage.json
@@ -283,6 +318,10 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*
+            windows-terraria-prerequisite.json
+            windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
+            windows-support-preparation.log
             windows-webview-diagnostics/**/*
             tf2-real-game.json*
             tf2-ci-storage.json

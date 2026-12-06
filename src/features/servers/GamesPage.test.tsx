@@ -17,6 +17,13 @@ function open(path: string) {
 }
 
 describe("Browse Games", () => {
+  it("explains Terraria’s Windows support requirement in the browse-only installation details", async () => {
+    open("/servers/create?module=terraria.vanilla");
+    expect(await screen.findByRole("heading",{name:"Terraria on Windows"})).toBeInTheDocument();
+    expect(screen.getByText(/Microsoft Visual C\+\+ 2010 SP1 \(x86\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Microsoft XNA Framework 4\.0 Refresh/)).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalled();
+  });
   it("lets browser visitors search and inspect games without connecting to a machine", async () => {
     open("/games");
     expect(screen.getByRole("heading", { name: "Browse games" })).toBeVisible();

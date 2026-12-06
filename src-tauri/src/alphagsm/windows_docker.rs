@@ -141,7 +141,7 @@ fn engine_status(path: &Path) -> Option<String> {
         .into(),
     )
 }
-fn bounded_output(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
+pub(crate) fn bounded_output(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

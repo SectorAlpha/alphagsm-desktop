@@ -9,6 +9,7 @@ import {
 import { inspectLocalSetup } from "../local/api";
 import type { GameSetupValues } from "../setup/gameRequirementsApi";
 import { GameSetupRequirements } from "./GameSetupRequirements";
+import { TerrariaWindowsRequirement, WindowsTerrariaSetup } from "../setup/WindowsTerrariaSetup";
 import { setupLocalServerStreaming } from "../setup/setupApi";
 import { GuidedSetupSteps } from "../setup/GuidedSetupSteps";
 import { allocateInstanceId, clearSetupDraft, readSetupDraft, resolveHostModule, saveSetupDraft, type SetupDraft } from "../setup/setupDraft";
@@ -370,6 +371,7 @@ function ServerCreateJourney({
     return <section className="games-page">
       <Link className="games-back" to="/games">← Browse games</Link>
       {browserGame ? <InstallGameHeading game={browserGame} /> : <h2>Download a game server</h2>}
+      {browserGame && <TerrariaWindowsRequirement moduleId={browserGame.id} />}
       <div className="games-empty">
         <h3>Available in AlphaGSM Desktop</h3>
         <p>Use the desktop app to choose a machine, download the server files and track setup.</p>
@@ -512,6 +514,7 @@ function ServerCreateJourney({
           <p>Read the <a href="https://www.minecraft.net/eula" target="_blank" rel="noreferrer">Minecraft End User License Agreement</a> before downloading and starting this server.</p>
           <label className="checkbox-row"><input type="checkbox" checked={eulaAccepted} disabled={busy} onChange={(event) => setAcceptedAgreementScope(event.target.checked ? agreementScope : null)} /><span>I have read and accept the Minecraft EULA.</span></label>
         </section>}
+        {native && !ssh && runSetup && localReady && selectedModule && <WindowsTerrariaSetup moduleId={selectedModule.id} disabled={busy} />}
         {selectedModule && <GameSetupRequirements moduleId={selectedModule.id} enabled={native && !ssh && runSetup && Boolean(localReady)} disabled={busy}
           onChange={setSetupValues} onReady={setRequirementsReady} />}
         <details className="install-options">

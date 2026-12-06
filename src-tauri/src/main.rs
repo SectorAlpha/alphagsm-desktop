@@ -34,6 +34,8 @@ fn main() {
             commands::first_start::inspect_local_first_start,
             commands::first_start::start_local_world_streaming,
             alphagsm::windows_docker::inspect_windows_docker_setup,
+            alphagsm::windows_terraria::inspect_windows_terraria_setup,
+            alphagsm::windows_terraria::install_windows_terraria_prerequisite,
             commands::local_env::install_local_alphagsm_command,
             commands::setup::setup_local_alphagsm_streaming,
             commands::guided_state::load_guided_state,

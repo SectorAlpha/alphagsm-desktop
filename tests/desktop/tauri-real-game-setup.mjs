@@ -49,6 +49,7 @@ driverProcess.stdout.on("data", (chunk) => process.stdout.write(chunk));
 driverProcess.stderr.on("data", (chunk) => process.stderr.write(chunk));
 let browser;
 let started = false;
+let windowsPrerequisite = null;
 const connect = async () => {
   const webviewOptions = windows ? {
     userDataFolder: path.join(temp, "webview"),
@@ -151,6 +152,13 @@ try {
   await continueLink.waitForDisplayed({ timeout: 150000 });
   console.log("GUI prepared the private runtime.");
   assert(existsSync(path.join(managed, ".runtime-current")), "GUI preparation did not activate the private runtime");
+  if (windows) {
+    windowsPrerequisite = await invoke("inspect_windows_terraria_setup", { moduleId: "terraria.vanilla" });
+    assert.equal(windowsPrerequisite.applicable, true, "The Windows game prerequisite was not inspected");
+    assert.equal(windowsPrerequisite.prerequisiteId, "terraria-windows");
+    assert.equal(windowsPrerequisite.status, "ready", "Prepare the verified Microsoft x86 runtime before this CI game journey");
+    console.log("Native game support inspection verified the x86 Windows prerequisite.");
+  }
   await continueLink.click();
   const name = await browser.$('//label[contains(.,"Server name")]/input');
   await name.waitForDisplayed({ timeout: 20000 });
@@ -238,6 +246,7 @@ try {
   const evidence = { result: "PASS", platform: `${process.platform}-${process.arch}`, game: definition.module,
     gameVersion: definition.version, backend: "subprocess", endpoint: `127.0.0.1:${port}`,
     clientJoinVerified: false, networkReachabilityVerified: false, shutdownVerified: true,
+    ...(windowsPrerequisite ? { windowsPrerequisite } : {}),
     runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),
     checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen", "verified final shutdown"] };

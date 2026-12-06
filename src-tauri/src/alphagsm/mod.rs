@@ -30,3 +30,5 @@ pub mod game_requirements;
 pub mod server_installation;
 pub mod first_start;
 pub mod windows_docker;
+pub mod vc2010_runtime;
+pub mod windows_terraria;

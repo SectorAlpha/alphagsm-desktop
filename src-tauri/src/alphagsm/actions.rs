@@ -79,6 +79,9 @@ fn run_server_command_with_context(
     context: &DiscoveryContext,
 ) -> Result<LocalServerCommandResult, String> {
     let command = MirroredServerCommand::parse(command_name)?;
+    if matches!(command, MirroredServerCommand::Start | MirroredServerCommand::Restart) {
+        super::windows_terraria::assert_server_ready(context, server_id)?;
+    }
     let alphagsm_executable = resolve_alphagsm_executable(&context).ok_or_else(|| {
         "AlphaGSM executable could not be resolved for server actions.".to_string()
     })?;

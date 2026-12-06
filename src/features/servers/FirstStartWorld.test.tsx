@@ -4,11 +4,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createJobRecord, type JobRecord } from "../jobs/jobStore";
 import { FirstStartWorld } from "./FirstStartWorld";
 import { inspectLocalFirstStart, startLocalWorld } from "./firstStartApi";
+import { inspectWindowsTerrariaSetup } from "../setup/windowsTerrariaApi";
+import { windowsSupportMissing, windowsSupportReady, windowsSupportNotRequired } from "../setup/windowsTerrariaTestFixtures";
 
 vi.mock("./firstStartApi", () => ({ inspectLocalFirstStart: vi.fn(), startLocalWorld: vi.fn() }));
+vi.mock("../setup/windowsTerrariaApi", () => ({ inspectWindowsTerrariaSetup: vi.fn(), installWindowsTerrariaPrerequisite: vi.fn() }));
 const startJob = vi.fn();
 const streamState = { isRunning: false, job: null as JobRecord | null, error: null };
-vi.mock("../jobs/useJobStream", () => ({ useJobStream: () => ({ startJob, state: streamState }) }));
+vi.mock("../jobs/useJobStream", () => ({ useJobStream: () => ({ startJob, state: streamState }), useSharedJobs: () => ({ jobs: [] }) }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); streamState.job=null;streamState.isRunning=false; });
 
 it("offers explicit first-world creation and tracks it on the local server", async () => {
@@ -95,4 +98,42 @@ it("explains an existing legacy world and prevents creating a replacement", asyn
   fireEvent.click(screen.getByRole("button",{name:"Start"}));
   expect(onStart).not.toHaveBeenCalled();
   expect(startJob).not.toHaveBeenCalled();
+});
+
+const missingWindowsSupport = windowsSupportMissing;
+
+it("requires checked Windows support before opening first-world creation", async () => {
+  vi.mocked(inspectLocalFirstStart).mockResolvedValue({serverId:"friday",moduleId:"terraria.vanilla",canCreateWorld:true,worldState:"missing",worldName:"Friday",message:"Create a world"});
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(missingWindowsSupport);
+  render(<FirstStartWorld serverId="friday" onStarted={vi.fn()} />);
+  await screen.findByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"});
+  expect(screen.getByRole("button",{name:"Set up world"})).toBeDisabled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(windowsSupportReady);
+  fireEvent.click(screen.getByRole("button",{name:"Check support & continue"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Set up world"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Set up world"}));
+  expect(screen.getByRole("heading",{name:"Create your world"})).toBeInTheDocument();
+});
+
+it("guides Windows support for saved worlds before ordinary Start", async () => {
+  vi.mocked(inspectLocalFirstStart).mockResolvedValue({serverId:"friday",moduleId:"terraria.vanilla",canCreateWorld:false,worldState:"present",message:"Use Start"});
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(missingWindowsSupport);
+  const onStart=vi.fn();
+  render(<FirstStartWorld serverId="friday" onStarted={vi.fn()} onStart={onStart} />);
+  await screen.findByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"});
+  expect(screen.getByRole("button",{name:"Start"})).toBeDisabled();
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(windowsSupportReady);
+  fireEvent.click(screen.getByRole("button",{name:"Check support & continue"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Start"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Start"}));
+  expect(onStart).toHaveBeenCalledTimes(1);
+});
+
+it("keeps Linux Terraria first-world creation available without a Windows installer", async () => {
+  vi.mocked(inspectLocalFirstStart).mockResolvedValue({serverId:"friday",moduleId:"terraria.vanilla",canCreateWorld:true,worldState:"missing",message:"Create a world"});
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(windowsSupportNotRequired);
+  render(<FirstStartWorld serverId="friday" onStarted={vi.fn()} />);
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Set up world"})).toBeEnabled());
+  expect(screen.queryByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"})).not.toBeInTheDocument();
 });

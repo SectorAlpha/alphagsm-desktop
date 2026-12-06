@@ -17,6 +17,45 @@ This change applies to the matching runtime source shipped with the desktop
 bundle. Its exact source/patch hashes are recorded in the pack. The pinned
 upstream checkout remains unchanged.
 
+Terraria's Windows payload is x86, including its native libraries, even when
+the desktop app and private Python are x64. The real-game probe found a missing
+`msvcr100.dll` on a clean runner. Native hosting therefore also requires
+**Microsoft Visual C++ 2010 SP1 x86**, version 10.0.40219.325 or later in the
+10.0 family. Installing only the x64 package or the current v14 package does
+not satisfy this check. Microsoft lists the separate legacy package in its
+[redistributable downloads](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+
+After that installation, the next real-game probe identified the separate
+DirectX dependency `d3dx9_41.dll`. Inspection of the server's embedded native
+library names also identified `X3DAudio1_7.dll`. Both are provided by Microsoft's
+[DirectX End-User Runtimes (June 2010)](https://www.microsoft.com/en-us/download/details.aspx?id=8109).
+The DirectX version built into current Windows does not itself establish that
+these optional legacy components are installed.
+
+With those native libraries present, Terraria's next launch identified the
+managed `Microsoft.Xna.Framework, Version=4.0.0.0` dependency. The third package
+is [Microsoft XNA Framework Redistributable 4.0 Refresh](https://www.microsoft.com/en-us/download/details.aspx?id=27598).
+Its framework assemblies must be available to the game's .NET Framework
+runtime; finding the native DirectX DLLs alone is insufficient.
+
+The desktop checks the actual x86 component files and versions. Its explicit
+Windows-support action downloads the selected fixed package from Microsoft,
+checks its size and SHA-256, verifies a valid Microsoft Authenticode signature,
+then opens the interactive installer. Each package needs a separate explicit
+action; a stale selection cannot silently install a different prerequisite.
+The Microsoft
+license, Windows permission prompt and any restart request remain visible to
+the user. The package and DLLs are not redistributed inside the desktop bundle.
+The user can also open the official Microsoft download page and recheck.
+
+CI prepares these prerequisites with the same pinned official packages on its
+disposable GitHub-hosted Windows x64 runner. Only that guarded CI script uses
+unattended arguments. It verifies the installed x86 files, records the before
+and after state in the prerequisite JSON reports, and refuses to proceed
+if a restart is required. Component checks exercise the missing, canceled and
+failed support flows; the real GUI game journey exercises the ready state.
+Interactive UAC/license behavior still needs the Windows 11 hardware playtest.
+
 Terraria variants and other catalog entries do not inherit this game's support
 claim. Linux-only SteamCMD installers remain blocked on Windows even when the
 game runtime is Docker. Docker hosting also needs a working Linux-container
@@ -82,3 +121,10 @@ journey: private runtime preparation with an empty PATH, download to the selecte
 folder and port, guided world creation and save, disabled automatic port
 forwarding, stopping and reopening the saved world, and reopening the app. This
 is process and saved-world evidence, with no game-client join claim.
+
+On 2026-12-06, [Windows native-world run 47611805653](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47611805653)
+passed after installing and verifying all three official Microsoft packages.
+The private AlphaGSM runtime created and saved a Small world, observed the
+selected port and running game, and verified force-stop cleanup before deleting
+the isolated test profile. This establishes actual Windows world creation and
+save; the installed desktop GUI journey remains a separate gate above.

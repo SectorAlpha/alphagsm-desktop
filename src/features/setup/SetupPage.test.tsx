@@ -9,6 +9,8 @@ import { saveSetupDraft } from "./setupDraft";
 import { SetupPage } from "./SetupPage";
 import { setupLocalAlphaGsmStreaming } from "./setupApi";
 import { inspectWindowsDockerSetup } from "./windowsDockerApi";
+import { inspectWindowsTerrariaSetup } from "./windowsTerrariaApi";
+import { windowsSupportMissing, windowsSupportNotRequired } from "./windowsTerrariaTestFixtures";
 
 const events = vi.hoisted(() => new Map<string, (value: { payload: unknown }) => void>());
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, fn: (event: { payload: unknown }) => void) => {
@@ -17,6 +19,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, fn: (even
 vi.mock("../local/api", () => ({ inspectLocalSetup: vi.fn(), JOB_LINE_EVENT: "job:line", JOB_FINISH_EVENT: "job:finish" }));
 vi.mock("./setupApi", () => ({ setupLocalAlphaGsmStreaming: vi.fn(), getLocalJobState: vi.fn(), openLocalSetupAction: vi.fn() }));
 vi.mock("./windowsDockerApi", () => ({ inspectWindowsDockerSetup: vi.fn(async () => ({ platform: "other", desktopInstalled: false, cliAvailable: false, engineStatus: "unknown", checks: [] })) }));
+vi.mock("./windowsTerrariaApi", () => ({ inspectWindowsTerrariaSetup: vi.fn(), installWindowsTerrariaPrerequisite: vi.fn() }));
 vi.mock("../../platform/runtime", () => ({ isTauriRuntime: vi.fn() }));
 const missing: LocalSetupReport = { moduleId: null, checks: [
   { id: "host", state: "ready", message: "Computer ready" },
@@ -40,8 +43,16 @@ beforeEach(() => {
   vi.mocked(inspectLocalSetup).mockResolvedValue(missing);
   vi.mocked(setupLocalAlphaGsmStreaming).mockImplementation(async (id) => id);
   vi.mocked(inspectWindowsDockerSetup).mockResolvedValue({ platform: "other", desktopInstalled: false, cliAvailable: false, engineStatus: "unknown", checks: [] });
+  vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(windowsSupportNotRequired);
 });
 describe("computer setup", () => {
+  it("offers Terraria support after server tools are ready while preserving the download continuation", async () => {
+    vi.mocked(inspectLocalSetup).mockResolvedValue({...ready,moduleId:"terraria.vanilla"});
+    vi.mocked(inspectWindowsTerrariaSetup).mockResolvedValue(windowsSupportMissing);
+    show("/setup?game=terraria.vanilla");
+    expect(await screen.findByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"})).toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Continue with selected game"})).toHaveAttribute("href","/servers/create?module=terraria.vanilla");
+  });
   it.each([
     { id: "backend", state: "needsUser", action: "startBackend", message: "Start Docker first." },
     { id: "game", state: "unavailable", message: "This game needs newer server tools." },

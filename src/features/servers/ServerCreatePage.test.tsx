@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GamesPage } from "./GamesPage";
 import { ServerCreatePage } from "./ServerCreatePage";
 import * as setupApi from "../setup/setupApi";
+import { windowsSupportMissing, windowsSupportNotRequired } from "../setup/windowsTerrariaTestFixtures";
 
 afterEach(cleanup);
 
@@ -57,6 +58,9 @@ vi.mock("../local/useLocalEnvironment", () => ({
 
 const inspectLocalSetupMock = vi.hoisted(() => vi.fn());
 const inspectGameRequirementsMock = vi.hoisted(() => vi.fn());
+const inspectWindowsSupportMock = vi.hoisted(() => vi.fn());
+vi.mock("../setup/windowsTerrariaApi", () => ({ inspectWindowsTerrariaSetup: inspectWindowsSupportMock, installWindowsTerrariaPrerequisite: vi.fn() }));
+beforeEach(() => inspectWindowsSupportMock.mockResolvedValue(windowsSupportNotRequired));
 vi.mock("../setup/gameRequirementsApi", () => ({ inspectLocalGameRequirements: inspectGameRequirementsMock }));
 beforeEach(() => inspectGameRequirementsMock.mockImplementation(async (moduleId: string) => ({ moduleId, requirementsKnown: false, fields: [], unsupportedInputs: [], requiresManualSetup: false, agreement: null, directoryRequiresPort: false })));
 beforeEach(() => inspectLocalSetupMock.mockImplementation(async (moduleId: string) => ({ moduleId, checks: [{ id: "host", state: "ready", message: "Ready" }] })));
@@ -111,6 +115,15 @@ describe("ServerCreatePage", () => {
     createLocalServerMock.mockReset();
     installLocalAlphaGsmMock.mockReset();
     refreshMock.mockClear();
+  });
+
+  it("offers Windows support during Terraria installation review without blocking the game download", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{id:"terraria.vanilla",displayName:"Terraria",namespace:"terraria",aliases:[],supported:true,disabledReason:null}]);
+    inspectWindowsSupportMock.mockResolvedValue(windowsSupportMissing);
+    render(<MemoryRouter initialEntries={["/servers/create?module=terraria.vanilla"]}><ServerCreatePage /></MemoryRouter>);
+    expect(await screen.findByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"})).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Server name"),{target:{value:"Friday Terraria"}});
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Download & set up"})).toBeEnabled());
   });
 
   it("sends module-declared port and folder choices to download without persisting them", async () => {

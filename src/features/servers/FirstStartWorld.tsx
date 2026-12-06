@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { JobTimeline } from "../../components/JobTimeline";
 import { useJobStream } from "../jobs/useJobStream";
 import { inspectLocalFirstStart, startLocalWorld, type FirstStartReport } from "./firstStartApi";
+import { isWindowsTerrariaModule, WindowsTerrariaSetup } from "../setup/WindowsTerrariaSetup";
 import "./FirstStartWorld.css";
 
 const sizes = { 1: "Small", 2: "Medium", 3: "Large" } as const;
@@ -9,6 +10,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
   serverId: string; serverName?: string; onStarted: () => void; onStart?: () => void; disabled?: boolean;
 }) {
   const [report, setReport] = useState<FirstStartReport | null>(null);
+  const [supportReady, setSupportReady] = useState(false);
   const [checkedId, setCheckedId] = useState<string | null>(null);
   const [phase, setPhase] = useState<"choose" | "review" | "working" | "done" | null>(null);
   const [worldName, setWorldName] = useState("");
@@ -26,7 +28,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
   useEffect(() => {
     generation.current++;
     let active = true;
-    pending.current = false; finishedOperation.current = null; setOperation(null); setLaunching(false); setReport(null); setCheckedId(null); setError(null); setPhase(null);
+    pending.current = false; finishedOperation.current = null; setOperation(null); setLaunching(false); setReport(null); setSupportReady(false); setCheckedId(null); setError(null); setPhase(null);
     void inspectLocalFirstStart(serverId).then((result) => { if (active) setReport(result); })
       .catch(() => { /* Modules without a guided world contract retain ordinary Start. */ })
       .finally(() => { if (active) setCheckedId(serverId); });
@@ -52,6 +54,8 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
       .finally(() => { if (isCurrent() && job.status === "completed") onStarted(); });
   }, [operation, state.job, serverId, onStarted]);
   const current = report?.serverId === serverId ? report : null;
+  const requiresSupport = isWindowsTerrariaModule(current?.moduleId);
+  const canStart = !requiresSupport || supportReady;
   const busy = launching || (state.isRunning && state.job?.serverId === serverId);
   const validName = worldName.trim().length > 0 && [...worldName].length <= 80 && !/[\u0000-\u001f\u007f-\u009f]/.test(worldName);
   function begin() {
@@ -60,7 +64,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
     setError(null); setPhase("choose");
   }
   async function create() {
-    if (pending.current || disabled || !current?.canCreateWorld || !validName) return;
+    if (pending.current || disabled || !canStart || !current?.canCreateWorld || !validName) return;
     const captured = serverId;
     const request = generation.current;
     const isCurrent = () => target.current === captured && generation.current === request;
@@ -76,7 +80,9 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
     finally { if (isCurrent()) { if (!accepted) pending.current = false; setLaunching(false); setCheckedId(captured); } }
   }
   return <>
-    <button type="button" className="action-button" disabled={disabled || busy || checkedId !== serverId || current?.legacyWorldDetected}
+    {requiresSupport && checkedId === serverId && <WindowsTerrariaSetup key={`${serverId}:${current?.moduleId}`}
+      moduleId={current?.moduleId ?? ""} disabled={disabled || busy} onReady={setSupportReady} />}
+    <button type="button" className="action-button" disabled={disabled || busy || !canStart || checkedId !== serverId || current?.legacyWorldDetected}
       onClick={() => { if (current?.canCreateWorld) begin(); else onStart?.(); }}>
       {busy ? "Creating world…" : current?.canCreateWorld ? "Set up world" : "Start"}
     </button>
@@ -92,7 +98,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
             <option value="1">Small — quick to explore</option><option value="2">Medium — more room to adventure</option><option value="3">Large — a longer journey</option>
           </select></label>
           <p className="panel-copy">Larger worlds take longer to generate and explore. Small is a good starting point for a first server.</p>
-          <button className="action-button" type="button" disabled={!validName} onClick={() => setPhase("review")}>Review world</button>
+          <button className="action-button" type="button" disabled={!validName || !canStart} onClick={() => setPhase("review")}>Review world</button>
         </>}
         {phase === "review" && <>
           <dl><dt>World name</dt><dd>{worldName}</dd><dt>World size</dt><dd>{sizes[worldSize]}</dd></dl>
@@ -100,7 +106,7 @@ export function FirstStartWorld({ serverId, serverName, onStarted, onStart, disa
           <p className="panel-copy">We’ll save these choices, generate and save the first world, then start the server. Existing worlds are preserved.</p>
           {current && !current.canCreateWorld && <p role="status">{current.message} Close this guide to use Start.</p>}
           <div className="button-row"><button className="action-button action-button-secondary" type="button" disabled={busy} onClick={() => setPhase("choose")}>Back</button>
-          <button className="action-button" type="button" disabled={busy || !validName || !current?.canCreateWorld} onClick={() => void create()}>Create world & start</button></div>
+          <button className="action-button" type="button" disabled={busy || !canStart || !validName || !current?.canCreateWorld} onClick={() => void create()}>Create world & start</button></div>
         </>}
         {phase === "working" && <p role="status">World generation can take several minutes. You can keep browsing and follow this in Downloads & Activity.</p>}
         {state.job?.serverId === serverId && <JobTimeline jobs={[state.job]} />}
