@@ -144,6 +144,31 @@
       "id": "desktop-valve-preserve-steam-sdk-v1",
       "path": "scripts/runtime-patches/desktop-valve-preserve-steam-sdk-v1.json",
       "sha256": "4a8def0be63823a407f111143ac97f2ff155eed362e8aef633d01de6140f8970"
+    },
+    {
+      "id": "desktop-process-launch-hook-v1",
+      "path": "scripts/runtime-patches/desktop-process-launch-hook-v1.json",
+      "sha256": "a043f3842a6fe8fc465a1a645b90c3f63363295c0f78da563e85f36db53903f0"
+    },
+    {
+      "id": "desktop-source-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-source-process-console-v1.json",
+      "sha256": "ea84f014009ee807831227da5e0629daefab7fa340dc9b3b7af10959bb3e386f"
+    },
+    {
+      "id": "desktop-tf2-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-tf2-process-console-v1.json",
+      "sha256": "150c3a9a8e6b801f30ddc2b158a4568b842bab307d0e1c1c387524f0ec95f14c"
+    },
+    {
+      "id": "desktop-valve-process-console-v1",
+      "path": "scripts/runtime-patches/desktop-valve-process-console-v1.json",
+      "sha256": "0f0cdf6c0da63900c647d1a4997b798f22116a97ec4e986ee141d9b3e1f63d2f"
+    },
+    {
+      "id": "desktop-supervisor-no-bytecode-v1",
+      "path": "scripts/runtime-patches/desktop-supervisor-no-bytecode-v1.json",
+      "sha256": "39cc06f8154dd9647bab2197515e8296d9ab051c05bf55b7299652b4cdc7cdfb"
     }
   ]
 }

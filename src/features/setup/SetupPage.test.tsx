@@ -42,6 +42,61 @@ beforeEach(() => {
   vi.mocked(inspectWindowsDockerSetup).mockResolvedValue({ platform: "other", desktopInstalled: false, cliAvailable: false, engineStatus: "unknown", checks: [] });
 });
 describe("computer setup", () => {
+  it.each([
+    { id: "backend", state: "needsUser", action: "startBackend", message: "Start Docker first." },
+    { id: "game", state: "unavailable", message: "This game needs newer server tools." },
+  ] as const)("offers tools updates when $id blocks game setup", async (blocker) => {
+    vi.mocked(inspectLocalSetup).mockResolvedValue({ ...ready, toolsUpdateAvailable: true, checks: [...ready.checks, blocker] });
+    show("/setup?game=tf2");
+    const update = await screen.findByRole("button", { name: "Update server tools" });
+    expect(screen.queryByRole("link", { name: "Continue with selected game" })).not.toBeInTheDocument();
+    expect(setupLocalAlphaGsmStreaming).not.toHaveBeenCalled();
+    fireEvent.click(update);
+    await waitFor(() => expect(setupLocalAlphaGsmStreaming).toHaveBeenCalledTimes(1));
+    const id = vi.mocked(setupLocalAlphaGsmStreaming).mock.calls[0][0];
+    await act(async () => events.get("job:finish")?.({ payload: { jobId: id, exitCode: 1 } }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server tools could not be updated");
+    expect(screen.getByRole("button", { name: "Update server tools" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Continue with selected game" })).not.toBeInTheDocument();
+  });
+
+  it("offers an explicit tools update while keeping the ready computer usable", async () => {
+    vi.mocked(inspectLocalSetup).mockResolvedValue({ ...ready, toolsUpdateAvailable: true });
+    show("/setup?game=teamfortress2");
+    const update = await screen.findByRole("button", { name: "Update server tools" });
+    expect(screen.getByRole("link", { name: "Continue with selected game" })).toBeVisible();
+    expect(setupLocalAlphaGsmStreaming).not.toHaveBeenCalled();
+    fireEvent.click(update);
+    await waitFor(() => expect(setupLocalAlphaGsmStreaming).toHaveBeenCalledTimes(1));
+    const id = vi.mocked(setupLocalAlphaGsmStreaming).mock.calls[0][0];
+    expect(await screen.findByRole("button", { name: "Updating server tools…" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Continue with selected game" })).toBeVisible();
+    vi.mocked(inspectLocalSetup).mockResolvedValue({ ...ready, toolsUpdateAvailable: false });
+    await act(async () => events.get("job:finish")?.({ payload: { jobId: id, exitCode: 0 } }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Update server tools" })).not.toBeInTheDocument());
+    expect(await screen.findByRole("link", { name: "Continue with selected game" })).toBeVisible();
+  });
+
+  it("does not offer or run a tools update unless native inspection reports one", async () => {
+    vi.mocked(inspectLocalSetup).mockResolvedValue(ready);
+    show("/setup?game=tf2");
+    expect(await screen.findByRole("link", { name: "Continue with selected game" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Update server tools" })).not.toBeInTheDocument();
+    expect(setupLocalAlphaGsmStreaming).not.toHaveBeenCalled();
+  });
+
+  it("keeps the computer usable and explains a failed tools update", async () => {
+    vi.mocked(inspectLocalSetup).mockResolvedValue({ ...ready, toolsUpdateAvailable: true });
+    show("/setup?game=tf2");
+    fireEvent.click(await screen.findByRole("button", { name: "Update server tools" }));
+    await waitFor(() => expect(setupLocalAlphaGsmStreaming).toHaveBeenCalledTimes(1));
+    const id = vi.mocked(setupLocalAlphaGsmStreaming).mock.calls[0][0];
+    await act(async () => events.get("job:finish")?.({ payload: { jobId: id, exitCode: 1 } }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server tools could not be updated");
+    expect(screen.getByRole("link", { name: "Continue with selected game" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update server tools" })).toBeEnabled();
+  });
+
   it("tracks preparation once across navigation and verifies before continuing", async () => {
     const view = show("/setup?game=teamfortress2");
     fireEvent.click(await screen.findByRole("button", { name: "Set up this computer" }));

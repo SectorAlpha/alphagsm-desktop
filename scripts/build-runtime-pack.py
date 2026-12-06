@@ -7,6 +7,7 @@ package manager or shell on the user's computer.
 from __future__ import annotations
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,10 @@ REPO = Path(__file__).resolve().parents[1]
 SOURCES = REPO / "scripts/runtime-pack-sources.v1.json"
 HELPERS = ("runtime_catalog_smoke.py", "server_mod_state_helper.py",
            "server_module_commands_helper.py", "server_settings_helper.py", "server_connection_helper.py", "game_requirements_helper.py", "first_start_helper.py")
+CLI_SOURCE_PATHS = ("src", "docker", "scripts", "docs", "alphagsm", "alphagsm.conf-template",
+                    "requirements-runtime.txt", "disabled_servers.conf", "enabled_byo_servers.conf",
+                    "enabled_auth_servers.conf", "LICENSE", "CREDITS", "alphagsm-docker",
+                    "alphagsm-internal", "alphagsm-downloads")
 
 
 def digest(path: Path) -> str:
@@ -57,12 +62,82 @@ def safe_path(name: str) -> Path:
     return path
 
 
+def private_runtime_path(relative: Path) -> bool:
+    """Exclude local planning and machine-path bytecode on every platform."""
+    parts = tuple(part.casefold() for part in relative.parts)
+    return (parts[:2] == ("docs", "superpowers") or "__pycache__" in parts
+            or relative.suffix.casefold() in (".pyc", ".pyo"))
+
+
+def export_cli_source(repository: Path, revision: str, destination: Path) -> None:
+    """Export selected tracked blobs and modes from the exact pinned commit."""
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("CLI source revision must be a full pinned Git commit")
+    contents = subprocess.check_output(["git", "-C", str(repository), "archive", "--format=tar",
+                                        revision, "--", *CLI_SOURCE_PATHS])
+    with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
+        members = [member for member in archive.getmembers()
+                   if not private_runtime_path(safe_path(member.name.rstrip("/")))]
+        archive.extractall(destination, members=members, filter="data")
+
+
+def clean_runtime_tree(root: Path) -> None:
+    """Remove private files again after helpers and lifecycle smoke checks run."""
+    for directory, directories, filenames in os.walk(root, followlinks=False):
+        for name in list(directories):
+            path = Path(directory) / name
+            if private_runtime_path(path.relative_to(root)):
+                directories.remove(name)
+                if path.is_symlink():
+                    path.unlink()
+                else:
+                    shutil.rmtree(path)
+        for name in filenames:
+            path = Path(directory) / name
+            if private_runtime_path(path.relative_to(root)):
+                path.unlink()
+
+
+def write_runtime_archive(root: Path, archive_path: Path) -> int:
+    """Publish only cleaned runtime files, preserving portable modes and dates."""
+    clean_runtime_tree(root)
+    unpacked = 0
+    seen_paths = {}
+    temporary_archive = archive_path.with_suffix(".zip.part")
+    with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            if not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"External symlink in runtime pack: {path}")
+            relative = path.relative_to(root)
+            if path.name.startswith(".smoke-") or private_runtime_path(relative):
+                continue
+            name = relative.as_posix()
+            info = zipfile.ZipInfo(name, (2026, 12, 5, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | stat.S_IMODE(path.stat().st_mode)) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            data = path.read_bytes()
+            key = name.casefold()
+            if key in seen_paths:
+                if seen_paths[key] != hashlib.sha256(data).digest():
+                    raise ValueError(f"Conflicting case-insensitive runtime paths: {name}")
+                continue
+            seen_paths[key] = hashlib.sha256(data).digest()
+            unpacked += len(data)
+            archive.writestr(info, data)
+    temporary_archive.replace(archive_path)
+    return unpacked
+
+
 def run(command: list[str], *, root: Path, empty_path: bool = False, environment: dict[str, str] | None = None, expect_failure: bool = False) -> str:
     env = dict(os.environ)
     for name in ("PYTHONHOME", "PYTHONPATH"):
         env.pop(name, None)
     env.update(ALPHAGSM_CONFIG_LOCATION=str(root / "alphagsm.conf-template"),
-               ALPHAGSM_USERCONFIG_LOCATION=str(root / ".smoke-user.conf"), PYTHONNOUSERSITE="1")
+               ALPHAGSM_USERCONFIG_LOCATION=str(root / ".smoke-user.conf"),
+               PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
     if environment:
         env.update(environment)
     if empty_path:
@@ -123,14 +198,15 @@ def build(output: Path, version: str, cache: Path, python_archive: Path | None =
         pinned = python_archive
     else:
         fetch(runtime["url"], runtime["sha256"], pinned)
-    required = {line.strip() for line in (REPO / "AlphaGSM/requirements-runtime.txt").read_text().splitlines()
-                if line.strip() and not line.startswith("#")}
-    locked = {f"{item['package']}=={item['version']}" for item in sources["wheels"]}
-    if not required.issubset(locked):
-        raise ValueError(f"Unpinned runtime dependencies: {required - locked}")
     with tempfile.TemporaryDirectory(prefix="alphagsm-runtime-pack-") as temporary:
         root = Path(temporary) / "runtime"
         root.mkdir()
+        export_cli_source(REPO / "AlphaGSM", revision, root)
+        required = {line.strip() for line in (root / "requirements-runtime.txt").read_text().splitlines()
+                    if line.strip() and not line.startswith("#")}
+        locked = {f"{item['package']}=={item['version']}" for item in sources["wheels"]}
+        if not required.issubset(locked):
+            raise ValueError(f"Unpinned runtime dependencies: {required - locked}")
         with tarfile.open(pinned) as archive:
             # PBS symlinks are accepted only by tarfile's data filter. Final zip
             # dereferences internal file links so the installer accepts no links.
@@ -170,16 +246,10 @@ def build(output: Path, version: str, cache: Path, python_archive: Path | None =
             notices = root / "licenses"
             notices.mkdir(exist_ok=True)
             (notices / (notice["package"] + "-LICENSE")).write_bytes(contents)
-        for name in ("src", "docker", "scripts", "docs"):
-            shutil.copytree(REPO / "AlphaGSM" / name, root / name,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
-        for name in ("alphagsm", "alphagsm.conf-template", "requirements-runtime.txt", "disabled_servers.conf",
-                     "enabled_byo_servers.conf", "enabled_auth_servers.conf", "LICENSE", "CREDITS", "alphagsm-docker"):
-            shutil.copy2(REPO / "AlphaGSM" / name, root / name)
         for name in HELPERS:
             shutil.copy2(REPO / "src-tauri/scripts" / name, root / "scripts" / name)
         for name in ("alphagsm-internal", "alphagsm-downloads"):
-            shutil.copy2(REPO / "AlphaGSM" / name, root / (name + ".py"))
+            (root / name).replace(root / (name + ".py"))
         shutil.copy2(REPO / "scripts/runtime-launcher.rs", root / "scripts/desktop-runtime-launcher.rs")
         applied_patches = apply_desktop_patches(root, sources)
         # Stamp matching source, without modifying the checkout or relying on git
@@ -243,32 +313,7 @@ def build(output: Path, version: str, cache: Path, python_archive: Path | None =
              "--runtime-root", str(root), "--output", str(output / "process-verification.json")],
             root=root, empty_path=True, environment=environment)
         archive_path = output / f"alphagsm-runtime-{version}-{target}.zip"
-        unpacked = 0
-        seen_paths = {}
-        temporary_archive = archive_path.with_suffix(".zip.part")
-        with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            for path in sorted(root.rglob("*")):
-                if not path.is_file():
-                    continue
-                if not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError(f"External symlink in runtime pack: {path}")
-                if path.name.startswith(".smoke-"):
-                    continue
-                relative = path.relative_to(root).as_posix()
-                info = zipfile.ZipInfo(relative, (2026, 12, 5, 0, 0, 0))
-                info.create_system = 3
-                info.external_attr = (stat.S_IFREG | stat.S_IMODE(path.stat().st_mode)) << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                data = path.read_bytes()
-                key = relative.casefold()
-                if key in seen_paths:
-                    if seen_paths[key] != hashlib.sha256(data).digest():
-                        raise ValueError(f"Conflicting case-insensitive runtime paths: {relative}")
-                    continue  # PBS terminfo contains equivalent case aliases.
-                seen_paths[key] = hashlib.sha256(data).digest()
-                unpacked += len(data)
-                archive.writestr(info, data)
-        temporary_archive.replace(archive_path)
+        unpacked = write_runtime_archive(root, archive_path)
         pack = {"target": target, "version": version, "archive": archive_path.name,
                 "sha256": digest(archive_path), "archiveBytes": archive_path.stat().st_size,
                 "unpackedBytes": unpacked, "desktopPatches": [item["id"] for item in applied_patches], "entryPoints": {"cli": binary, "python": runtime["python"],

@@ -29,6 +29,7 @@ function LiveComputerSetup({ game }: { game: string | null }) {
   const [dockerPlatform, setDockerPlatform] = useState<"windows" | "other" | null>(null);
   const recheckDocker = useCallback(() => refresh((value) => value + 1), []);
   const installing = status === "installing";
+  const updating = installing && report?.toolsUpdateAvailable === true;
   const terminal = job?.status;
   useEffect(() => {
     let active = true;
@@ -43,11 +44,12 @@ function LiveComputerSetup({ game }: { game: string | null }) {
   }, [game, revision, installing, terminal]);
 
   const action = nextSetupStep(report?.checks ?? []);
-  const ready = checkedGame === game && !checking && !installing && action === "continue";
+  const ready = checkedGame === game && !checking && (!installing || updating) && action === "continue";
   const params = new URLSearchParams();
   if (report?.moduleId) params.set("module", report.moduleId);
   const next = (report?.moduleId ? "/servers/create" : "/games") + (params.size ? `?${params}` : "");
   const canPrepare = checkedGame === game && !checking && !installing && action === "prepareRuntime";
+  const canUpdate = checkedGame === game && !checking && !installing && report?.toolsUpdateAvailable === true;
   const needsBackend = action === "openBackendInstaller" || action === "startBackend";
   const diagnostic = [error, details].filter(Boolean).join("\n");
 
@@ -55,7 +57,8 @@ function LiveComputerSetup({ game }: { game: string | null }) {
     <GuidedSetupSteps current="prepare" />
     <header className="setup-heading"><Monitor aria-hidden="true" size={29} />
       <h1 id="computer-setup-title">Set up this computer</h1>
-      <p role="status">{installing ? "Preparing your server software. You can keep browsing while this runs."
+      <p role="status">{updating ? "Updating your server tools. You can keep managing your servers."
+        : installing ? "Preparing your server software. You can keep browsing while this runs."
         : checking ? "Checking what your computer needs…"
         : ready ? "Your computer is ready. Choose a game and we’ll take care of the download."
         : "We’ll check your computer and prepare the software your game needs."}</p>
@@ -66,12 +69,15 @@ function LiveComputerSetup({ game }: { game: string | null }) {
         {(report?.checks ?? []).map((check) => <CheckRow key={check.id} check={check} />)}
       </ul>
       {error && <p className="setup-warning" role="alert">The computer check couldn’t finish. Check again or open the details below.</p>}
-      {status === "failed" && !ready && <p className="setup-warning" role="alert">Setup stopped before it finished. Check the details, then retry the step that needs attention.</p>}
+      {status === "failed" && !ready && !report?.toolsUpdateAvailable && <p className="setup-warning" role="alert">Setup stopped before it finished. Check the details, then retry the step that needs attention.</p>}
+      {status === "failed" && canUpdate && <p className="setup-warning" role="alert">Server tools could not be updated. Review the details and try the update again.</p>}
       <div className="setup-actions">
         {ready && <Link className="action-button" to={next}>{report?.moduleId ? "Continue with selected game" : "Browse games"}<ArrowRight size={16} aria-hidden="true" /></Link>}
-        {(canPrepare || installing) && <button className="action-button" type="button" disabled={installing}
+        {canUpdate && <button className="action-button action-button-secondary" type="button"
+          onClick={() => void setUpComputer()}><Download size={17} aria-hidden="true" />Update server tools</button>}
+        {((canPrepare && !canUpdate) || installing) && <button className="action-button" type="button" disabled={installing}
           onClick={() => void setUpComputer()}><Download size={17} aria-hidden="true" />
-          {installing ? "Setting up…" : status === "failed" ? "Retry setup" : "Set up this computer"}</button>}
+          {updating ? "Updating server tools…" : installing ? "Setting up…" : status === "failed" ? "Retry setup" : "Set up this computer"}</button>}
         {needsBackend && dockerPlatform !== "windows" && <button className="action-button action-button-secondary" type="button" onClick={() => {
           setActionMessage("");
           void openLocalSetupAction(action === "startBackend" ? "startDocker" : "dockerInstaller")

@@ -37,10 +37,12 @@ try {
     $installedBinary = Join-Path $destination 'alphagsm-desktop.exe'
     if (!(Test-Path -LiteralPath $installedBinary -PathType Leaf)) { throw 'The NSIS installer did not create the expected installed desktop executable.' }
     $binaryHash = (Get-FileHash -LiteralPath $installedBinary -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($binaryHash -ne (Get-FileHash -LiteralPath $builtBinary -Algorithm SHA256).Hash.ToLowerInvariant()) {
-        throw 'The installed executable differs from this build candidate.'
-    }
-    $evidence.installedBinary = [ordered]@{ file = $installedBinary; sha256 = $binaryHash }
+    $verificationFile = Join-Path $EvidenceDirectory 'installed-binary.json'
+    & python (Join-Path $PSScriptRoot 'verify-windows-installed-binary.py') --built $builtBinary --installed $installedBinary --output $verificationFile
+    $verificationExit = $LASTEXITCODE
+    $verification = Get-Content -LiteralPath $verificationFile -Raw | ConvertFrom-Json
+    $evidence.installedBinary = [ordered]@{ file = $installedBinary; sha256 = $binaryHash; verification = $verification }
+    if ($verificationExit -ne 0 -or $verification.result -ne 'verified') { throw 'The installed executable differs beyond the known Tauri NSIS marker patch. See installed-binary.json.' }
 
     $manifests = @(
         (Join-Path $destination 'resources/runtime-packs/manifest.json'),

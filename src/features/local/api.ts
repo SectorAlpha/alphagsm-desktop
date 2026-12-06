@@ -38,6 +38,7 @@ export type SetupCheck = {
 export type LocalSetupReport = {
   moduleId: string | null;
   checks: SetupCheck[];
+  toolsUpdateAvailable?: boolean;
 };
 
 export type CreateLocalServerResult = {

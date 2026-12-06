@@ -86,6 +86,7 @@ fn install_with_progress(
 ) -> Result<InstallLocalAlphaGsmResult, String> {
     progress("Preparing server software");
     let base = desktop_install_root(context);
+    let mut bundled_refresh = None;
     if let Some(executable) = resolve_alphagsm_executable(context) {
         let paths = resolve_config_paths(context);
         let report = inspect_local_setup_with_context(context, None)?;
@@ -98,22 +99,36 @@ fn install_with_progress(
                     .any(|check| check.id == *id && check.state == SetupCheckState::Ready)
             });
         if ready {
-            let source = paths.alphagsm_root.as_deref().unwrap_or(&base);
-            let mut reused = result(
-                &base,
-                source,
-                &executable,
-                format!(
-                    "Using existing local AlphaGSM executable at {}",
-                    executable.display()
-                ),
-            );
-            if let Some(config) = paths.system_config_path {
-                reused.system_config_path = config.display().to_string();
+            let refresh_needed = if let Some(current) = active_managed_runtime_digest(context)? {
+                let candidate = resolve_runtime_pack(context, resources)?;
+                if current != candidate.1.sha256 {
+                    bundled_refresh = Some(candidate);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if refresh_needed {
+                progress("Updating server tools");
+            } else {
+                let source = paths.alphagsm_root.as_deref().unwrap_or(&base);
+                let mut reused = result(
+                    &base,
+                    source,
+                    &executable,
+                    format!(
+                        "Using existing local AlphaGSM executable at {}",
+                        executable.display()
+                    ),
+                );
+                if let Some(config) = paths.system_config_path {
+                    reused.system_config_path = config.display().to_string();
+                }
+                return Ok(reused);
             }
-            return Ok(reused);
-        }
-        if paths
+        } else if paths
             .alphagsm_root
             .as_ref()
             .is_some_and(|root| !root.starts_with(&base))
@@ -121,7 +136,10 @@ fn install_with_progress(
             return Err("The existing AlphaGSM installation cannot run its CLI, helpers or catalog. Repair that installation or choose another configured location; your files have been preserved.".into());
         }
     }
-    let (directory, pack) = resolve_runtime_pack(context, resources)?;
+    let (directory, pack) = match bundled_refresh {
+        Some(candidate) => candidate,
+        None => resolve_runtime_pack(context, resources)?,
+    };
     let archive = directory.join(&pack.archive);
     let metadata =
         fs::metadata(&archive).map_err(|error| format!("Runtime pack is missing: {error}"))?;
@@ -159,11 +177,10 @@ fn install_with_progress(
             .map_err(|error| error.to_string())?;
         let pointer = base.join(format!(".runtime-current-{}.tmp", unique_stamp()?));
         fs::write(&pointer, &version_name).map_err(|error| error.to_string())?;
-        atomic_replace(&pointer, &base.join(".runtime-current"))?;
-        // A legacy failed bootstrap marker must not hide the verified pack.
-        if base.join(SETUP_MARKER).is_file() {
-            fs::remove_file(base.join(SETUP_MARKER)).map_err(|error| error.to_string())?;
-        }
+        let cleanup_detail = activate_runtime_pointer(&pointer, &base.join(".runtime-current"), || {
+            if base.join(SETUP_MARKER).is_file() { fs::remove_file(base.join(SETUP_MARKER)) }
+            else { Ok(()) }
+        })?;
         let executable = version_root.join(&pack.entry_points.cli);
         let mut installed = result(
             &base,
@@ -179,12 +196,26 @@ fn install_with_progress(
         if let Some(path) = installed_context.env_system_config {
             installed.system_config_path = path;
         }
+        installed.stderr = cleanup_detail.unwrap_or_default();
         Ok(installed)
     })();
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
     }
     outcome
+}
+
+fn activate_runtime_pointer(
+    pointer: &Path,
+    target: &Path,
+    cleanup_legacy_marker: impl FnOnce() -> std::io::Result<()>,
+) -> Result<Option<String>, String> {
+    atomic_replace(pointer, target)?;
+    // The verified runtime is now committed. Retiring an obsolete base marker
+    // is noncritical because discovery resolves the activated version first.
+    Ok(cleanup_legacy_marker().err().map(|_| {
+        "Server tools were activated. An obsolete setup marker could not be removed.".to_string()
+    }))
 }
 
 fn result(
@@ -202,6 +233,37 @@ fn result(
         stdout,
         stderr: String::new(),
     }
+}
+
+fn active_managed_runtime_digest(context: &DiscoveryContext) -> Result<Option<String>, String> {
+    let base = desktop_install_root(context);
+    let Some(active) = super::runtime_paths::active_runtime_root(&base) else {
+        return Ok(None);
+    };
+    let paths = resolve_config_paths(context);
+    let Some(source) = paths.alphagsm_root else { return Ok(None); };
+    let Some(executable) = resolve_alphagsm_executable(context) else { return Ok(None); };
+    let managed = match (fs::canonicalize(&active), fs::canonicalize(base.join("runtimes")),
+        fs::canonicalize(source), fs::canonicalize(executable)) {
+        (Ok(active), Ok(versions), Ok(source), Ok(executable)) =>
+            active.parent() == Some(versions.as_path()) && source == active && executable.starts_with(&active),
+        _ => false,
+    };
+    if !managed { return Ok(None); }
+    let invalid = || "The active managed runtime marker could not be verified. Its files have been preserved.".to_string();
+    let marker: serde_json::Value = serde_json::from_slice(&fs::read(active.join(".desktop-runtime.json")).map_err(|_| invalid())?)
+        .map_err(|_| invalid())?;
+    let digest = marker.get("sha256").and_then(serde_json::Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))
+        .ok_or_else(invalid)?;
+    Ok(Some(digest.to_string()))
+}
+
+/// Inspection only compares immutable runtime metadata. Verification and
+/// activation still happen exclusively through explicit install/setup jobs.
+pub(crate) fn managed_runtime_update_available(context: &DiscoveryContext) -> bool {
+    let Ok(Some(current)) = active_managed_runtime_digest(context) else { return false; };
+    resolve_runtime_pack(context, None).is_ok_and(|(_, pack)| current != pack.sha256)
 }
 
 fn resolve_runtime_pack(
@@ -587,6 +649,221 @@ mod guided_setup_tests {
             env_user_config: None,
             path_env: None,
         }
+    }
+
+    #[test]
+    fn activation_cleanup_failure_reports_committed_success() {
+        let root = unique_temp_dir("runtime-activation-cleanup").unwrap();
+        let pointer = root.join(".runtime-current-new.tmp");
+        let target = root.join(".runtime-current");
+        fs::write(&pointer, "new-runtime").unwrap();
+        fs::write(&target, "old-runtime").unwrap();
+        let result = activate_runtime_pointer(&pointer, &target, || {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(result.is_ok(), "Legacy marker cleanup cannot turn committed activation into failure");
+        assert!(result.unwrap().is_some(), "Committed activation should return the noncritical cleanup detail");
+        assert_eq!(fs::read_to_string(target).unwrap(), "new-runtime");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn activation_commit_failure_preserves_old_pointer_and_skips_cleanup() {
+        let root = unique_temp_dir("runtime-activation-rejected").unwrap();
+        let target = root.join(".runtime-current");
+        fs::write(&target, "old-runtime").unwrap();
+        let cleanup_called = std::cell::Cell::new(false);
+        let result = activate_runtime_pointer(&root.join("missing-pointer"), &target, || {
+            cleanup_called.set(true);
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(!cleanup_called.get());
+        assert_eq!(fs::read_to_string(target).unwrap(), "old-runtime");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_runtime_metadata_only_matches_the_current_activated_cli() {
+        let root = unique_temp_dir("managed-runtime-ownership").unwrap();
+        let mut context = context(&root);
+        let base = desktop_install_root(&context);
+        let active = base.join("runtimes/abc123");
+        for runtime in [&active, &root.join("external-cli")] {
+            fs::create_dir_all(runtime.join("src/core")).unwrap();
+            fs::create_dir_all(runtime.join("bin")).unwrap();
+            fs::write(runtime.join("src/core/main.py"), "# fixture").unwrap();
+            fs::write(runtime.join("bin").join(binary_name()), "fixture binary").unwrap();
+            fs::write(runtime.join("alphagsm.conf"), "# fixture configuration").unwrap();
+        }
+        fs::write(base.join(".runtime-current"), "abc123").unwrap();
+        fs::write(active.join(".desktop-runtime.json"), serde_json::json!({"sha256":"a".repeat(64)}).to_string()).unwrap();
+        assert_eq!(active_managed_runtime_digest(&context).unwrap(), Some("a".repeat(64)));
+        context.env_system_config = Some(root.join("external-cli/alphagsm.conf").display().to_string());
+        assert_eq!(active_managed_runtime_digest(&context).unwrap(), None,
+            "A configured external CLI stays external even when a managed activation also exists");
+        assert_eq!(fs::read_to_string(base.join(".runtime-current")).unwrap(), "abc123");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn refresh_fixture_pack(root: &Path, version: &str, smoke_ok: bool) -> PathBuf {
+        use zip::write::SimpleFileOptions as FileOptions;
+        let resources = root.join("packaged");
+        let packs = resources.join("resources/runtime-packs");
+        fs::create_dir_all(&packs).unwrap();
+        let archive_path = packs.join(format!("{version}.zip"));
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        let cli = if smoke_ok { format!("#!/bin/sh\nprintf 'AlphaGSM {version}\\n'\n") }
+            else { "#!/bin/sh\nexit 1\n".into() };
+        for (name, content) in [
+            ("bin/alphagsm", cli.as_str()),
+            ("python/bin/python3", "#!/bin/sh\nprintf '{\"modules\":[\"tf2\"]}\\n'\n"),
+            ("scripts/runtime_catalog_smoke.py", "# fixture"),
+            ("alphagsm.conf-template", "[runtime]\nbackend=process\n"),
+            ("src/core/main.py", "# fixture"),
+            ("src/server/module_aliases.json", "{}"),
+            ("src/gamemodules/tf2.py", "# fixture"),
+        ] {
+            archive.start_file(name, FileOptions::default().unix_permissions(0o755)).unwrap();
+            archive.write_all(content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        fs::write(packs.join("manifest.json"), serde_json::json!({
+            "schemaVersion": 1,
+            "packs": [{"target": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+                "version": version, "archive": format!("{version}.zip"), "sha256": sha256_hex(&archive_path).unwrap(),
+                "archiveBytes": fs::metadata(&archive_path).unwrap().len(), "unpackedBytes": 4096,
+                "entryPoints": {"cli":"bin/alphagsm", "python":"python/bin/python3", "catalog":"scripts/runtime_catalog_smoke.py"}}]
+        }).to_string()).unwrap();
+        resources
+    }
+
+    #[cfg(unix)]
+    fn refresh_fixture(root: &Path) -> (DiscoveryContext, PathBuf, Vec<(PathBuf, Vec<u8>)>) {
+        let mut context = context(root);
+        let base = desktop_install_root(&context);
+        let data = root.join("game-data");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(data.join("conf/.provenance")).unwrap();
+        fs::create_dir_all(data.join("servers/friday")).unwrap();
+        let config = format!("[core]\nalphagsm_path={}\n[server]\ndatapath={}\n[runtime]\nbackend=process\n[process]\nbackend=subprocess\n", data.display(), data.join("conf").display());
+        let user_config = root.join("user.conf");
+        context.env_user_config = Some(user_config.display().to_string());
+        let mut protected = vec![];
+        for (file, content) in [
+            (base.join("alphagsm.conf"), config.into_bytes()),
+            (user_config, b"# private fixture configuration must survive\n".to_vec()),
+            (data.join("conf/friday.json"), serde_json::json!({"module":"tf2", "dir":data.join("servers/friday"), "exe_name":"server.bin", "port":27015}).to_string().into_bytes()),
+            (data.join("conf/.provenance/friday.installation.json"), b"preserved installation provenance".to_vec()),
+            (data.join("servers/friday/server.bin"), b"existing game download".to_vec()),
+        ] {
+            fs::write(&file, &content).unwrap();
+            protected.push((file, content));
+        }
+        let resources = refresh_fixture_pack(root, "version-1", true);
+        install_with_context(&context, Some(&resources)).unwrap();
+        (context, resources, protected)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn managed_runtime_refreshes_a_ready_install_without_replacing_user_data() {
+        let root = unique_temp_dir("managed-runtime-refresh").unwrap();
+        let (context, resources, protected) = refresh_fixture(&root);
+        let base = desktop_install_root(&context);
+        let original_pointer = fs::read(base.join(".runtime-current")).unwrap();
+        let original_runtime = super::super::runtime_paths::active_runtime_root(&base).unwrap();
+        let original_cli = fs::read(original_runtime.join("bin/alphagsm")).unwrap();
+        refresh_fixture_pack(&root, "version-2", true);
+        let refreshed = install_with_context(&context, Some(&resources)).unwrap();
+        assert!(refreshed.stdout.contains("Verified"), "A newer bundled managed pack must be installed");
+        assert_ne!(fs::read(base.join(".runtime-current")).unwrap(), original_pointer);
+        assert_ne!(PathBuf::from(refreshed.source_root), original_runtime);
+        assert_eq!(fs::read(original_runtime.join("bin/alphagsm")).unwrap(), original_cli);
+        for (file, content) in protected { assert_eq!(fs::read(file).unwrap(), content); }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn managed_runtime_reuses_the_same_bundled_digest() {
+        let root = unique_temp_dir("managed-runtime-same-pack").unwrap();
+        let (context, resources, protected) = refresh_fixture(&root);
+        let base = desktop_install_root(&context);
+        let pointer = fs::read(base.join(".runtime-current")).unwrap();
+        let count = fs::read_dir(base.join("runtimes")).unwrap().count();
+        let reused = install_with_context(&context, Some(&resources)).unwrap();
+        assert!(reused.stdout.contains("Using existing"));
+        assert_eq!(fs::read(base.join(".runtime-current")).unwrap(), pointer);
+        assert_eq!(fs::read_dir(base.join("runtimes")).unwrap().count(), count);
+        for (file, content) in protected { assert_eq!(fs::read(file).unwrap(), content); }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn managed_runtime_update_inspection_is_read_only_and_keeps_runtime_ready() {
+        let root = unique_temp_dir("managed-runtime-update-inspection").unwrap();
+        let (mut context, resources, protected) = refresh_fixture(&root);
+        context.executable_dir = resources;
+        let base = desktop_install_root(&context);
+        let pointer = fs::read(base.join(".runtime-current")).unwrap();
+        assert!(!managed_runtime_update_available(&context));
+        refresh_fixture_pack(&root, "version-2", true);
+        let report = inspect_local_setup_with_context(&context, None).unwrap();
+        assert!(report.tools_update_available, "A changed bundled managed pack must offer an explicit update");
+        assert!(report.checks.iter().any(|check| check.id == SetupCheckId::Runtime && check.state == SetupCheckState::Ready));
+        assert_eq!(fs::read(base.join(".runtime-current")).unwrap(), pointer);
+        for (file, content) in protected { assert_eq!(fs::read(file).unwrap(), content); }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn managed_runtime_failed_refresh_preserves_pointer_config_games_and_provenance() {
+        for corruption in ["checksum", "smoke"] {
+            let root = unique_temp_dir("managed-runtime-rejected-refresh").unwrap();
+            let (context, resources, protected) = refresh_fixture(&root);
+            let base = desktop_install_root(&context);
+            let pointer = fs::read(base.join(".runtime-current")).unwrap();
+            let old_runtime = super::super::runtime_paths::active_runtime_root(&base).unwrap();
+            let old_marker = fs::read(old_runtime.join(".desktop-runtime.json")).unwrap();
+            refresh_fixture_pack(&root, "version-2", corruption != "smoke");
+            if corruption == "checksum" { fs::write(resources.join("resources/runtime-packs/version-2.zip"), "corrupt").unwrap(); }
+            assert!(install_with_context(&context, Some(&resources)).is_err(), "A failed {corruption} refresh must not claim success");
+            assert_eq!(fs::read(base.join(".runtime-current")).unwrap(), pointer);
+            assert_eq!(fs::read(old_runtime.join(".desktop-runtime.json")).unwrap(), old_marker);
+            for (file, content) in protected { assert_eq!(fs::read(file).unwrap(), content); }
+            assert!(!fs::read_dir(&base).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".runtime-staging-")));
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn managed_runtime_refresh_keeps_a_healthy_external_cli_without_bundled_resources() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = unique_temp_dir("managed-runtime-external-reuse").unwrap();
+        let mut context = context(&root);
+        let external = root.join("external-cli");
+        for name in ["bin/alphagsm", ".venv/bin/python"] {
+            let file = external.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "#!/bin/sh\nprintf 'AlphaGSM external\\n'\n").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for name in ["src/gamemodules/tf2.py", "src/server/module_aliases.json", "alphagsm.conf-template", "alphagsm.conf"] {
+            let file = external.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, if name.ends_with(".json") { "{}" } else { "# external fixture\n" }).unwrap();
+        }
+        context.env_system_config = Some(external.join("alphagsm.conf").display().to_string());
+        let reused = install_with_context(&context, None).unwrap();
+        assert_eq!(PathBuf::from(reused.source_root), external);
+        assert!(reused.stdout.contains("Using existing"));
+        assert!(!desktop_install_root(&context).join(".runtime-current").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

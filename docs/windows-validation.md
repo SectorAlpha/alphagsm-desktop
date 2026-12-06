@@ -59,6 +59,11 @@ on the disposable hosted runner. It verifies the installed executable against
 the build candidate and verifies the runtime archive against its manifest before
 launching the installed application. A raw build executable without its bundled
 resources is not used as a substitute for an installed-app check.
+The executable check accepts only identical bytes or Tauri's exact single
+`__TAURI_BUNDLE_TYPE_VAR_UNK` to `__TAURI_BUNDLE_TYPE_VAR_NSS` replacement for
+NSIS. Tauri restores the raw executable after bundling, so this tag can differ
+between the raw and installed images. Any other byte change fails the check;
+both hashes and the verification method are recorded in `installed-binary.json`.
 
 ## Evidence from this development environment
 

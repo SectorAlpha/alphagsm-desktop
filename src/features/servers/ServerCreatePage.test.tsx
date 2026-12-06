@@ -4,6 +4,7 @@ import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GamesPage } from "./GamesPage";
 import { ServerCreatePage } from "./ServerCreatePage";
+import * as setupApi from "../setup/setupApi";
 
 afterEach(cleanup);
 
@@ -346,6 +347,117 @@ describe("guided setup choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
     await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", moduleId, true, true));
     expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).not.toContain("eula");
+  });
+  it("clears consent when choosing another canonical game and when returning to the first one", async () => {
+    localStorage.clear();
+    createLocalServerMock.mockClear();
+    listLocalGameModulesMock.mockResolvedValue([
+      { id: "minecraft.vanilla", displayName: "Vanilla choice", aliases: [], namespace: "minecraft", supported: true, disabledReason: null },
+      { id: "minecraft.custom", displayName: "Custom choice", aliases: [], namespace: "minecraft", supported: true, disabledReason: null },
+    ]);
+    createLocalServerMock.mockResolvedValue({ stdout: "Installed", exitCode: 0 });
+    render(<MemoryRouter initialEntries={["/servers/create"]}><ServerCreatePage /></MemoryRouter>);
+    const consent = await screen.findByRole("checkbox", { name: "I have read and accept the Minecraft EULA." });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    fireEvent.click(consent);
+    expect(consent).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /Custom choice/ }));
+    await waitFor(() => expect(consent).not.toBeChecked());
+    expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
+    fireEvent.click(consent);
+    expect(consent).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /Vanilla choice/ }));
+    await waitFor(() => expect(consent).not.toBeChecked());
+    expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
+    expect(createLocalServerMock).not.toHaveBeenCalled();
+    fireEvent.click(consent);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Download & set up" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "minecraft.vanilla", true, true));
+  });
+  it("requires fresh consent after a failed custom Minecraft download before retrying", async () => {
+    localStorage.clear();
+    createLocalServerMock.mockClear();
+    listLocalGameModulesMock.mockResolvedValue([{ id: "minecraft.custom", displayName: "Minecraft", aliases: [], namespace: "minecraft", supported: true, disabledReason: null }]);
+    createLocalServerMock.mockImplementation(async () => {
+      Object.assign(environmentState, { servers: [{ id: "friday-night", path: "/test/conf/friday-night.json" }] });
+      return { stdout: "Download failed", exitCode: 1 };
+    });
+    render(<MemoryRouter initialEntries={["/servers/create?module=minecraft.custom"]}><ServerCreatePage /></MemoryRouter>);
+    const consent = await screen.findByRole("checkbox", { name: "I have read and accept the Minecraft EULA." });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    fireEvent.click(consent);
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    const retry = await screen.findByRole("button", { name: "Retry setup" });
+    await waitFor(() => expect(consent).not.toBeChecked());
+    expect(retry).toBeDisabled();
+    fireEvent.click(consent);
+    await waitFor(() => expect(retry).toBeEnabled());
+  });
+  it("keeps a partial installation's game and options fixed until starting a new server", async () => {
+    localStorage.clear();
+    createLocalServerMock.mockClear();
+    listLocalGameModulesMock.mockResolvedValue([
+      { id: "minecraft.custom", displayName: "Custom choice", aliases: [], namespace: "minecraft", supported: true, disabledReason: null },
+      { id: "tf2", displayName: "Other game", aliases: [], namespace: null, supported: true, disabledReason: null },
+    ]);
+    inspectGameRequirementsMock.mockImplementation(async (moduleId: string) => ({ moduleId, requirementsKnown: false, requiresManualSetup: false, directoryRequiresPort: false, agreement: null, unsupportedInputs: [], fields: [
+      { key: "port", label: "Game port", description: "Listener", valueType: "integer", required: false },
+    ] }));
+    createLocalServerMock.mockImplementation(async () => {
+      Object.assign(environmentState, { servers: [{ id: "friday-night", path: "/test/conf/friday-night.json" }] });
+      return { stdout: "Download failed", exitCode: 1 };
+    });
+    const retrySetup = vi.spyOn(setupApi, "setupLocalServerStreaming").mockImplementation(async (jobId) => {
+      bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: 0 } });
+      return jobId;
+    });
+    try {
+      render(<MemoryRouter initialEntries={["/servers/create"]}><ServerCreatePage /></MemoryRouter>);
+      fireEvent.change(await screen.findByLabelText("Game port"), { target: { value: "25570" } });
+      fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+      fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
+      fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+      const retry = await screen.findByRole("button", { name: "Retry setup" });
+      const other = screen.getByRole("button", { name: /Other game/ });
+      expect(other).toBeDisabled();
+      fireEvent.click(other);
+      expect(other).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByLabelText("Game port")).toHaveValue(25570);
+      expect(screen.getByRole("checkbox", { name: /Register only/ })).toBeDisabled();
+      await waitFor(() => expect(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." })).not.toBeChecked());
+      fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      await waitFor(() => expect(retrySetup).toHaveBeenCalledWith(expect.any(String), "friday-night", true, { port: 25570 }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start a new server" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: /Other game/ })).toBeEnabled());
+      expect(screen.getByLabelText("Server name")).toHaveValue("");
+      fireEvent.click(screen.getByRole("button", { name: /Other game/ }));
+      expect(screen.getByRole("button", { name: /Other game/ })).toHaveAttribute("aria-pressed", "true");
+      expect(retrySetup).toHaveBeenCalledTimes(1);
+    } finally {
+      retrySetup.mockRestore();
+    }
+  });
+  it("keeps game choice editable when preflight fails before any server operation", async () => {
+    localStorage.clear();
+    createLocalServerMock.mockClear();
+    listLocalGameModulesMock.mockResolvedValue([
+      { id: "ops.first", displayName: "First choice", aliases: [], namespace: null, supported: true, disabledReason: null },
+      { id: "ops.second", displayName: "Second choice", aliases: [], namespace: null, supported: true, disabledReason: null },
+    ]);
+    inspectLocalSetupMock.mockResolvedValueOnce({ moduleId: "ops.first", checks: [{ id: "backend", state: "needsUser", message: "The selected runtime needs attention." }] });
+    render(<MemoryRouter initialEntries={["/servers/create"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Download & set up" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await screen.findByText("The selected runtime needs attention.");
+    const second = screen.getByRole("button", { name: /Second choice/ });
+    expect(second).toBeEnabled();
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(createLocalServerMock).not.toHaveBeenCalled();
   });
   it("submits the exact machine ID for a unique reported alias, only once", async () => {
     localStorage.clear();

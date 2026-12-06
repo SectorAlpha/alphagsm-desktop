@@ -57,6 +57,7 @@ pub struct SetupCheck {
 pub struct LocalSetupReport {
     pub module_id: Option<String>,
     pub checks: Vec<SetupCheck>,
+    pub tools_update_available: bool,
 }
 
 fn validate_instance_filename(server_id: &str, windows: bool) -> Result<(), String> {
@@ -207,6 +208,7 @@ fn inspect_with_target(
     let mut report = LocalSetupReport {
         module_id: module_id.map(str::to_string),
         checks: vec![],
+        tools_update_available: false,
     };
     if !["linux", "macos", "windows"].contains(&os) || !["x86_64", "aarch64"].contains(&arch) {
         report.checks.push(item(SetupCheckId::Host, SetupCheckState::Unavailable, None,
@@ -217,6 +219,7 @@ fn inspect_with_target(
         format!("Desktop runtime target: {os} / {arch}. Individual game compatibility is checked separately.")));
 
     let paths = resolve_config_paths(context);
+    report.tools_update_available = super::install::managed_runtime_update_available(context);
     let (settings, system_settings, config_error) = local_settings(context);
     let runtime = inspect_runtime(context, paths.alphagsm_root.as_deref());
     report.checks.push(runtime);

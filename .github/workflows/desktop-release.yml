@@ -21,6 +21,10 @@ on:
         description: Attach successful bundles to a draft release.
         type: boolean
         default: false
+      real_tf2:
+        description: Download and validate a real TF2 server on hosted Linux x64 (needs >40 GiB free).
+        type: boolean
+        default: false
 
 jobs:
   build-desktop-bundles:
@@ -109,6 +113,15 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Prepare optional TF2 hosted runner
+        if: github.event_name == 'workflow_dispatch' && inputs.real_tf2 && matrix.target == 'linux-x86_64'
+        timeout-minutes: 10
+        env:
+          ALPHAGSM_REAL_TF2_TEST: '1'
+          ALPHAGSM_GAME_TEST_ROOT: ${{ runner.temp }}/alphagsm-tf2-acceptance
+          TF2_CI_STORAGE_REPORT: ${{ github.workspace }}/tf2-ci-storage.json
+        run: bash scripts/prepare-tf2-ci.sh prepare
 
       - name: Verify versioned desktop source patches
         run: python -m unittest discover -s tests/desktop -p "test_*runtime*.py"
@@ -228,7 +241,23 @@ jobs:
           WEBKIT_WEBDRIVER_PATH: /usr/bin/WebKitWebDriver
         run: xvfb-run -a npm run test:desktop:setup
 
+      - name: Verify optional real TF2 GUI journey
+        if: github.event_name == 'workflow_dispatch' && inputs.real_tf2 && matrix.target == 'linux-x86_64'
+        timeout-minutes: 45
+        env:
+          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop
+          WEBKIT_WEBDRIVER_PATH: /usr/bin/WebKitWebDriver
+          ALPHAGSM_REAL_TF2_TEST: '1'
+          ALPHAGSM_GAME_TEST_ROOT: ${{ runner.temp }}/alphagsm-tf2-acceptance
+          ALPHAGSM_TF2_EVIDENCE: ${{ github.workspace }}/tf2-real-game.json
+          TF2_CI_STORAGE_REPORT: ${{ github.workspace }}/tf2-ci-storage.json
+        run: |
+          bash scripts/prepare-tf2-ci.sh check
+          xvfb-run -a npm run test:desktop:tf2
+
       - name: Upload workflow artifact
+        # The opt-in game run above contributes only its evidence, never the
+        # downloaded Valve payload or the disposable server directories.
         uses: actions/upload-artifact@v4
         with:
           name: desktop-bundle-${{ matrix.target }}
@@ -240,6 +269,8 @@ jobs:
             windows-native-unit-results.xml
             windows-real-game.json*
             windows-webview-diagnostics/**/*
+            tf2-real-game.json*
+            tf2-ci-storage.json
           if-no-files-found: error
 
       - name: Preserve acceptance evidence on failure
@@ -252,6 +283,8 @@ jobs:
             windows-native-unit-results.xml
             windows-real-game.json*
             windows-webview-diagnostics/**/*
+            tf2-real-game.json*
+            tf2-ci-storage.json
           if-no-files-found: warn
 
       - name: Publish release files

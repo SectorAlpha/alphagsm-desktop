@@ -30,6 +30,8 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .arg(entry)
         .args(env::args_os().skip(1));
     command.env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    // -B covers this interpreter; the environment also covers worker launches.
+    command.env("PYTHONDONTWRITEBYTECODE", "1");
     let private_bin = if cfg!(windows) {
         root.join("python")
     } else {

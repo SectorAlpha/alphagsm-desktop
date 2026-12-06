@@ -8,6 +8,11 @@ dedicated server. Guided setup prepares this computer, tracks downloads and
 helps create a first Terraria world. The finished desktop installer carries its
 own AlphaGSM runtime; players do not need to install Python or Node.js.
 
+Game setup reads AlphaGSM's declared ports, runtime dependencies and publisher
+instructions, including Java, .NET, Steam account requirements and game tokens.
+These declarations do not establish complete prerequisites or successful hosting
+for every catalog entry. Unknown requirements remain explicit in the setup UI.
+
 Windows hosting support depends on the selected game and runtime. See
 [Windows validation](docs/windows-validation.md) and the
 [guided Docker setup](docs/windows-docker-setup.md) for current coverage.
@@ -64,7 +69,7 @@ npm run desktop:dev
 
 Launches the full Tauri desktop shell. Requires Rust and the native platform dependencies described in the [Tauri v2 prerequisites guide](https://tauri.app/start/prerequisites/).
 UI and bridge development can instead explicitly stage `--source-only` resources
-after checking out the pinned AlphaGSM source. That mode cannot prepare a clean
+with build-only Python 3.12+ after checking out the pinned AlphaGSM source. That mode cannot prepare a clean
 computer; testing that flow requires the real private runtime pack.
 
 ---
@@ -90,7 +95,7 @@ python3 scripts/build-runtime-pack.py --output runtime-pack --version 0.1.0
 ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
 ```
 
-On Windows, use `python` and set `ALPHAGSM_RUNTIME_PACK_DIR` in the shell environment before running the build. The builder verifies the portable Python archive and every dependency against [pinned source hashes](scripts/runtime-pack-sources.v1.json), retains redistribution notices, builds the CLI launcher, and smoke-tests the CLI and catalog with an empty PATH. No pip or developer-toolchain bootstrap runs on the user's machine.
+On Windows, use `python` and set `ALPHAGSM_RUNTIME_PACK_DIR` in the shell environment before running the build. Resource staging also uses build-only Python 3.12+ (`ALPHAGSM_BUILD_PYTHON` can select its executable). Production fallback source and helpers come from the verified pack; source-only development exports the pinned Git source. The builder verifies the portable Python archive and every dependency against [pinned source hashes](scripts/runtime-pack-sources.v1.json), retains redistribution notices, builds the CLI launcher, and smoke-tests the CLI and catalog with an empty PATH. No pip or developer-toolchain bootstrap runs on the user's machine.
 
 The native bundle contains `resources/runtime-packs/manifest.json` and its target's archive. Setup verifies it again, extracts to a new staging directory, runs the same smoke checks, and activates an immutable version under `AlphaGSM/runtimes/`. `AlphaGSM/alphagsm.conf`, user configuration and server data stay outside the version directory. A failed setup never switches the active version. [Runtime pack contract](docs/runtime-packs.md) describes fixture tests and release evidence.
 
@@ -133,6 +138,8 @@ run `ALPHAGSM_REAL_TF2_TEST=1 npm run test:desktop:tf2` with a working native
 WebDriver. Its disposable data lives under ignored `.game-acceptance/`; the test
 requires 40 GiB free space as a conservative test budget. This is not a publisher
 download-size declaration. A successful game-client join is a separate playtest.
+The same journey is available through the workflow's optional
+[`real_tf2` validation](docs/real-game-ci.md).
 
 If the desktop harness fails on Linux with a GLIBC or `libpthread.so.0` symbol lookup error, the first thing to check is whether `LD_LIBRARY_PATH` or snap-provided runtime libraries are leaking into the WebDriver process environment.
 

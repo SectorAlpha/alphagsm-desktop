@@ -72,7 +72,7 @@ function ServerCreateJourney({
   const [searchText, setSearchText] = useState("");
   const [bannerStyle, setBannerStyle] = useState<ServerBannerStyle>("default");
   const [runSetup, setRunSetup] = useState(true);
-  const [eulaAccepted, setEulaAccepted] = useState(false);
+  const [acceptedAgreementScope, setAcceptedAgreementScope] = useState<string | null>(null);
   const [setupValues, setSetupValues] = useState<GameSetupValues>({});
   const [requirementsReady, setRequirementsReady] = useState(false);
   const { catalog, modules, moduleId, setModuleId, ready, retry } = useCreationCatalog(
@@ -88,6 +88,9 @@ function ServerCreateJourney({
   );
   const resolvedModule = resolveHostModule(modules, requestedModule ?? moduleId);
   const selectedModule = resolvedModule?.supported ? resolvedModule : undefined;
+  const agreementScope = JSON.stringify([destination, selectedModule?.id ?? null]);
+  const eulaAccepted = acceptedAgreementScope === agreementScope;
+  useEffect(() => { setAcceptedAgreementScope(null); }, [agreementScope]);
   const requiresMinecraftTerms = !ssh && ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"].includes(selectedModule?.id ?? "");
   const termsReady = !runSetup || !requiresMinecraftTerms || eulaAccepted;
   const gameSetupReady = ssh || !runSetup || requirementsReady;
@@ -100,8 +103,12 @@ function ServerCreateJourney({
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const finishedJobRef = useRef<string | null>(null);
   const { state, startJob, startCreateJob, selectJob } = useJobStream();
+  useEffect(() => {
+    if (state.job?.status === "failed") setAcceptedAgreementScope(null);
+  }, [state.job?.id, state.job?.status]);
   const { activeJobs, jobs } = useSharedJobs();
   const busy = state.isRunning || checking;
+  const gameChoiceLocked = Boolean(draft?.operationId || (submission && state.job));
   const available = ssh ? Boolean(node) : localReady;
   const canSubmitOperation = available && (ssh || !runSetup || canDownloadLocally(local?.environment));
   const submittedTarget =
@@ -456,7 +463,7 @@ function ServerCreateJourney({
               className="command-input"
               name="server-id"
               maxLength={160}
-              disabled={busy || Boolean(draft?.operationId)}
+              disabled={busy || gameChoiceLocked}
               onChange={(event) => {
                 const name = event.target.value;
                 setDesiredName(name);
@@ -503,7 +510,7 @@ function ServerCreateJourney({
         {requiresMinecraftTerms && runSetup && <section className="detail-card page-stack" aria-label="Publisher agreement">
           <h3>Minecraft agreement</h3>
           <p>Read the <a href="https://www.minecraft.net/eula" target="_blank" rel="noreferrer">Minecraft End User License Agreement</a> before downloading and starting this server.</p>
-          <label className="checkbox-row"><input type="checkbox" checked={eulaAccepted} disabled={busy} onChange={(event) => setEulaAccepted(event.target.checked)} /><span>I have read and accept the Minecraft EULA.</span></label>
+          <label className="checkbox-row"><input type="checkbox" checked={eulaAccepted} disabled={busy} onChange={(event) => setAcceptedAgreementScope(event.target.checked ? agreementScope : null)} /><span>I have read and accept the Minecraft EULA.</span></label>
         </section>}
         {selectedModule && <GameSetupRequirements moduleId={selectedModule.id} enabled={native && !ssh && runSetup && Boolean(localReady)} disabled={busy}
           onChange={setSetupValues} onReady={setRequirementsReady} />}
@@ -513,7 +520,7 @@ function ServerCreateJourney({
           <label className="form-field"><span>Instance ID</span><input className="command-input" value={serverId} readOnly /></label>
           <p className="install-hint">This stable ID identifies the installation on {machineName}.</p>
           <label className="checkbox-row">
-            <input type="checkbox" checked={!runSetup} disabled={busy} onChange={(event) => setRunSetup(!event.target.checked)} />
+            <input type="checkbox" checked={!runSetup} disabled={busy || gameChoiceLocked} onChange={(event) => setRunSetup(!event.target.checked)} />
             <span>Register only — skip downloading server files.</span>
           </label>
         </details>
@@ -566,8 +573,13 @@ function ServerCreateJourney({
           modules={modules}
           selectedModuleId={moduleId}
           searchText={searchText}
-          onSelect={setModuleId}
-          disabled={busy}
+          onSelect={(id) => {
+            if (gameChoiceLocked) return;
+            setSubmission(null);
+            setSubmissionError(null);
+            setModuleId(id);
+          }}
+          disabled={busy || gameChoiceLocked}
         />}
       </form>
     </section>
