@@ -15,7 +15,7 @@ separately.
 
 The update was first tested in an isolated source copy using Node 20.18.1:
 392 frontend tests passed and the production build passed, without application
-source changes. The adopted project dependencies pass all **394** current
+source changes. The adopted project dependencies pass all **397** current
 frontend tests and the production build.
 Vitest 4 uses `--maxWorkers=1`; the former `--minWorkers` option was removed from CI.
 

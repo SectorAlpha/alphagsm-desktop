@@ -200,19 +200,23 @@ jobs:
         if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
         run: cargo install tauri-driver --version 2.0.6 --locked
 
-      # The raw executable bypasses the installer. Ensure the actual WebView2
-      # Runtime exists and match the driver to it, independently of Edge Stable.
+      # Provision the actual WebView2 Runtime, independently of Edge Stable.
       - name: Provision Windows WebView2 and matching Edge driver
         if: matrix.target == 'windows-x86_64'
         timeout-minutes: 6
         shell: pwsh
         run: ./scripts/prepare-windows-webview.ps1
 
+      - name: Install and verify Windows distributable in disposable runner
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 7
+        shell: pwsh
+        run: ./scripts/install-windows-ci-bundle.ps1
+
       - name: Verify Windows real game setup, world creation and reopen
         if: matrix.target == 'windows-x86_64'
         timeout-minutes: 15
         env:
-          ALPHAGSM_DESKTOP_BINARY: ${{ github.workspace }}/src-tauri/target/release/alphagsm-desktop.exe
           ALPHAGSM_REAL_GAME_TEST: '1'
           ALPHAGSM_REAL_GAME_EVIDENCE: ${{ github.workspace }}/windows-real-game.json
         run: npm run test:desktop:real-game

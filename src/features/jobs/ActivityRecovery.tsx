@@ -23,7 +23,7 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
   const [retrying, setRetrying] = useState(false);
   const retryPending = useRef(false);
   const moduleId = installation?.moduleId ?? job.install?.moduleId;
-  const needsAgreement = target.transport === "local" && ["minecraft.vanilla", "minecraft.paper"].includes(moduleId ?? "");
+  const needsAgreement = target.transport === "local" && ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"].includes(moduleId ?? "");
   const { startJob } = useJobStream();
 
   async function check() {

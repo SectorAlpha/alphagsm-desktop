@@ -39,6 +39,15 @@ pub struct GameSetupField {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct GameRequirementDeclaration {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalGameRequirements {
     pub module_id: String,
     pub requirements_known: bool,
@@ -47,6 +56,8 @@ pub struct LocalGameRequirements {
     pub requires_manual_setup: bool,
     pub agreement: Option<GameSetupAgreement>,
     pub directory_requires_port: bool,
+    #[serde(default)]
+    pub declarations: Vec<GameRequirementDeclaration>,
 }
 
 // This intentionally cannot accept arbitrary flags, account names, passwords or

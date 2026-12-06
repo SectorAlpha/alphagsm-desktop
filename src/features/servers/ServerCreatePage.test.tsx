@@ -333,18 +333,18 @@ describe("guided setup choices", () => {
     await act(async () => finish({ moduleId: "tf2", checks: [{ id: "host", state: "ready", message: "Ready" }] }));
     expect(createLocalServerMock).not.toHaveBeenCalled();
   });
-  it("requires a fresh explicit Minecraft agreement without saving acceptance", async () => {
+  it.each(["minecraft.vanilla", "minecraft.custom"])("requires a fresh explicit %s agreement without saving acceptance", async (moduleId) => {
     localStorage.clear();
-    listLocalGameModulesMock.mockResolvedValue([{ id: "minecraft.vanilla", displayName: "Minecraft / Vanilla", aliases: [], namespace: "minecraft", supported: true, disabledReason: null }]);
+    listLocalGameModulesMock.mockResolvedValue([{ id: moduleId, displayName: "Minecraft", aliases: [], namespace: "minecraft", supported: true, disabledReason: null }]);
     createLocalServerMock.mockClear();
     createLocalServerMock.mockResolvedValue({ stdout: "Installed", exitCode: 0 });
-    render(<MemoryRouter initialEntries={["/servers/create?module=minecraft.vanilla"]}><ServerCreatePage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={[`/servers/create?module=${moduleId}`]}><ServerCreatePage /></MemoryRouter>);
     await screen.findByRole("checkbox", { name: "I have read and accept the Minecraft EULA." });
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
     expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "minecraft.vanilla", true, true));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", moduleId, true, true));
     expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).not.toContain("eula");
   });
   it("submits the exact machine ID for a unique reported alias, only once", async () => {

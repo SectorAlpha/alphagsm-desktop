@@ -9,6 +9,7 @@ __pycache__/
 # Local design and agent working documents are not project source.
 /docs/superpowers/
 /runtime-pack/
+/.game-acceptance/
 /AlphaGSM
 /src-tauri/resources/runtime/
 /src-tauri/resources/scripts/

@@ -134,6 +134,16 @@
       "id": "desktop-supervisor-cleanup-wait-v1",
       "path": "scripts/runtime-patches/desktop-supervisor-cleanup-wait-v1.json",
       "sha256": "e9c851ffdf0d6436ecded8b991ee6603bc0978f1f0e942a347607a97c26232f1"
+    },
+    {
+      "id": "desktop-tf2-preserve-steam-sdk-v1",
+      "path": "scripts/runtime-patches/desktop-tf2-preserve-steam-sdk-v1.json",
+      "sha256": "8ca1cdf4317f8e0afb33abd3d7db8206702fd587cc54afd39d83d41f223eb10f"
+    },
+    {
+      "id": "desktop-valve-preserve-steam-sdk-v1",
+      "path": "scripts/runtime-patches/desktop-valve-preserve-steam-sdk-v1.json",
+      "sha256": "4a8def0be63823a407f111143ac97f2ff155eed362e8aef633d01de6140f8970"
     }
   ]
 }

@@ -88,7 +88,7 @@ function ServerCreateJourney({
   );
   const resolvedModule = resolveHostModule(modules, requestedModule ?? moduleId);
   const selectedModule = resolvedModule?.supported ? resolvedModule : undefined;
-  const requiresMinecraftTerms = !ssh && ["minecraft.vanilla", "minecraft.paper"].includes(selectedModule?.id ?? "");
+  const requiresMinecraftTerms = !ssh && ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"].includes(selectedModule?.id ?? "");
   const termsReady = !runSetup || !requiresMinecraftTerms || eulaAccepted;
   const gameSetupReady = ssh || !runSetup || requirementsReady;
   const [submission, setSubmission] = useState<ServerCreationSubmission | null>(
@@ -521,7 +521,7 @@ function ServerCreateJourney({
           {!requestedModule && <p className="panel-copy">
             Selected game: {selectedModule ? `${selectedModule.displayName} (${selectedModule.id})` : "None"}
           </p>}
-          {runSetup && <p className="install-hint">Download size and game-specific requirements are unknown unless supplied by this computer's catalog. If a game needs additional settings, setup will explain them in Activity; open the server's Settings to configure it and retry.</p>}
+          {runSetup && <p className="install-hint">Download size and any undeclared game requirements remain unknown. Follow game-specific instructions in Activity before retrying. Shared Steam download accounts are configured in Runtime & Config.</p>}
           <p className="panel-copy">{runSetup
             ? `Server files will download to ${ssh ? machineName : "this computer"}. Start the server when you’re ready.`
             : `Register the server on ${ssh ? machineName : "this computer"} and download its files later.`}</p>

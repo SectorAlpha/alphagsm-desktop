@@ -1,6 +1,7 @@
 import importlib.util
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -57,6 +58,58 @@ class GameRequirementsTests(unittest.TestCase):
         report = self.report("minecraft.vanilla")
         self.assertEqual(report["agreement"], "minecraftEula")
         self.assertEqual({field["key"] for field in report["fields"]}, {"port", "directory", "version"})
+
+    def test_custom_minecraft_preserves_its_declared_explicit_agreement(self):
+        self.assertEqual(self.report("minecraft.custom")["agreement"], "minecraftEula")
+
+    def test_tf2_exposes_declared_download_and_ports_without_inventing_a_token(self):
+        report = self.report("teamfortress2")
+        notices = report["declarations"]
+        text = json.dumps(notices).lower()
+        self.assertIn("232250", text)
+        self.assertIn("anonymous", text)
+        self.assertIn("game port + 1: udp", text)
+        self.assertIn("game port + 5: udp", text)
+        self.assertNotIn("gslt", text)
+        self.assertNotIn("token", text)
+        self.assertFalse(report["requirementsKnown"])
+
+    def test_archive_runtime_family_does_not_invent_steamcmd_download_requirements(self):
+        report = self.report("terraria.vanilla")
+        self.assertFalse(any(notice["kind"] == "download" for notice in report["declarations"]))
+        self.assertFalse(report["requirementsKnown"])
+
+    def test_declared_java_dotnet_bash_and_provider_prerequisites_are_visible(self):
+        for module, requirement in [("minecraft.vanilla", "Java"), ("terraria.tshock", ".NET"),
+                                    ("terraria.tmodloader", "Bash"), ("askaserver", "1898300"),
+                                    ("battlebitserver", "apiendpoint")]:
+            with self.subTest(module=module):
+                report = self.report(module)
+                self.assertIn(requirement, json.dumps(report["declarations"]))
+                self.assertFalse(report["requirementsKnown"])
+
+    def test_steam_credentials_are_shared_account_settings_not_server_settings(self):
+        notices = self.report("acserver")["declarations"]
+        account = next(notice for notice in notices if notice["id"] == "steam-account")
+        text = " ".join(account["details"])
+        self.assertIn("Runtime & Config", text)
+        self.assertIn("[downloader.steamcmd]", text)
+        self.assertIn("Steam Guard", text)
+        self.assertNotIn("server's Settings", text)
+
+    def test_static_declaration_reading_never_executes_runtime_or_provider_hooks(self):
+        spec = importlib.util.spec_from_file_location("game_requirements_helper", HELPER)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "src/gamemodules/example.py"
+            source.parent.mkdir(parents=True)
+            marker = Path(root) / "should-not-exist"
+            source.write_text(f'''\nget_runtime_requirements = make_runtime_requirements_builder(family="java", extra={{"host_dependencies": ({{"display_name": "Bash"}},)}})\ndef get_provider_requirements(server):\n    open({str(marker)!r}, "w").write("secret-marker")\n    return [{{"summary": server.data["secret"]}}]\n''')
+            notices = helper.read_declarations(root, "example")
+            self.assertIn("Bash", json.dumps(notices))
+            self.assertNotIn("secret-marker", json.dumps(notices))
+            self.assertFalse(marker.exists())
 
     def test_aliases_resolve_to_real_modules_and_inspection_creates_no_server(self):
         report = self.report("terraria")

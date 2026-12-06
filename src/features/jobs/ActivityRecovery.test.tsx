@@ -6,9 +6,10 @@ import { ActivityRecovery } from "./ActivityRecovery";
 import { createJobRecord, finalizeJobRecord } from "./jobStore";
 import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 
-const native = vi.hoisted(() => ({ inspect: vi.fn(), requirements: vi.fn(), start: vi.fn() }));
+const native = vi.hoisted(() => ({ inspect: vi.fn(), requirements: vi.fn(), start: vi.fn(), setup: vi.fn() }));
 vi.mock("../setup/installationApi", () => ({ inspectLocalServerInstallation: native.inspect }));
 vi.mock("../setup/gameRequirementsApi", () => ({ inspectLocalGameRequirements: native.requirements }));
+vi.mock("../setup/setupApi", () => ({ setupLocalServerStreaming: native.setup }));
 vi.mock("./useJobStream", () => ({ useJobStream: () => ({ startJob: native.start }) }));
 vi.mock("./streamingJobRegistry", () => ({ streamingJobRegistry: { getSnapshot: () => ({ activeJobs: [] }) } }));
 const job = finalizeJobRecord(createJobRecord("create", {
@@ -18,7 +19,7 @@ const report = { serverId: "friday", moduleId: "factorio", operationStatus: "int
 function show() { render(<MemoryRouter><ActivityRecovery job={job} target={{ transport: "local" }} serverId="friday" /></MemoryRouter>); }
 beforeEach(() => {
   localStorage.clear();
-  native.inspect.mockReset(); native.start.mockReset(); native.requirements.mockReset();
+  native.inspect.mockReset(); native.start.mockReset(); native.requirements.mockReset(); native.setup.mockReset();
   native.requirements.mockResolvedValue({ moduleId: "factorio", fields: [], unsupportedInputs: [], requiresManualSetup: false, requirementsKnown: false, directoryRequiresPort: false, agreement: null });
 });
 afterEach(cleanup);
@@ -30,10 +31,28 @@ describe("local installation recovery", () => {
     expect(screen.queryByRole("button", { name: "Retry setup" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check installation" }));
     const retry = await screen.findByRole("button", { name: "Retry setup" });
-    await screen.findByText(/Additional game requirements are not declared/i);
+    await screen.findByText(/Additional requirements remain unverified/i);
     fireEvent.click(retry);
     expect(native.inspect).toHaveBeenCalledWith("friday", job.id, job.startedAt);
     expect(native.start).toHaveBeenCalledWith("setup", "friday", "friday", expect.any(Function), { transport: "local" }, expect.objectContaining({ moduleId: "factorio", runSetup: true }));
+  });
+
+  it("requires fresh custom Minecraft consent before retrying the registered server's setup", async () => {
+    saveSetupDraft({ destination: "local", moduleId: "minecraft.custom", instanceId: "friday", desiredName: "Friday", step: "download", operationId: job.id });
+    native.inspect.mockResolvedValue({ ...report, moduleId: "minecraft.custom" });
+    native.requirements.mockResolvedValue({ moduleId: "minecraft.custom", fields: [], unsupportedInputs: [], requiresManualSetup: false, requirementsKnown: false, directoryRequiresPort: false, agreement: "minecraftEula" });
+    native.start.mockImplementation(async (_command, _serverId, _name, runner) => { await runner("retry-custom"); return "retry-custom"; });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Check installation" }));
+    const retry = await screen.findByRole("button", { name: "Retry setup" });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(native.setup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /I have read and accept the Minecraft EULA/ }));
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(() => expect(native.setup).toHaveBeenCalledWith("retry-custom", "friday", true, undefined));
+    expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).not.toContain("eula");
   });
 
   it("opens verified files without turning the interrupted operation into a success", async () => {

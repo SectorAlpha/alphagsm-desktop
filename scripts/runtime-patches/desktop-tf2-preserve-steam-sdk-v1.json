@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-tf2-preserve-steam-sdk-v1",
+  "path": "src/gamemodules/teamfortress2/main.py",
+  "reason": "Preserve every existing Steam SDK destination, including regular files, directories, valid links and dangling links. Create only a missing steamclient.so link from an available SteamCMD source and tolerate another process creating the destination concurrently, matching the generic SteamCMD helper policy.",
+  "find": "    if os.path.isfile(steamclient_src):\n        if not os.path.isdir(steamclient_dir):\n            os.makedirs(steamclient_dir)\n        if os.path.lexists(steamclient_dst):\n            if (\n                os.path.islink(steamclient_dst)\n                and os.readlink(steamclient_dst) == steamclient_src\n            ):\n                return\n            os.remove(steamclient_dst)\n        os.symlink(steamclient_src, steamclient_dst)",
+  "replace": "    if not os.path.isfile(steamclient_src) or os.path.lexists(steamclient_dst):\n        return\n    os.makedirs(steamclient_dir, exist_ok=True)\n    try:\n        os.symlink(steamclient_src, steamclient_dst)\n    except FileExistsError:\n        # Another Steam client or server setup may have created it meanwhile.\n        pass"
+}

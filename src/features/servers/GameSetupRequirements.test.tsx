@@ -24,11 +24,25 @@ describe("GameSetupRequirements", () => {
     const onChange = vi.fn(); const onReady = vi.fn();
     render(<GameSetupRequirements moduleId="terraria.vanilla" enabled disabled={false} onChange={onChange} onReady={onReady} />);
     const version = await screen.findByLabelText("Game version");
-    expect(screen.getByText(/Additional game requirements are not declared/)).toBeInTheDocument();
+    expect(screen.getByText(/Additional requirements remain unverified/)).toBeInTheDocument();
     expect(onReady).toHaveBeenLastCalledWith(true);
     fireEvent.change(version, { target: { value: "1.4.5" } });
     expect(onChange).toHaveBeenLastCalledWith({ version: "1.4.5" });
     expect(window.localStorage.length).toBe(0);
+    expect(screen.queryByLabelText(/password|token/i)).not.toBeInTheDocument();
+  });
+
+  it("shows declared prerequisites while preserving unknown requirements and correct credential locations", async () => {
+    inspectMock.mockResolvedValue({ ...report, declarations: [
+      { id: "steam-account", kind: "download", title: "Steam download account", details: ["Use the shared account in Runtime & Config, under [downloader.steamcmd]."] },
+      { id: "provider-0", kind: "provider", title: "Publisher setup", details: ["Set the game server authentication token in this server's Settings before starting."] },
+    ] });
+    render(<GameSetupRequirements moduleId="terraria.vanilla" enabled disabled={false} onChange={vi.fn()} onReady={vi.fn()} />);
+    expect(await screen.findByRole("heading", { name: "Steam download account" })).toBeInTheDocument();
+    expect(screen.getByText(/shared account in Runtime & Config/)).toBeInTheDocument();
+    expect(screen.getByText(/game server authentication token/)).toBeInTheDocument();
+    expect(screen.getByText(/Additional requirements remain unverified/)).toBeInTheDocument();
+    expect(screen.queryByText(/Tokens and passwords belong in/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/password|token/i)).not.toBeInTheDocument();
   });
 

@@ -126,6 +126,14 @@ npm run test:desktop:console
 
 That harness builds the debug Tauri app, launches the real desktop window, injects a fake `alphagsm` binary into `PATH`, and verifies both one-shot server commands and the PTY-backed mounted console path.
 
+An opt-in Linux TF2 journey downloads the real dedicated server with anonymous
+SteamCMD, checks its configured map through a local A2S query, and exercises
+stop/restart and reopening the app. Build a private-runtime desktop first, then
+run `ALPHAGSM_REAL_TF2_TEST=1 npm run test:desktop:tf2` with a working native
+WebDriver. Its disposable data lives under ignored `.game-acceptance/`; the test
+requires 40 GiB free space as a conservative test budget. This is not a publisher
+download-size declaration. A successful game-client join is a separate playtest.
+
 If the desktop harness fails on Linux with a GLIBC or `libpthread.so.0` symbol lookup error, the first thing to check is whether `LD_LIBRARY_PATH` or snap-provided runtime libraries are leaking into the WebDriver process environment.
 
 To run in watch mode:
@@ -210,4 +218,6 @@ All attribution data is stored in `src/features/servers/moduleArtwork.ts` and su
 ## License
 
 AlphaGSM Desktop is licensed under [GPL-3.0-or-later](LICENSE), matching AlphaGSM.
+The [project notice](NOTICE) records the copyright and the permission to use
+version 3 or any later version.
 Bundled dependencies and game artwork retain their own license and attribution notices.

@@ -230,7 +230,7 @@ pub async fn setup_local_server_streaming(
 }
 
 fn minecraft_eula_args(module: &str, setup: bool, accepted: bool) -> Result<Vec<String>, String> {
-    let needs_acceptance = matches!(module, "minecraft.vanilla" | "minecraft.paper");
+    let needs_acceptance = matches!(module, "minecraft.vanilla" | "minecraft.paper" | "minecraft.custom");
     if setup && needs_acceptance && !accepted {
         return Err("Review the Minecraft EULA and confirm acceptance before downloading this server.".into());
     }
@@ -242,8 +242,11 @@ mod guided_job_tests {
     use super::minecraft_eula_args;
     #[test]
     fn agreements_require_explicit_acceptance_and_stay_scoped_to_the_game() {
-        assert!(minecraft_eula_args("minecraft.vanilla", true, false).is_err());
-        assert_eq!(minecraft_eula_args("minecraft.vanilla", true, true).unwrap(), vec!["--eula"]);
+        for module in ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"] {
+            assert!(minecraft_eula_args(module, true, false).is_err());
+            assert_eq!(minecraft_eula_args(module, true, true).unwrap(), vec!["--eula"]);
+            assert!(minecraft_eula_args(module, false, false).unwrap().is_empty());
+        }
         assert!(minecraft_eula_args("teamfortress2", true, true).unwrap().is_empty());
         assert!(minecraft_eula_args("minecraft.vanilla", false, false).unwrap().is_empty());
     }

@@ -20,6 +20,12 @@ export interface LocalGameRequirements {
   requiresManualSetup: boolean;
   directoryRequiresPort: boolean;
   agreement: "minecraftEula" | null;
+  declarations?: {
+    id: string;
+    kind: "runtime" | "download" | "provider" | "network" | "platform" | "files";
+    title: string;
+    details: string[];
+  }[];
 }
 
 export function inspectLocalGameRequirements(moduleId: string): Promise<LocalGameRequirements> {

@@ -62,6 +62,14 @@ export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, o
   if (!report) return <p className="install-hint" role="status">Checking this game's setup choices...</p>;
   return <section className="page-stack" aria-label="Game setup requirements">
     {report.requiresManualSetup && <p className="status-banner status-banner-error" role="alert">Guided download is unavailable for this game's required setup inputs. Register it first, then review its supported configuration in Settings.</p>}
+    {Boolean(report.declarations?.length) && <section className="detail-card page-stack" aria-label="Declared game requirements">
+      <h3>Before you download</h3>
+      <p className="install-hint">AlphaGSM lists these requirements for this game. They have not been checked on this computer.</p>
+      {report.declarations?.map((declaration) => <div key={declaration.id}>
+        <h4>{declaration.title}</h4>
+        {declaration.details.map((detail, index) => <p className="install-hint" key={index}>{detail}</p>)}
+      </div>)}
+    </section>}
     {report.fields.length > 0 && <details className="install-options" open={report.fields.some((field) => field.required) || undefined}>
       <summary>Game setup options</summary>
       <p className="install-hint">Leave these optional choices blank to use the game's defaults. Changes here are not saved when you leave this page.</p>
@@ -77,7 +85,8 @@ export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, o
     </details>}
     {(!report.requirementsKnown || report.unsupportedInputs.length > 0) && <details className="install-options">
       <summary>About game requirements</summary>
-      {!report.requirementsKnown && <p className="install-hint">Additional game requirements are not declared by this module. Guided setup cannot verify every publisher requirement. Tokens and passwords belong in the server's Settings after registration.</p>}
+      {!report.requirementsKnown && <p className="install-hint">Additional requirements remain unverified, including disk space, complete computer dependencies and any undeclared operating system or CPU support.</p>}
+      <p className="install-hint">Steam download accounts use Runtime & Config. Follow the publisher setup instructions for each server's tokens and files.</p>
       {report.unsupportedInputs.length > 0 && <p className="install-hint">Some module setup options are outside this guided installer. Use the game's default download or review its supported configuration after registration.</p>}
     </details>}
   </section>;
