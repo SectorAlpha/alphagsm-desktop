@@ -1,0 +1,164 @@
+"""Safety and observation contracts for the native Windows world diagnostic."""
+import importlib.util
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+import zipfile
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/verify-windows-native-world.py"
+
+
+class NativeWorldFixtureTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("native_world_fixture", SCRIPT)
+        self.fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.fixture)
+
+    def function(self, name):
+        self.assertTrue(name in vars(self.fixture), f"Missing diagnostic contract: {name}")
+        return getattr(self.fixture, name)
+
+    def test_helper_output_only_retains_fixed_messages_and_failure_categories(self):
+        report = self.function("safe_helper_output")(
+            "Preparing world settings\nsecret-marker arbitrary log\nWorld saved and server started.\n",
+            "World setup did not finish [waiting-for-world; timeout]. Check the server logs and its current world before retrying.\nsecret-marker exception\n",
+        )
+        self.assertEqual(report["messages"], ["Preparing world settings", "World saved and server started."])
+        self.assertEqual(report["failures"], [{"phase": "waiting-for-world", "category": "timeout"}])
+        self.assertNotIn("secret-marker", json.dumps(report))
+
+    def test_environment_preserves_home_and_isolates_config_storage_and_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            env = self.function("isolated_environment")(
+                profile, profile / "runtime", profile / "system.conf", profile / "user.conf",
+                {"HOME": "existing-home", "USERPROFILE": "existing-profile", "PATH": "existing-bin",
+                 "PYTHONPATH": "operator-modules", "PYTHONHOME": "operator-python"},
+            )
+            self.assertEqual((env["HOME"], env["USERPROFILE"]), ("existing-home", "existing-profile"))
+            self.assertEqual(env["PATH"], "")
+            self.assertNotIn("PYTHONPATH", env)
+            self.assertNotIn("PYTHONHOME", env)
+            for key in ("ALPHAGSM_CONFIG_LOCATION", "ALPHAGSM_USERCONFIG_LOCATION", "LOCALAPPDATA", "APPDATA"):
+                self.assertTrue(Path(env[key]).is_relative_to(profile))
+
+    def test_helper_output_drops_unknown_phases_and_categories(self):
+        parse = self.function("safe_helper_output")
+        report = parse("arbitrary secret-marker\n", "World setup did not finish [secret-marker; timeout]. Check the server logs and its current world before retrying.\n")
+        self.assertEqual(report, {"messages": [], "failures": []})
+
+    def test_definition_guard_rejects_escaped_game_paths_before_runtime_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            game = profile / "game-data/servers/native-world-probe"
+            (game / "Windows").mkdir(parents=True)
+            (game / "Windows/TerrariaServer.exe").write_bytes(b"fixture")
+            definition = profile / "server.json"
+            values = {"module": "terraria.vanilla", "version": "1462", "dir": str(game),
+                      "exe_name": "Windows/TerrariaServer.exe", "world": "native-world-probe.wld", "port": 7777}
+            definition.write_text(json.dumps(values))
+            validate = self.function("validate_definition")
+            validate(profile, definition, 7777)
+            values["dir"] = str(profile.parent / "outside-secret-marker")
+            definition.write_text(json.dumps(values))
+            with self.assertRaises(ValueError):
+                validate(profile, definition, 7777)
+
+    def test_helper_is_stopped_before_explicit_runtime_kill_and_false_is_required(self):
+        events = []
+        helper = types.SimpleNamespace(poll=lambda: None, terminate=lambda: events.append("helper-stop"),
+                                       wait=lambda timeout: events.append("helper-wait"))
+        def control(command):
+            events.append("runtime-" + command)
+            return {"running": False}
+        finish = self.function("finish_owned_runtime")
+        self.assertTrue(finish(helper, control))
+        self.assertEqual(events, ["helper-stop", "helper-wait", "runtime-stop"])
+        with self.assertRaises(ValueError):
+            finish(None, lambda _command: {"running": True})
+
+    def test_observes_both_deadlines_when_helper_finishes_but_game_remains_alive(self):
+        elapsed = [0]
+        snapshots = []
+        def sleep(seconds):
+            elapsed[0] += seconds
+        def snapshot(seconds):
+            snapshots.append(seconds)
+            return {"seconds": seconds, "runtime": {"running": True}}
+        reports = self.function("observe_world")(
+            types.SimpleNamespace(poll=lambda: 0), snapshot,
+            clock=lambda: elapsed[0], sleep=sleep,
+        )
+        self.assertEqual(snapshots, [30, 90])
+        self.assertEqual(len(reports), 2)
+
+    def test_returns_at_ninety_seconds_when_helper_is_still_running(self):
+        elapsed = [0]
+        snapshots = []
+        def sleep(seconds):
+            elapsed[0] += seconds
+        def snapshot(seconds):
+            snapshots.append(seconds)
+            return {"seconds": seconds, "runtime": {"running": True}}
+        try:
+            reports = self.function("observe_world")(
+                types.SimpleNamespace(poll=lambda: None), snapshot,
+                clock=lambda: elapsed[0], sleep=sleep,
+            )
+        except TimeoutError:
+            self.fail("Diagnostic waited for world completion after the 90-second observation")
+        self.assertEqual(elapsed[0], 90)
+        self.assertEqual(snapshots, [30, 90])
+        self.assertEqual(len(reports), 2)
+
+    def test_stuck_helper_is_killed_before_runtime_cleanup(self):
+        events = []
+        waits = [subprocess.TimeoutExpired("owned-helper", 10), 0]
+        def wait(timeout):
+            value = waits.pop(0)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        helper = types.SimpleNamespace(poll=lambda: None, terminate=lambda: events.append("terminate"),
+                                       kill=lambda: events.append("kill"), wait=wait)
+        def control(command):
+            events.append("runtime-" + command)
+            return {"running": False}
+        self.assertTrue(self.function("finish_owned_runtime")(helper, control))
+        self.assertEqual(events, ["terminate", "kill", "runtime-stop"])
+
+    def test_real_entrypoint_requires_opt_in_before_any_profile_or_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.json"
+            process = subprocess.run([sys.executable, str(SCRIPT), "--runtime-pack-dir", directory,
+                                      "--output", str(output)], capture_output=True, text=True, timeout=10,
+                                     env={**os.environ, "ALPHAGSM_REAL_WORLD_TEST": "0"})
+            self.assertEqual(process.returncode, 1)
+            self.assertEqual(json.loads(process.stdout), {"result": "FAIL", "category": "invalid-diagnostic-state"})
+            self.assertFalse(output.exists())
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_even_a_checksum_matched_archive_cannot_extract_outside_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            archive = folder / "runtime.zip"
+            with zipfile.ZipFile(archive, "w") as contents:
+                contents.writestr("../../outside-secret-marker", "fixture")
+            pack = {"target": "windows-x86_64", "archive": archive.name, "archiveBytes": archive.stat().st_size,
+                    "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+            (folder / "manifest.json").write_text(json.dumps({"schemaVersion": 1, "packs": [pack]}))
+            profile = folder / "owned-profile"
+            profile.mkdir()
+            with self.assertRaisesRegex(ValueError, "Unsafe diagnostic archive entry"):
+                self.function("extract_verified_pack")(folder, profile)
+            self.assertFalse(any(path.is_file() for path in profile.rglob("*")))
+
+
+if __name__ == "__main__":
+    unittest.main()

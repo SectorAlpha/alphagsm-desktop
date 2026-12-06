@@ -107,6 +107,23 @@ function recordWorldImportDiagnostics() {
   console.log("Isolated world import diagnostics:", JSON.stringify({ variants }));
 }
 
+function recordWindowsWorldState() {
+  if (!windows) return;
+  const pointer = path.join(managed, ".runtime-current");
+  if (!existsSync(pointer)) return;
+  const version = readFileSync(pointer, "utf8").trim();
+  assert(/^[a-f0-9-]+$/.test(version), "Invalid owned test runtime activation");
+  const active = path.join(managed, "runtimes", version);
+  const answer = spawnSync(path.join(active, "python/python.exe"), ["-I", "-B",
+    path.join(root, "tests/desktop/windows-world-state-probe.py"), temp, active, config,
+    env.ALPHAGSM_USERCONFIG_LOCATION, "lan-adventure"],
+    { env, encoding: "utf8", timeout: 30000, maxBuffer: 65536 });
+  const result = JSON.parse(answer.stdout);
+  assert.equal(answer.status, 0, "The guarded Windows world-state probe could not finish");
+  if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.world-state.json`, `${JSON.stringify(result, null, 2)}\n`);
+  console.log("Isolated Windows world state:", JSON.stringify(result));
+}
+
 async function waitForRuntime(status, timeout = 30000) {
   await browser.waitUntil(async () => (await invoke("inspect_local_server_connection", { serverId: "lan-adventure" })).runtimeStatus === status,
     { timeout, interval: 1000, timeoutMsg: `The temporary game runtime was not verified ${status}` });
@@ -228,6 +245,8 @@ try {
   if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(process.env.ALPHAGSM_REAL_GAME_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
 } catch (error) {
   console.error(error);
+  try { recordWindowsWorldState(); }
+  catch { console.error("The isolated Windows world-state diagnostics could not finish."); }
   try { recordWorldImportDiagnostics(); }
   catch { console.error("The isolated world import diagnostics could not finish."); }
   if (browser) {

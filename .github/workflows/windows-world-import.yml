@@ -2,6 +2,11 @@ name: Windows first-world import diagnostic
 
 on:
   workflow_dispatch:
+    inputs:
+      real_world:
+        description: Download Terraria 1462 and run native guided world creation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -9,7 +14,7 @@ permissions:
 jobs:
   probe-private-runtime:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout desktop diagnostic
         uses: actions/checkout@v4
@@ -37,6 +42,10 @@ jobs:
         run: |
           python -m unittest discover -s tests/desktop -p test_first_world_import_runtime.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_native_world_fixture.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_world_state_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -46,6 +55,13 @@ jobs:
       - name: Compare empty and private-Python paths at installed depth
         run: python scripts/verify-windows-world-imports.py --runtime-pack-dir runtime-pack --output windows-world-imports.json
 
+      - name: Diagnose native Terraria first-world creation
+        if: inputs.real_world
+        timeout-minutes: 12
+        env:
+          ALPHAGSM_REAL_WORLD_TEST: '1'
+        run: python scripts/verify-windows-native-world.py --runtime-pack-dir runtime-pack --output windows-native-world.json
+
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -53,5 +69,6 @@ jobs:
           name: windows-world-import-diagnostic
           path: |
             windows-world-imports.json
+            windows-native-world.json
             runtime-pack/process-verification.json
           if-no-files-found: warn

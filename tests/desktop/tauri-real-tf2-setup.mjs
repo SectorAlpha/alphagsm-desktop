@@ -384,6 +384,15 @@ await withVerifiedCleanup({ run: async () => {
     console.error(error);
     if (browser) {
       try {
+        const checkpoint = await browser.executeAsync((done) => {
+          window.__TAURI_INTERNALS__.invoke("load_guided_state").then((saved) => done({
+            browserNames: localStorage.getItem("alphagsm.serverDisplayNames"),
+            savedNames: saved["alphagsm.serverDisplayNames"],
+            browserDraftPresent: localStorage.getItem("alphagsm.guidedSetupDrafts") !== null,
+            savedDraftPresent: typeof saved["alphagsm.guidedSetupDrafts"] === "string",
+          })).catch(() => done({ checkpointUnavailable: true }));
+        });
+        console.error("TF2 checkpoint restoration:", JSON.stringify(checkpoint));
         console.error("TF2 GUI failure state:", (await browser.$("body").getText()).slice(0, 12000));
         await browser.saveScreenshot(process.env.ALPHAGSM_TF2_EVIDENCE ? `${process.env.ALPHAGSM_TF2_EVIDENCE}.failure.png` : path.join(temp, "failure.png"));
       } catch (diagnosticError) { console.error("The failed desktop session could not provide GUI diagnostics:", diagnosticError.message); }
