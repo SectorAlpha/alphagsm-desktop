@@ -3,7 +3,8 @@ import { inspectLocalServerInstallation, type LocalServerInstallationReport } fr
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { listSshNodeServers, setupSshServerStreaming } from "../nodes/sshNodes";
-import { serverHref } from "../servers/serverTargets";
+import { serverHref, serverIdentity } from "../servers/serverTargets";
+import { loadServerDisplayNames, saveServerDisplayName } from "../servers/serverNames";
 import { GameSetupRequirements } from "../servers/GameSetupRequirements";
 import type { GameSetupValues } from "../setup/gameRequirementsApi";
 import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
@@ -36,6 +37,14 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
     try {
       if (target.transport === "local") {
         const report = await inspectLocalServerInstallation(serverId, job.id, job.startedAt);
+        const savedName = job.serverName?.trim();
+        // Recovery may follow an app exit that lost the create-page listener.
+        // Restore only the verified instance's missing preference.
+        if (report.registration === "registered" && report.serverId === serverId && job.serverId === serverId &&
+            job.target?.transport === "local" && (!job.install?.moduleId || report.moduleId === job.install.moduleId) &&
+            savedName && savedName !== serverId && !loadServerDisplayNames()[serverIdentity(target, serverId)]) {
+          saveServerDisplayName(target, serverId, savedName);
+        }
         setInstallation(report);
         setRegistration(report.registration === "registered" ? "registered" : report.registration === "missing" ? "missing" : "error");
       } else {
