@@ -46,7 +46,7 @@ invent a TF2 token requirement.
 | --- | --- |
 | Team Fortress 2, Linux x64 subprocess | Fresh SteamCMD download in GitHub Actions, GUI setup, live Source query, console before and after reopening the app, stop/restart, verified final shutdown and preservation of Steam SDK files |
 | Terraria vanilla 1.4.6.2, Linux x64 subprocess | GUI private runtime preparation with an empty PATH, real download, guided world name/size, world creation/save, existing-world restart, app reopen and verified final shutdown |
-| Terraria vanilla, Windows x64 subprocess | Native runtime and installed-app checks; real world acceptance is tracked in [Windows validation](windows-validation.md) |
+| Terraria vanilla, Windows x64 subprocess | Native world creation/save and verified cleanup passed; installed desktop GUI acceptance is tracked separately in [Windows validation](windows-validation.md) |
 
 The fresh TF2 run is [GitHub Actions run 47599419918](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47599419918).
 See [real-game CI](real-game-ci.md) for its opt-in workflow and storage budget.
