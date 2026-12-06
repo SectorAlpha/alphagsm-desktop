@@ -50,6 +50,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/desktop -p test_windows_directx_prerequisite_runtime.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/desktop -p test_windows_xna_prerequisite_runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s src-tauri/tests -p test_first_start_helper.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -69,6 +71,11 @@ jobs:
         shell: pwsh
         run: ./scripts/prepare-windows-directx.ps1
 
+      - name: Prepare verified Terraria XNA Framework on disposable runner
+        if: inputs.real_world
+        shell: pwsh
+        run: ./scripts/prepare-windows-xna.ps1
+
       - name: Diagnose native Terraria first-world creation
         if: inputs.real_world
         timeout-minutes: 12
@@ -86,5 +93,6 @@ jobs:
             windows-native-world.json
             windows-terraria-prerequisite.json
             windows-directx-prerequisite.json
+            windows-xna-prerequisite.json
             runtime-pack/process-verification.json
           if-no-files-found: warn
