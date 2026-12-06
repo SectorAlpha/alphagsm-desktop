@@ -41,8 +41,7 @@ html[data-theme="light"] .workspace-shell {
 .workspace-brand-row { display: flex; align-items: center; justify-content: space-between; padding: 0 10px; }
 .workspace-brand { display: flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 730; letter-spacing: -.065em; }
 .workspace-brand-icon {
-  display: grid; place-items: center; flex: none; width: 35px; height: 35px; background: #65e0cd;
-  color: #102c2a; border-radius: 6px 12px 6px 12px;
+  display: block; flex: none; width: 35px; height: 39px; object-fit: contain;
 }
 .brand-accent { color: var(--ws-teal); }
 .workspace-nav { margin-top: 38px; display: block; }
@@ -83,8 +82,7 @@ html[data-theme="light"] .workspace-shell {
   .workspace-brand-row { padding: 0 3px; }
   .workspace-menu { display: grid; }
   .workspace-brand { font-size: 20px; }
-  .workspace-brand-icon { width: 30px; height: 30px; }
-  .workspace-brand-icon svg { width: 21px; }
+  .workspace-brand-icon { width: 30px; height: 34px; }
   .workspace-nav { margin-top: 9px; }
   .workspace-primary { display: flex; gap: 4px; }
   .workspace-primary .workspace-nav-link { flex: 1; justify-content: center; padding: 7px 5px; gap: 6px; font-size: .78rem; }

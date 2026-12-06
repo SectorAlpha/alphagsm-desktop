@@ -1,4 +1,5 @@
-import { Activity, Archive, BookOpen, Boxes, Compass, Globe2, HardDrive, Layers3, Menu, Monitor, MonitorCog, Moon, Network, Settings2, ShieldCheck, Sun, X } from "lucide-react";
+import { Activity, Archive, BookOpen, Boxes, Compass, Globe2, HardDrive, Menu, Monitor, MonitorCog, Moon, Network, Settings2, ShieldCheck, Sun, X } from "lucide-react";
+import sectorAlphaMark from "../assets/brand/sector-alpha-mark.png";
 import { ActivityLink } from "../features/jobs/ActivityLink";
 import { useLayoutEffect, useState } from "react";
 import { Link, NavLink, useLocation, useRoutes } from "react-router-dom";
@@ -87,7 +88,7 @@ export default function App() {
         <aside className="workspace-sidebar">
           <div className="workspace-brand-row">
             <div className="workspace-brand" aria-label="AlphaGSM">
-              <span className="workspace-brand-icon"><Layers3 aria-hidden="true" size={24} strokeWidth={2.3} /></span>
+              <img className="workspace-brand-icon" src={sectorAlphaMark} alt="Sector Alpha" width={35} height={39} />
               <span>Alpha<span className="brand-accent">GSM</span></span>
             </div>
             <button type="button" className="workspace-menu" aria-controls="workspace-management" aria-expanded={menuOpen}
