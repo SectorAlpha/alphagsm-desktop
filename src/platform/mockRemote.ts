@@ -10,4 +10,3 @@ import { getRemoteApiClient } from "./remoteApi";
 export async function listMockRemoteServers_legacy() {
   return getRemoteApiClient().listServers();
 }
-
