@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { assertEmbeddedDesktopSession } from "./embedded-session-guard.mjs";
+import { terminateOwnedDriver } from "./console-harness-cleanup.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tauriDriverPath = process.env.TAURI_DRIVER_PATH ?? path.join(os.homedir(), ".cargo", "bin", "tauri-driver");
@@ -152,7 +153,6 @@ async function main() {
     assert.match(consoleResult.chunks.join(""), /connected:mc-local/);
     assert.match(consoleResult.chunks.join(""), /input:status/);
 
-    console.log("Desktop console bridge test passed.");
   } finally {
     // Release the owned fake command even when IPC or an assertion fails.
     writeFileSync(path.join(fakeRoot, "stop-release"), "release\n");
@@ -160,10 +160,11 @@ async function main() {
       await browser.deleteSession().catch(() => undefined);
     }
     if (driverProcess) {
-      driverProcess.kill("SIGTERM");
+      await terminateOwnedDriver(driverProcess);
     }
-    rmSync(tempRoot, { recursive: true, force: true });
+    rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+  console.log("Desktop console bridge test passed.");
 }
 
 async function assertInventoryRespondsDuringStop(browser, fakeRoot) {

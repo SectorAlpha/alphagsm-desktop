@@ -85,6 +85,9 @@ jobs:
       - name: Stage explicit console-test resources
         run: npm run desktop:stage-resources -- --source-only
 
+      - name: Verify owned test-driver cleanup
+        run: node --test tests/desktop/console-harness-cleanup.test.mjs
+
       - name: Run Rust bridge seam tests
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml runs_status_command_through_resolved_alphagsm_executable -- --nocapture

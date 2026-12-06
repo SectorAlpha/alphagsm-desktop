@@ -235,11 +235,19 @@ async function cleanup({ journeyPassed }) {
   let shutdownVerified = false;
   if (started) {
     if (browser && profileVerified) {
-      try { await invoke("run_local_server_command", { serverId: "tf2-acceptance", command: "stop" }); } catch {}
+      const began = performance.now();
+      try {
+        const result = await invoke("run_local_server_command", { serverId: "tf2-acceptance", command: "stop" });
+        console.log("TF2 cleanup GUI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), success: result?.success === true }));
+      } catch (error) {
+        console.log("TF2 cleanup GUI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), errorName: error.name }));
+      }
     }
     if (existsSync(path.join(managed, ".runtime-current"))) {
+      const began = performance.now();
       try {
-        spawnSync(path.join(activeRuntime(), "bin/alphagsm"), ["tf2-acceptance", "stop"], { env, timeout: 30000, stdio: "ignore" });
+        const result = spawnSync(path.join(activeRuntime(), "bin/alphagsm"), ["tf2-acceptance", "stop"], { env, timeout: 30000, stdio: "ignore" });
+        console.log("TF2 cleanup CLI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), exitCode: result.status, signal: result.signal, errorCode: result.error?.code ?? null }));
       } catch { /* The observed terminal state below decides success. */ }
     }
   }
