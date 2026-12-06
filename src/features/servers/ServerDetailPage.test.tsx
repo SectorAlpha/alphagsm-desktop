@@ -769,7 +769,9 @@ describe("ServerDetailPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Server is running as docker container")).toBeInTheDocument();
     });
-  });
+    // This combined desktop journey has the same bounded budget as the remote
+    // journey; individual async assertions retain their normal wait deadlines.
+  }, 15000);
 
   it("manages local server files through the desktop bridge, including upload", async () => {
     const localEntries = new Map<

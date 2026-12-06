@@ -11,6 +11,24 @@ import re
 import time
 
 TERRARIA_MODULES = frozenset(("terraria.vanilla", "terraria.tshock", "terraria.tmodloader"))
+WORLD_PHASES = frozenset(("reading-world-options", "loading-server-tools", "locating-server-tools",
+                         "preparing-world-settings", "starting-game-server", "waiting-for-world", "saving-world"))
+
+
+def failure_category(error):
+    # Fixed categories only: exception messages and arbitrary exception class
+    # names can contain operator data or credentials.
+    for kind, category in ((json.JSONDecodeError, "invalid-json"),
+                           (ModuleNotFoundError, "missing-python-module"),
+                           (ImportError, "python-import"),
+                           (PermissionError, "file-access"),
+                           (FileNotFoundError, "missing-file"),
+                           (TimeoutError, "timeout"),
+                           (ValueError, "invalid-world-state"),
+                           (OSError, "os-error")):
+        if isinstance(error, kind):
+            return category
+    return "unexpected-error"
 
 
 def validate_options(values):
@@ -98,19 +116,23 @@ def recent_runtime_logs(runtime, server):
             return ""
 
 
-def run_world(server_id, values):
+def run_world(server_id, values, *, report_phase=lambda _phase: None):
+    report_phase("reading-world-options")
     name, size = validate_options(values)
+    report_phase("loading-server-tools")
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         from server.server import DATAPATH, Server
         from server.runtime import get_runtime
         from utils.state_io import state_lock
         from core import program
+    report_phase("locating-server-tools")
     root = Path(os.environ["ALPHAGSM_ROOT"])
     binary_name = "alphagsm.exe" if os.name == "nt" else "alphagsm"
     program.PATH = str(root / "bin" / binary_name if (root / "bin" / binary_name).is_file() else root / binary_name)
     # The operation is mutating and explicitly approved by the Create button.
     # Use the CLI's paired main/secrets transaction and never serialize a whole
     # definition ourselves or print any of its values.
+    report_phase("preparing-world-settings")
     print("Preparing world settings", flush=True)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         with state_lock(os.path.join(DATAPATH, server_id + ".json")):
@@ -137,7 +159,9 @@ def run_world(server_id, values):
             if not 1 <= port <= 65535:
                 raise ValueError("The selected game port could not be verified")
             readiness = WorldReadiness(recent_runtime_logs(runtime, server), port)
+            report_phase("starting-game-server")
             server.run_command("start", autocreate=True)
+    report_phase("waiting-for-world")
     print("Creating your world. Larger worlds can take several minutes.", flush=True)
     deadline = time.monotonic() + 300
     save_requested = False
@@ -152,6 +176,7 @@ def run_world(server_id, values):
             # without saving it. Queue exactly one supported, fixed console
             # command after this runtime reports its selected game listener.
             print("Saving your first world", flush=True)
+            report_phase("saving-world")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 runtime.send_input(server, "save\n")
             save_requested = True
@@ -167,23 +192,34 @@ def run_world(server_id, values):
     raise ValueError("World generation is still unverified. Check server logs before retrying")
 
 
-if __name__ == "__main__":
+def main(arguments=None):
+    arguments = sys.argv[1:] if arguments is None else arguments
+    phase = "reading-world-options"
+    def report_phase(value):
+        nonlocal phase
+        phase = value if value in WORLD_PHASES else "unknown"
     try:
-        if len(sys.argv) == 7 and sys.argv[1] == "run":
-            _, _, root, system_config, user_config, server_id, options_json = sys.argv
+        if len(arguments) == 6 and arguments[0] == "run":
+            _, root, system_config, user_config, server_id, options_json = arguments
             os.environ["ALPHAGSM_ROOT"] = root
             os.environ["ALPHAGSM_CONFIG_LOCATION"] = system_config
             os.environ["ALPHAGSM_USERCONFIG_LOCATION"] = user_config
             sys.path.insert(0, os.path.join(root, "src"))
-            run_world(server_id, json.loads(options_json))
-        elif len(sys.argv) == 2 and os.environ.get("ALPHAGSM_ROOT"):
+            run_world(server_id, json.loads(options_json), report_phase=report_phase)
+        elif len(arguments) == 1 and os.environ.get("ALPHAGSM_ROOT"):
+            phase = "loading-server-tools"
             sys.path.insert(0, os.path.join(os.environ["ALPHAGSM_ROOT"], "src"))
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                canonical, module, supported = module_info(sys.argv[1])
+                canonical, module, supported = module_info(arguments[0])
             sys.stdout.write(json.dumps({"supportsAutocreate": supported, "worldSettingsSupported": supported and canonical in TERRARIA_MODULES}))
         else:
-            sys.exit(2)
-    except Exception:
+            return 2
+        return 0
+    except Exception as error:
         # Runtime exceptions can contain configuration or credentials.
-        sys.stderr.write("World setup did not finish. Check the server logs and its current world before retrying.\n")
-        sys.exit(1)
+        sys.stderr.write(f"World setup did not finish [{phase}; {failure_category(error)}]. Check the server logs and its current world before retrying.\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

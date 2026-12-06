@@ -44,6 +44,27 @@ class FirstStartTests(unittest.TestCase):
                 self.helper.validate_options(values)
         self.assertEqual(self.helper.validate_options({"worldName":" Friday ", "worldSize":1}), ("Friday",1))
 
+    def test_entrypoint_reports_fixed_failure_phase_without_exception_values(self):
+        output = io.StringIO()
+        def fail(_server_id, _values, *, report_phase):
+            report_phase("loading-server-tools")
+            raise ModuleNotFoundError("secret-marker private operator data")
+        with patch.object(self.helper, "run_world", side_effect=fail), patch.dict(os.environ), contextlib.redirect_stderr(output):
+            code = self.helper.main(["run", "runtime", "system.conf", "user.conf", "Friday", '{"worldName":"Friday","worldSize":1}'])
+        self.assertEqual(code, 1)
+        self.assertIn("loading-server-tools", output.getvalue())
+        self.assertIn("missing-python-module", output.getvalue())
+        self.assertNotIn("secret-marker", output.getvalue())
+
+    def test_entrypoint_classifies_malformed_json_without_echoing_it(self):
+        output = io.StringIO()
+        with patch.dict(os.environ), contextlib.redirect_stderr(output):
+            code = self.helper.main(["run", "runtime", "system.conf", "user.conf", "Friday", "secret-marker invalid JSON"])
+        self.assertEqual(code, 1)
+        self.assertIn("reading-world-options", output.getvalue())
+        self.assertIn("invalid-json", output.getvalue())
+        self.assertNotIn("secret-marker", output.getvalue())
+
     def test_legacy_executable_relative_world_is_preserved_instead_of_duplicated(self):
         with tempfile.TemporaryDirectory() as root:
             legacy=Path(root)/"Linux/Worlds/Friday.wld"

@@ -85,6 +85,28 @@ function launchedGame() {
   return null;
 }
 
+function recordWorldImportDiagnostics() {
+  const pointer = path.join(managed, ".runtime-current");
+  const probe = path.join(root, "tests/desktop/first-world-import-probe.py");
+  if (!existsSync(pointer) || !existsSync(probe)) return;
+  const version = readFileSync(pointer, "utf8").trim();
+  assert(/^[a-f0-9-]+$/.test(version), "Invalid owned test runtime activation");
+  const active = path.join(managed, "runtimes", version);
+  const python = path.join(active, windows ? "python/python.exe" : "python/bin/python3");
+  const variants = ["original", "private-python"].map((pathMode) => {
+    const probeEnv = { ...env };
+    if (pathMode === "private-python") probeEnv.PATH = [path.dirname(python), env.PATH].filter(Boolean).join(path.delimiter);
+    const answer = spawnSync(python, ["-I", "-B", probe, active, config, env.ALPHAGSM_USERCONFIG_LOCATION],
+      { env: probeEnv, encoding: "utf8", timeout: 10000, maxBuffer: 8192 });
+    let result;
+    try { result = JSON.parse(answer.stdout); } catch { result = { result: "No structured import diagnostics" }; }
+    // Never include stderr or arbitrary exception text from imported modules.
+    return { pathMode, exitCode: answer.status, result };
+  });
+  if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.imports.json`, `${JSON.stringify({ variants }, null, 2)}\n`);
+  console.log("Isolated world import diagnostics:", JSON.stringify({ variants }));
+}
+
 async function waitForRuntime(status, timeout = 30000) {
   await browser.waitUntil(async () => (await invoke("inspect_local_server_connection", { serverId: "lan-adventure" })).runtimeStatus === status,
     { timeout, interval: 1000, timeoutMsg: `The temporary game runtime was not verified ${status}` });
@@ -150,7 +172,12 @@ try {
   await browser.$("button=Create world & start").click();
   started = true;
   const join = await browser.$("button=Continue to joining");
-  await join.waitForDisplayed({ timeout: 360000 });
+  let worldFailed = false;
+  await browser.waitUntil(async () => {
+    worldFailed = await browser.$(".first-world-dialog .job-entry-failed").isExisting();
+    return worldFailed || await join.isDisplayed();
+  }, { timeout: 360000, interval: 1000, timeoutMsg: "The real world was not saved and started within the test budget" });
+  assert(!worldFailed, "The guided world job failed. Inspect its fixed failure phase and isolated import diagnostics.");
   console.log("GUI created and saved the selected world.");
   await join.click();
   await browser.$("button=Check connection").click();
@@ -183,22 +210,32 @@ try {
   const completedDefinition = JSON.parse(readFileSync(path.join(conf, "lan-adventure.json"), "utf8"));
   assert.equal(completedDefinition.worldname, "Weekend world");
   assert.equal(Number(completedDefinition.worldsize), 1);
+  const stopped = await invoke("run_local_server_command", { serverId: "lan-adventure", command: "stop" });
+  assert.equal(stopped.success, true, "Final game shutdown failed");
+  await waitForRuntime("stopped");
+  assert(!readdirSync(path.join(data, "logs")).some((entry) => entry.startsWith(".session-")
+    && existsSync(path.join(data, "logs", entry, "endpoint.json"))), "Final shutdown left a runtime endpoint");
+  started = false;
   const activeRuntime = path.join(managed, "runtimes", readFileSync(path.join(managed, ".runtime-current"), "utf8").trim());
   const activation = JSON.parse(readFileSync(path.join(activeRuntime, ".desktop-runtime.json"), "utf8"));
   const evidence = { result: "PASS", platform: `${process.platform}-${process.arch}`, game: definition.module,
     gameVersion: definition.version, backend: "subprocess", endpoint: `127.0.0.1:${port}`,
-    clientJoinVerified: false, networkReachabilityVerified: false,
+    clientJoinVerified: false, networkReachabilityVerified: false, shutdownVerified: true,
     runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),
-    checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen"] };
+    checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen", "verified final shutdown"] };
   console.log(JSON.stringify(evidence));
   if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(process.env.ALPHAGSM_REAL_GAME_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
 } catch (error) {
   console.error(error);
+  try { recordWorldImportDiagnostics(); }
+  catch { console.error("The isolated world import diagnostics could not finish."); }
   if (browser) {
-    console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));
-    console.error("Setup inspection:", await invoke("inspect_local_setup", { moduleId: "terraria.vanilla" }));
-    await browser.saveScreenshot(path.join(os.tmpdir(), "alphagsm-real-game-gui-failure.png"));
+    try {
+      console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));
+      console.error("Setup inspection:", await invoke("inspect_local_setup", { moduleId: "terraria.vanilla" }));
+      await browser.saveScreenshot(process.env.ALPHAGSM_REAL_GAME_EVIDENCE ? `${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.failure.png` : path.join(os.tmpdir(), "alphagsm-real-game-gui-failure.png"));
+    } catch { console.error("The failed desktop session could not provide GUI diagnostics."); }
   }
   throw error;
 } finally {
