@@ -14,6 +14,30 @@ import zipfile
 REPO = Path(__file__).resolve().parents[1]
 
 
+def run_relative_launch_probes(runtime, environment):
+    # Match the game's relative executable + child cwd contract using the exact
+    # private interpreter and its adjacent DLLs. The parent remains elsewhere.
+    environment = {**environment, "PATH": ""}
+    results = []
+    for mode, executable in (("relative", "./python.exe"), ("absolute", str(runtime / "python/python.exe"))):
+        try:
+            process = subprocess.run([executable, "-I", "-B", "-c", "pass"], cwd=runtime / "python",
+                                     env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                                     timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            results.append({"mode": mode, "result": "passed" if process.returncode == 0 else "failed",
+                            "phase": "process-start", "exitCode": process.returncode})
+        except subprocess.TimeoutExpired:
+            results.append({"mode": mode, "result": "failed", "phase": "process-start", "category": "timeout"})
+        except OSError as error:
+            report = {"mode": mode, "result": "failed", "phase": "process-start",
+                      "category": "missing-file" if isinstance(error, FileNotFoundError) else "os-error"}
+            for name in ("errno", "winerror"):
+                if type(getattr(error, name, None)) is int:
+                    report[name] = getattr(error, name)
+            results.append(report)
+    return results
+
+
 def run_probe(python, runtime, config, user_config, stdin, mode, environment):
     environment = dict(environment)
     environment["PATH"] = "" if mode == "empty-path" else str(runtime / "python")
@@ -71,10 +95,16 @@ def main():
         with (profile / "operation-lock-fixture").open("w+b") as stdin:
             results = [run_probe(python, runtime, config, user_config, stdin, mode, environment)
                        for mode in ("empty-path", "private-python-path")]
-        report = {"target": pack["target"], "runtimeSha256": pack["sha256"], "runtimePathCharacters": len(str(runtime)), "probes": results}
+        launches = run_relative_launch_probes(runtime, environment)
+        report = {"target": pack["target"], "runtimeSha256": pack["sha256"], "runtimePathCharacters": len(str(runtime)),
+                  "probes": results, "launches": launches}
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report))
-        return 0 if all(item["result"] == "passed" and item["exitCode"] == 0 for item in results) else 1
+        # A failed relative launch is diagnostic evidence, not a reason to skip
+        # the absolute control. Only successful absolute control establishes a
+        # usable interpreter for this comparison.
+        return 0 if (all(item["result"] == "passed" and item["exitCode"] == 0 for item in results)
+                     and launches[-1]["result"] == "passed") else 1
 
 
 if __name__ == "__main__":

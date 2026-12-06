@@ -54,5 +54,27 @@ class FirstWorldImportProbeTests(unittest.TestCase):
         self.assertEqual((report["category"], report["errno"], report["winerror"]), ("file-access", 13, 5))
 
 
+class WindowsRelativeLaunchDiagnosticTests(unittest.TestCase):
+    def test_diagnostic_compares_relative_and_absolute_launch_without_exposing_errors(self):
+        fixture = PROBE.parents[2] / "scripts/verify-windows-world-imports.py"
+        spec = importlib.util.spec_from_file_location("windows_world_import_fixture", fixture)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertTrue(hasattr(module, "run_relative_launch_probes"), "Native relative executable diagnostic is missing")
+        error = FileNotFoundError(2, "secret-marker process lookup details")
+        error.winerror = 2
+        runtime = Path("runtime").absolute()
+        with patch.object(module.subprocess, "run", side_effect=[error, types.SimpleNamespace(returncode=0)]) as launch:
+            reports = module.run_relative_launch_probes(runtime, {"PATH": "private-marker"})
+        self.assertEqual(launch.call_args_list[0].args[0], ["./python.exe", "-I", "-B", "-c", "pass"])
+        self.assertEqual(launch.call_args_list[1].args[0], [str(runtime / "python/python.exe"), "-I", "-B", "-c", "pass"])
+        self.assertEqual(launch.call_args_list[0].kwargs["cwd"], runtime / "python")
+        self.assertEqual(launch.call_args_list[0].kwargs["env"]["PATH"], "")
+        self.assertEqual(reports[0]["category"], "missing-file")
+        self.assertEqual(reports[0]["winerror"], 2)
+        self.assertEqual(reports[1]["result"], "passed")
+        self.assertNotIn("secret-marker", json.dumps(reports))
+
+
 if __name__ == "__main__":
     unittest.main()
