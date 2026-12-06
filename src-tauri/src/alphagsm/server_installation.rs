@@ -3,7 +3,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +75,12 @@ pub fn inspect_local_server_installation(
         &data_path.join(format!("{server_id}.json")),
         server_id,
         operation_started_at,
+        configured_download_cache(
+            &environment.system_config.contents,
+            &environment.user_config.contents,
+            &context.home_dir,
+        )
+        .as_deref(),
     );
     report.operation_status = operation_status.into();
     // The process connection helper constructs Server, which can migrate and
@@ -111,10 +117,33 @@ fn unknown(server_id: &str) -> ServerInstallationReport {
     }
 }
 
+fn configured_download_cache(system: &str, user: &str, home: &Path) -> Option<PathBuf> {
+    use super::config::{expand_home_path, parse_ini};
+    let system_settings = parse_ini(system);
+    // The downloader reads target_path from system settings, while its default
+    // data root uses the user overlay. A shared download account has a different
+    // home directory that this desktop context cannot safely resolve.
+    if system_settings.get("downloader", "user").is_some() {
+        return None;
+    }
+    let settings = system_settings.merged(&parse_ini(user));
+    let root = settings
+        .get("core", "alphagsm_path")
+        .map(|value| expand_home_path(value, home))
+        .unwrap_or_else(|| home.join(".alphagsm"));
+    let cache = system_settings
+        .get("downloader", "target_path")
+        .filter(|value| !value.is_empty())
+        .map(|value| expand_home_path(value, home))
+        .unwrap_or_else(|| root.join("downloads/downloads"));
+    cache.is_absolute().then_some(cache)
+}
+
 fn inspect_definition(
     path: &Path,
     server_id: &str,
     operation_started_at: Option<u64>,
+    download_cache: Option<&Path>,
 ) -> ServerInstallationReport {
     let mut report = unknown(server_id);
     let definition = match read_json(path) {
@@ -204,8 +233,21 @@ fn inspect_definition(
             return report;
         }
     }
-    if !matches!((fs::canonicalize(directory), fs::canonicalize(&payload)), (Ok(root), Ok(file)) if file.starts_with(&root))
-    {
+    let canonical_payload = fs::canonicalize(&payload).ok();
+    let inside_game = matches!((fs::canonicalize(directory), canonical_payload.as_ref()), (Ok(root), Some(file)) if file.starts_with(&root));
+    // AlphaGSM links downloaded Minecraft jars into the game directory. Trust
+    // only that file link's canonical configured cache, then require its fresh
+    // instance provenance and artifact hash below before accepting the payload.
+    let cached_jar = !inside_game && module.starts_with("minecraft.")
+        && executable.extension().is_some_and(|value| value.eq_ignore_ascii_case("jar"))
+        && fs::symlink_metadata(&payload).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        && canonical_payload.as_ref().is_some_and(|file| {
+            file.extension().is_some_and(|value| value.eq_ignore_ascii_case("jar"))
+                && download_cache.filter(|cache| cache.is_absolute())
+                    .and_then(|cache| fs::canonicalize(cache).ok())
+                    .is_some_and(|cache| cache.parent().is_some() && cache.is_dir() && file.starts_with(cache))
+        });
+    if !inside_game && !cached_jar {
         report.message = "The declared executable resolves outside the game folder. Review its location before continuing.".into();
         return report;
     }
@@ -253,10 +295,14 @@ fn inspect_definition(
     // The producer's Minecraft artifact is the installed jar. Other modules
     // may hash their downloaded archive instead of their runtime executable.
     if module.starts_with("minecraft.") {
+        if cached_jar && provenance.get("artifact_sha256").and_then(Value::as_str).is_none() {
+            report.message = "The cached Minecraft jar has no recorded artifact hash. Retry setup on this instance or review its files.".into();
+            return report;
+        }
         if let Some(expected) = provenance.get("artifact_sha256").and_then(Value::as_str) {
             if expected.len() != 64
                 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || file_sha256(&payload).as_deref() != Some(expected)
+                || canonical_payload.as_ref().and_then(|file| file_sha256(file)).as_deref() != Some(expected)
             {
                 report.message = "The current game files do not match the last successful setup record. Retry setup on this instance or review its files.".into();
                 return report;
@@ -576,7 +622,18 @@ mod tests {
             }).to_string()).unwrap();
         }
         fn inspect(&self) -> ServerInstallationReport {
-            inspect_definition(&self.path(), "friday", Some(0))
+            inspect_definition(&self.path(), "friday", Some(0), Some(&self.root.join("cache")))
+        }
+        fn cached_payload(&self, target: &Path) {
+            fs::create_dir_all(self.root.join("game")).unwrap();
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, "actual downloaded game files").unwrap();
+            let link = self.root.join("game/server.jar");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(target, link)
+                .expect("Native acceptance requires a real Minecraft file symlink");
         }
     }
     impl Drop for Fixture {
@@ -654,6 +711,134 @@ mod tests {
         assert_eq!(fixture.inspect().payload_status, "unknown");
         fs::remove_file(fixture.root.join("game/server.jar")).unwrap();
         assert_eq!(fixture.inspect().payload_status, "missing");
+    }
+
+    #[test]
+    fn a_cached_minecraft_jar_link_with_matching_setup_record_is_installed() {
+        let fixture = Fixture::new();
+        fixture.register();
+        fixture.cached_payload(&fixture.root.join("cache/d/download/server.jar"));
+        fixture.provenance();
+        let before = fs::read(fixture.path()).unwrap();
+        let report = fixture.inspect();
+        assert_eq!(report.payload_status, "installed", "{}", report.message);
+        assert_eq!(fs::read(fixture.path()).unwrap(), before);
+    }
+
+    #[test]
+    fn cached_jar_exceptions_reject_untrusted_paths_or_provenance() {
+        for case in [
+            "outside-cache", "cache-prefix-sibling", "unknown-cache", "filesystem-root-cache", "arbitrary-module",
+            "non-jar-link", "non-jar-target", "absolute-executable", "parent-executable",
+            "missing-provenance", "missing-hash", "null-hash", "malformed-hash", "mismatched-hash",
+            "wrong-server", "wrong-module", "wrong-action", "wrong-schema", "invalid-record-date",
+            "old-record-date", "old-record-mtime", "unknown-operation-start",
+        ] {
+            let fixture = Fixture::new();
+            fixture.register();
+            let target = fixture.root.join(match case {
+                "outside-cache" => "outside/server.jar",
+                "cache-prefix-sibling" => "cache-other/server.jar",
+                "non-jar-target" => "cache/download/server.bin",
+                _ => "cache/download/server.jar",
+            });
+            fs::create_dir_all(fixture.root.join("cache")).unwrap();
+            fixture.cached_payload(&target);
+            fixture.provenance();
+            let record_path = fixture.root.join("definitions/.provenance/friday.installation.json");
+            let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+            let mut definition: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+            match case {
+                "arbitrary-module" => {
+                    definition["module"] = json!("tf2");
+                    record["module"] = json!("tf2");
+                }
+                "non-jar-link" => {
+                    fs::rename(fixture.root.join("game/server.jar"), fixture.root.join("game/server.bin")).unwrap();
+                    definition["exe_name"] = json!("server.bin");
+                }
+                "absolute-executable" => definition["exe_name"] = json!(target),
+                "parent-executable" => definition["exe_name"] = json!("../cache/download/server.jar"),
+                "missing-hash" => { record.as_object_mut().unwrap().remove("artifact_sha256"); }
+                "null-hash" => record["artifact_sha256"] = Value::Null,
+                "malformed-hash" => record["artifact_sha256"] = json!("not-a-sha256"),
+                "mismatched-hash" => { fs::write(&target, "changed cached jar").unwrap(); }
+                "wrong-server" => record["server"] = json!("saturday"),
+                "wrong-module" => record["module"] = json!("minecraft.fabric"),
+                "wrong-action" => record["action"] = json!("start"),
+                "wrong-schema" => record["schema_version"] = json!(2),
+                "invalid-record-date" => record["recorded_at"] = json!("yesterday"),
+                "old-record-date" => record["recorded_at"] = json!("1970-01-01T00:00:00Z"),
+                _ => {}
+            }
+            fs::write(fixture.path(), definition.to_string()).unwrap();
+            fs::write(&record_path, record.to_string()).unwrap();
+            if case == "missing-provenance" { fs::remove_file(&record_path).unwrap(); }
+            if case == "old-record-mtime" {
+                fs::File::options().write(true).open(&record_path).unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH)).unwrap();
+            }
+            let cache = fixture.root.join("cache");
+            let report = inspect_definition(&fixture.path(), "friday",
+                if case == "unknown-operation-start" { None } else { Some(1) },
+                if case == "unknown-cache" { None }
+                else if case == "filesystem-root-cache" { fixture.root.ancestors().last() }
+                else { Some(&cache) });
+            assert_eq!(report.payload_status, "unknown", "{case}: {}", report.message);
+        }
+    }
+
+    #[test]
+    fn a_cache_subdirectory_symlink_cannot_escape_the_canonical_cache() {
+        let fixture = Fixture::new();
+        fixture.register();
+        let cache = fixture.root.join("cache");
+        let outside = fixture.root.join("outside");
+        fs::create_dir_all(&cache).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, cache.join("escape")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&outside, cache.join("escape"))
+            .expect("Native acceptance requires a real directory symlink");
+        fixture.cached_payload(&cache.join("escape/server.jar"));
+        fixture.provenance();
+        assert_eq!(fixture.inspect().payload_status, "unknown");
+    }
+
+    #[test]
+    fn download_cache_resolution_uses_the_actual_system_target_and_home_expansion() {
+        let fixture = Fixture::new();
+        let home = fixture.root.join("home");
+        assert_eq!(configured_download_cache(
+            "[core]\nalphagsm_path=~/system\n[downloader]\ntarget_path=~/system-cache\n",
+            "[downloader]\ntarget_path=~/user-cache\n", &home), Some(home.join("system-cache")));
+        assert_eq!(configured_download_cache(
+            "[downloader]\ntarget_path=~/system-cache\n", "[core]\nalphagsm_path=~/user\n", &home),
+            Some(home.join("system-cache")));
+        assert_eq!(configured_download_cache("[downloader]\ntarget_path=~\\cache\n", "", &home), Some(home.join("cache")));
+        assert_eq!(configured_download_cache("", "[downloader]\ntarget_path=~/ignored-cache\n", &home),
+            Some(home.join(".alphagsm/downloads/downloads")));
+    }
+
+    #[test]
+    fn download_cache_defaults_follow_the_native_merged_core_root() {
+        let fixture = Fixture::new();
+        let home = fixture.root.join("home");
+        assert_eq!(configured_download_cache("", "", &home), Some(home.join(".alphagsm/downloads/downloads")));
+        assert_eq!(configured_download_cache("[downloader]\ntarget_path=\n", "", &home), Some(home.join(".alphagsm/downloads/downloads")));
+        assert_eq!(configured_download_cache("[core]\nalphagsm_path=~/system\n", "", &home),
+            Some(home.join("system/downloads/downloads")));
+        assert_eq!(configured_download_cache("[core]\nalphagsm_path=~/system\n", "[core]\nalphagsm_path=~/user\n", &home),
+            Some(home.join("user/downloads/downloads")));
+    }
+
+    #[test]
+    fn relative_cache_paths_or_a_shared_download_account_do_not_create_an_allowlist() {
+        let fixture = Fixture::new();
+        for config in ["[downloader]\ntarget_path=relative-cache\n", "[downloader]\nuser=shared-games\n", "[core]\nalphagsm_path=relative-root\n"] {
+            assert_eq!(configured_download_cache(config, "", &fixture.root), None);
+        }
     }
 
     #[test]
@@ -822,15 +1007,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            inspect_definition(&fixture.path(), "friday", Some(2000)).payload_status,
+            inspect_definition(&fixture.path(), "friday", Some(2000), None).payload_status,
             "unknown"
         );
         assert_eq!(
-            inspect_definition(&fixture.path(), "friday", None).payload_status,
+            inspect_definition(&fixture.path(), "friday", None, None).payload_status,
             "unknown"
         );
         assert_eq!(
-            inspect_definition(&fixture.path(), "friday", Some(0)).payload_status,
+            inspect_definition(&fixture.path(), "friday", Some(0), None).payload_status,
             "installed"
         );
         let path = fixture
@@ -840,7 +1025,7 @@ mod tests {
         value["recorded_at"] = json!("1970-01-01T00:00:01+00:00");
         fs::write(path, value.to_string()).unwrap();
         assert_eq!(
-            inspect_definition(&fixture.path(), "friday", Some(2000)).payload_status,
+            inspect_definition(&fixture.path(), "friday", Some(2000), None).payload_status,
             "unknown"
         );
     }
