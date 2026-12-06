@@ -16,6 +16,7 @@ export type LocalConfigFile = {
 export type LocalServerEntry = {
   id: string;
   path: string;
+  module?: string | null;
 };
 
 export type LocalGameModule = {

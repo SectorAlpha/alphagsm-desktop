@@ -139,7 +139,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
 
   const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server) =>
     instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
-      ["local", server.path], screenshotScenario?.serverDetails[server.id]?.module));
+      ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null));
   const controllerInstances = controllerServers.map((server) =>
     instance(server.id, server.name, { transport: "controller" }, "Remote controller", server.status,
       [server.location, server.map], isRemoteScenario ? screenshotScenario?.serverDetails[server.id]?.module : null));

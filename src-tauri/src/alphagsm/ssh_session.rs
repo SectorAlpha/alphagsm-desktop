@@ -2575,7 +2575,7 @@ mod tests {
         fs::write(&identity, "BEGIN OPENSSH PRIVATE KEY secret-marker\n").unwrap();
         let program = write_fake_ssh(
             &root,
-            "#!/bin/sh\nroot=$(dirname \"$0\")/..\ncount=0\nif [ -f \"$root/count\" ]; then count=$(cat \"$root/count\"); fi\ncount=$((count + 1))\nprintf '%s\\n' \"$count\" > \"$root/count\"\nexit 1\n",
+            "#!/bin/sh\nroot=${0%/*}/..\ncount=0\nif [ -f \"$root/count\" ]; then IFS= read -r count < \"$root/count\"; fi\ncount=$((count + 1))\nprintf '%s\\n' \"$count\" > \"$root/count\"\nexit 1\n",
         );
         let mut target = sample_target();
         target.remote_api_port = Some(8787);

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServersPage } from "./ServersPage";
+import tf2Cover from "../../assets/module-art/tf2-industrial-trainyard.jpg";
+import tf2Logo from "../../assets/module-logos/tf2-logo.png";
 
 afterEach(cleanup);
 
@@ -61,7 +63,7 @@ vi.mock("../local/useLocalEnvironment", () => ({
       },
       serverDataPath: "/home/user/.alphagsm/conf",
       servers: [
-        { id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json" },
+        { id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json", module: "teamfortress2" },
         { id: "cs2-east", path: "/home/user/.alphagsm/conf/cs2-east.json" },
         { id: "ops-sandbox", path: "/home/user/.alphagsm/conf/ops-sandbox.json" },
       ],
@@ -130,9 +132,19 @@ describe("ServersPage", () => {
     expect(screen.queryByText("running")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Connect machine" })).toHaveAttribute("href", "/nodes#ssh-machines");
     expect(screen.getByRole("button", { name: "Refresh library" })).toBeInTheDocument();
-    // Newly discovered configs do not yet expose a verified game.
-    expect(screen.queryByRole("img", { name: /team fortress/i })).not.toBeInTheDocument();
+    // Definitions without module metadata retain their repairable library card.
     expect(screen.getByText("OS")).toBeInTheDocument();
+  });
+
+  it("uses real discovered module metadata for TF2 artwork and game search", () => {
+    render(<MemoryRouter><ServersPage /></MemoryRouter>);
+    const card = screen.getByRole("heading", { name: "tf2-main" }).closest("article")!;
+    expect(card.querySelector(".library-card-cover > img")).toHaveAttribute("src", tf2Cover);
+    expect(card.querySelector(".library-card-logo")).toHaveAttribute("src", tf2Logo);
+    expect(within(card).getByText("Status unknown")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search servers" }), { target: { value: "teamfortress2" } });
+    expect(screen.getByRole("heading", { name: "tf2-main" })).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 servers")).toBeInTheDocument();
   });
 
 

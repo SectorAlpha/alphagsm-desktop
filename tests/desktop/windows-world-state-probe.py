@@ -6,6 +6,7 @@ No arbitrary log lines, definition values, process arguments or tokens are emitt
 """
 import configparser
 import contextlib
+import ctypes
 import hashlib
 import importlib
 import io
@@ -13,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -84,10 +86,60 @@ def read_json(path, limit=1048576):
     return json.loads(raw)
 
 
+def native_process_state(pid, executable=None):
+    """Read-only Windows process query; never request termination rights."""
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    api.OpenProcess.restype = ctypes.c_void_p
+    api.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    api.GetExitCodeProcess.restype = ctypes.c_int
+    api.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+    api.QueryFullProcessImageNameW.restype = ctypes.c_int
+    api.CloseHandle.argtypes = [ctypes.c_void_p]
+    api.CloseHandle.restype = ctypes.c_int
+    handle = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        code = ctypes.get_last_error()
+        return {"present": False if code == 87 else None, "category": "process-access", "winerror": code}
+    try:
+        exit_code = ctypes.c_uint32()
+        if not api.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return {"present": None, "category": "process-access", "winerror": ctypes.get_last_error()}
+        report = {"present": exit_code.value == 259, "exitCode": exit_code.value}
+        buffer = ctypes.create_unicode_buffer(32768)
+        count = ctypes.c_uint32(len(buffer))
+        if api.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(count)):
+            report["imageQueried"] = True
+            if executable is not None:
+                report["ownedExecutable"] = os.path.normcase(str(Path(buffer.value).resolve())) == os.path.normcase(str(executable.resolve()))
+        else:
+            report.update(imageQueried=False, category="process-image-access", winerror=ctypes.get_last_error())
+        return report
+    finally:
+        api.CloseHandle(handle)
+
+
+def inspect_native_processes(endpoint, executable, port):
+    report = {"observer": "windows-query-limited-information"}
+    for role, key in (("game", "pid"), ("supervisor", "supervisor_pid")):
+        pid = endpoint.get(key)
+        report[role] = native_process_state(pid, executable if role == "game" else None) if type(pid) is int and pid > 0 else {"present": False}
+    # This is reachability, separately labelled from executable/PID ownership.
+    if report["game"].get("present") and report["game"].get("ownedExecutable"):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                report["loopbackPortReachable"] = True
+        except OSError:
+            report["loopbackPortReachable"] = False
+    return report
+
+
 def inspect_processes(endpoint, executable, port):
     try:
         import psutil
     except ImportError:
+        if sys.platform == "win32":
+            return inspect_native_processes(endpoint, executable, port)
         return {"result": "unavailable", "category": "missing-python-module"}
     result = {}
     for role, key in (("game", "pid"), ("supervisor", "supervisor_pid")):
@@ -111,6 +163,46 @@ def inspect_processes(endpoint, executable, port):
         except (psutil.Error, OSError):
             result[role] = {"present": None, "category": "process-access"}
     return result
+
+
+def native_capture_allowed(profile, server_id):
+    if (server_id != "native-world-probe" or not profile.name.startswith("alphagsm-native-world-")
+            or profile.resolve().parent != Path(tempfile.gettempdir()).resolve()):
+        return False
+    try:
+        return read_json(profile / ".native-world-diagnostic.json", 4096) == {
+            "schemaVersion": 1, "purpose": "alphagsm-native-world", "serverId": "native-world-probe"}
+    except (OSError, ValueError):
+        return False
+
+
+def redact_startup(raw, profile, secrets, environment):
+    text = raw[:4096].decode("utf-8", errors="replace")
+    values = [value for value in secrets if isinstance(value, str) and value]
+    values.extend(value for key, value in environment.items() if len(value) >= 3 and re.search(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|(?:^|_)KEY(?:$|_)", key, re.I))
+    for value in sorted(set(values), key=len, reverse=True):
+        text = text.replace(value, "<redacted>")
+    for value in (str(profile), str(profile.resolve()), profile.as_posix()):
+        text = re.sub(re.escape(value), "<owned-profile>", text, flags=re.I)
+    text = re.sub(r"(?i)(?:\\\\\?\\)?[a-z]:[\\/][^\r\n]*", "<path>", text)
+    text = re.sub(r"[A-Za-z0-9_+/=-]{24,}", "<token>", text)
+    return text
+
+
+def summarize_request(request, game, executable, world, port, size):
+    command = request.get("command", [])
+    if not isinstance(command, list) or not all(isinstance(value, str) for value in command):
+        return {"validArguments": False}
+    def matches(flag, expected):
+        return command.count(flag) == 1 and command.index(flag) + 1 < len(command) and command[command.index(flag) + 1] == str(expected)
+    candidate = Path(command[0]) if command else Path("")
+    if not candidate.is_absolute():
+        candidate = game / candidate
+    return {"validArguments": bool(command), "cwdMatches": Path(request.get("cwd", "")).resolve() == game,
+            "executableMatches": candidate.resolve() == executable, "autocreateMatches": matches("-autocreate", size),
+            "worldMatches": matches("-world", world), "worldpathMatches": matches("-worldpath", world.parent),
+            "portMatches": matches("-port", port), "automaticPortForwardingDisabled": "-noupnp" in command,
+            "passwordArgumentPresent": "-password" in command}
 
 
 def read_runtime_log(server_id, port):
@@ -170,6 +262,26 @@ def snapshot(profile, system_config, user_config, server_id, process_inspector=i
     endpoint = read_json(endpoint_path, 8192) if endpoint_path.is_file() else {}
     report["endpointPresent"] = endpoint_path.is_file()
     report["processes"] = process_inspector(endpoint, executable, port)
+    request_path = contained(profile, endpoint_path.with_name("request.json"))
+    if request_path.is_file():
+        report["request"] = summarize_request(read_json(request_path, LIMIT), game, executable, world, port, definition.get("worldsize"))
+    if native_capture_allowed(profile, server_id) and log.is_file():
+        # Explicitly authorised for this marked, blank-password disposable
+        # diagnostic only. GUI/user-server snapshots never expose startup text.
+        secret_values = [str(value) for key, value in definition.items() if value and re.search(r"password|secret|token|credential|key", key, re.I)]
+        secret_path = contained(profile, definitions / (server_id + ".secrets.json"))
+        if secret_path.is_file():
+            def strings(value):
+                if isinstance(value, dict):
+                    return [item for nested in value.values() for item in strings(nested)]
+                if isinstance(value, list):
+                    return [item for nested in value for item in strings(nested)]
+                return [str(value)] if value is not None and value != "" else []
+            secret_values.extend(strings(read_json(secret_path)))
+        with log.open("rb") as stream:
+            startup = stream.read(4096)
+        report["startupText"] = redact_startup(startup, profile, secret_values, os.environ)
+        report["startupBytesCaptured"] = len(startup)
     return report
 
 

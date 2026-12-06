@@ -529,11 +529,11 @@ const artworkByNamespace: Record<string, ModuleArtwork> = {
 export function getModuleArtwork(
   module: Pick<LocalGameModule, "id" | "namespace">,
 ): ModuleArtwork {
-  if (artworkByModuleId[module.id]) {
+  if (Object.prototype.hasOwnProperty.call(artworkByModuleId, module.id)) {
     return artworkByModuleId[module.id];
   }
 
-  if (module.namespace && artworkByNamespace[module.namespace]) {
+  if (module.namespace && Object.prototype.hasOwnProperty.call(artworkByNamespace, module.namespace)) {
     return artworkByNamespace[module.namespace];
   }
 
