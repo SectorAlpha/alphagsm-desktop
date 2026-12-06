@@ -2,9 +2,20 @@
 
 mod alphagsm;
 mod commands;
+#[cfg(any(windows, test))]
+mod webview_automation;
+use tauri::Manager;
 
 fn main() {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    webview_automation::apply(context.config_mut());
     tauri::Builder::default()
+        .setup(|app| {
+            alphagsm::runtime_paths::set_app_resource_dir(app.path().resource_dir()?);
+            Ok(())
+        })
         .manage(alphagsm::console_session::ConsoleSessionManager::default())
         .manage(alphagsm::ssh_session::SshConsoleSession::default())
         .invoke_handler(tauri::generate_handler![
@@ -82,6 +93,6 @@ fn main() {
             commands::ssh_nodes::start_ssh_node_forward,
             commands::ssh_nodes::stop_ssh_node_forward
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running AlphaGSM Ops");
 }

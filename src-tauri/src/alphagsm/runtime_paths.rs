@@ -3,6 +3,16 @@ use super::discovery::{desktop_install_root, resolve_config_paths, DiscoveryCont
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+
+static APP_RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Capture Tauri's platform-specific resource location once at app startup.
+/// This also covers installed Linux packages and AppImages, where resources
+/// live separately from the executable and the configured AlphaGSM checkout.
+pub(crate) fn set_app_resource_dir(path: PathBuf) {
+    APP_RESOURCE_DIR.get_or_init(|| path);
+}
 
 pub(crate) fn resolve_system_python(context: &DiscoveryContext) -> Option<PathBuf> {
     find_command_in_path("python3", context).or_else(|| find_command_in_path("python", context))
@@ -30,7 +40,15 @@ pub(crate) fn resolve_support_script(
     context: &DiscoveryContext,
     script_name: &str,
 ) -> Option<PathBuf> {
-    support_script_candidates(context, script_name)
+    resolve_support_script_from(context, script_name, APP_RESOURCE_DIR.get().map(PathBuf::as_path))
+}
+
+fn resolve_support_script_from(
+    context: &DiscoveryContext,
+    script_name: &str,
+    app_resources: Option<&Path>,
+) -> Option<PathBuf> {
+    support_script_candidates(context, script_name, app_resources)
         .into_iter()
         .find(|candidate| candidate.is_file())
 }
@@ -49,7 +67,7 @@ fn venv_python_candidates(venv_root: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-fn support_script_candidates(context: &DiscoveryContext, script_name: &str) -> Vec<PathBuf> {
+fn support_script_candidates(context: &DiscoveryContext, script_name: &str, app_resources: Option<&Path>) -> Vec<PathBuf> {
     let mut candidates = active_runtime_root(&desktop_install_root(context))
         .map(|root| vec![root.join("scripts").join(script_name)])
         .unwrap_or_default();
@@ -66,7 +84,7 @@ fn support_script_candidates(context: &DiscoveryContext, script_name: &str) -> V
             .join(script_name),
     ]);
 
-    for resource_root in resource_root_candidates(context) {
+    for resource_root in resource_root_candidates(context, app_resources) {
         candidates.push(resource_root.join("scripts").join(script_name));
         candidates.push(
             resource_root
@@ -79,11 +97,18 @@ fn support_script_candidates(context: &DiscoveryContext, script_name: &str) -> V
     candidates
 }
 
-fn resource_root_candidates(context: &DiscoveryContext) -> Vec<PathBuf> {
-    let mut candidates = vec![
+fn resource_root_candidates(context: &DiscoveryContext, app_resources: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(resources) = app_resources {
+        // List-style Tauri resources preserve the configured "resources/"
+        // prefix; map-style bundles may put helpers directly under the root.
+        candidates.push(resources.join("resources"));
+        candidates.push(resources.to_path_buf());
+    }
+    candidates.extend([
         context.current_dir.join("src-tauri").join("resources"),
         context.executable_dir.join("resources"),
-    ];
+    ]);
 
     if let Some(parent) = context.executable_dir.parent() {
         candidates.push(parent.join("Resources"));
@@ -129,7 +154,7 @@ pub(crate) fn runtime_pack_directories(
         roots.push(resources.join("runtime-packs"));
     }
     roots.extend(
-        resource_root_candidates(context)
+        resource_root_candidates(context, APP_RESOURCE_DIR.get().map(PathBuf::as_path))
             .into_iter()
             .map(|root| root.join("runtime-packs")),
     );
@@ -169,6 +194,57 @@ pub(crate) fn configure_managed_command(
 #[cfg(test)]
 mod managed_runtime_tests {
     use super::*;
+    fn resource_context(root: &Path) -> DiscoveryContext {
+        DiscoveryContext {
+            current_dir: root.join("working"),
+            executable_dir: root.join("application/bin"),
+            home_dir: root.join("home"),
+            local_app_data: None,
+            env_system_config: Some(root.join("external-cli/alphagsm.conf").display().to_string()),
+            env_user_config: None,
+            path_env: None,
+        }
+    }
+
+    #[test]
+    fn finds_packaged_helpers_for_an_external_cli_without_a_managed_runtime() {
+        let root = std::env::temp_dir().join(format!("alphagsm-packaged-helper-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let context = resource_context(&root);
+        let resources = root.join("installed-package/lib/alphagsm-desktop");
+        let helper = resources.join("resources/scripts/game_requirements_helper.py");
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        fs::create_dir_all(root.join("external-cli")).unwrap();
+        fs::write(root.join("external-cli/alphagsm.conf-template"), "").unwrap();
+        fs::write(&helper, "# application-owned helper").unwrap();
+
+        assert!(resolve_support_script_from(&context, "game_requirements_helper.py", None).is_none());
+        assert_eq!(resolve_support_script_from(&context, "game_requirements_helper.py", Some(&resources)), Some(helper));
+        assert!(!desktop_install_root(&context).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verified_active_runtime_helpers_keep_precedence_over_packaged_helpers() {
+        let root = std::env::temp_dir().join(format!("alphagsm-active-helper-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let context = resource_context(&root);
+        let base = desktop_install_root(&context);
+        let active = base.join("runtimes/abc123-1");
+        let helper = active.join("scripts/game_requirements_helper.py");
+        let resources = root.join("installed-package/lib/alphagsm-desktop");
+        let packaged = resources.join("resources/scripts/game_requirements_helper.py");
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        fs::write(base.join(".runtime-current"), "abc123-1").unwrap();
+        fs::write(active.join(".desktop-runtime.json"), "{}").unwrap();
+        fs::write(&helper, "# verified runtime helper").unwrap();
+        fs::write(packaged, "# packaged fallback").unwrap();
+
+        assert_eq!(resolve_support_script_from(&context, "game_requirements_helper.py", Some(&resources)), Some(helper));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn broken_private_python_never_falls_back_to_system_python() {
         let root =

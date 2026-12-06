@@ -15,7 +15,7 @@ separately.
 
 The update was first tested in an isolated source copy using Node 20.18.1:
 392 frontend tests passed and the production build passed, without application
-source changes. The adopted project dependencies pass all **393** current
+source changes. The adopted project dependencies pass all **394** current
 frontend tests and the production build.
 Vitest 4 uses `--maxWorkers=1`; the former `--minWorkers` option was removed from CI.
 
@@ -50,3 +50,20 @@ npm audit
 
 Passing frontend checks establishes neither native Cargo advisory status nor a
 successful installed-app or game-client test on every operating system.
+
+## Native dependencies
+
+The native lockfile now uses `zip` 9.0.5, `quinn-proto` 0.11.15, `rustls`
+0.23.46, `rustls-webpki` 0.103.17, `serde_with` 3.21.0 and `cookie` 0.18.3.
+The current serial native suite passes 224 tests; the separately invoked real
+private-runtime installer test also passes.
+
+A known Linux renderer dependency remains: `glib` 0.18.5 through the
+GTK/WebKitGTK stack is affected by
+[RUSTSEC-2024-0429 / GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g).
+Its string-variant iterator can cause undefined behavior and crashes. No direct
+application use of `VariantStrIter` was found; transitive reachability has not
+been established. The Windows dependency tree does not contain `glib`.
+Addressing the Linux copy requires a compatible GTK/WebKitGTK/Tauri stack
+update; adding a newer direct dependency would retain the affected transitive
+copy. This advisory is not suppressed or counted as resolved.

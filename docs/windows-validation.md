@@ -46,8 +46,11 @@ remain release checks outside this Linux development environment.
 
 Native desktop GUI automation follows
 [Tauri's Windows WebDriver setup](https://tauri.app/develop/tests/webdriver/manual-setup/).
-The workflow downloads an Edge driver matching the installed Edge version from
-Microsoft, and uses the real Tauri executable. The subprocess test keeps HOME
+The workflow locates or provisions the signed Microsoft WebView2 Runtime,
+downloads a signed EdgeDriver matching that runtime, and uses the real Tauri
+executable. The installed Edge browser is not used to infer the WebView2 version.
+Provisioning details and native driver logs are retained with the CI evidence.
+The subprocess test keeps HOME
 unchanged and isolates storage through AlphaGSM configuration and temporary
 Windows application-data paths.
 
@@ -57,7 +60,14 @@ On 2026-12-05, Linux x64 passed the packaged-process lifecycle check with privat
 CPython 3.12.16 and an empty PATH. Configuration tests also verified the Windows
 process executable choice, Linux Docker choice, preservation of a custom
 executable and rejection of unsupported native operating systems. These tests
-exercise the exact patched source but simulate the host metadata. No native
-Windows runner has been executed from this development session, so Windows
-acceptance remains pending until its CI artifacts and real-client playtest are
-available.
+exercise the exact patched source but simulate the host metadata. Native Windows
+x64 and ARM64 GitHub Actions runners have also executed the private-runtime and
+native bridge checks. Full Windows x64 acceptance remains pending until the
+real-game GUI journey passes and its evidence is reviewed. A real-client playtest
+on Windows 11 remains a separate release check.
+
+On 2026-12-06, the Linux x64 desktop GUI also passed the real Terraria 1.4.6.2
+journey: private runtime preparation with an empty PATH, download to the selected
+folder and port, guided world creation and save, disabled automatic port
+forwarding, stopping and reopening the saved world, and reopening the app. This
+is process and saved-world evidence, with no game-client join claim.

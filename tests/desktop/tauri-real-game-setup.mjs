@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
+import { probeWindowsStartup } from "./windows-startup-probe.mjs";
 
 assert.equal(process.env.ALPHAGSM_REAL_GAME_TEST, "1", "Set ALPHAGSM_REAL_GAME_TEST=1 to authorize this real game download.");
 assert(["linux", "win32"].includes(process.platform), "This acceptance test currently supports Linux and Windows.");
@@ -31,6 +32,7 @@ const env = { ...process.env, PATH: path.join(temp, "empty-bin"),
   XDG_CONFIG_HOME: path.join(temp, "config"), XDG_DATA_HOME: path.join(temp, "app-data"),
   XDG_CACHE_HOME: path.join(temp, "cache"), GDK_BACKEND: "x11" };
 if (windows) {
+  env.TAURI_WEBVIEW_AUTOMATION = "true";
   env.APPDATA = path.join(temp, "config");
   env.LOCALAPPDATA = path.join(temp, "local-data");
   delete env.GDK_BACKEND;
@@ -89,6 +91,10 @@ async function waitForRuntime(status, timeout = 30000) {
 }
 
 try {
+  if (windows) {
+    try { await probeWindowsStartup(binary, env, temp); }
+    catch (error) { console.error("Windows startup diagnostics could not finish:", error); }
+  }
   for (let attempt = 0; attempt < 50; attempt++) {
     try { if ((await fetch("http://127.0.0.1:4447/status")).ok) break; } catch {}
     await new Promise((resolve) => setTimeout(resolve, 200));

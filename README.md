@@ -3,9 +3,18 @@
 A desktop client for managing [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) game servers.
 Built with Tauri 2, React 18, and TypeScript.
 
+Open the Library to manage existing servers, or browse games to download a new
+dedicated server. Guided setup prepares this computer, tracks downloads and
+helps create a first Terraria world. The finished desktop installer carries its
+own AlphaGSM runtime; players do not need to install Python or Node.js.
+
+Windows hosting support depends on the selected game and runtime. See
+[Windows validation](docs/windows-validation.md) and the
+[guided Docker setup](docs/windows-docker-setup.md) for current coverage.
+
 ---
 
-## Prerequisites
+## Contributor prerequisites
 
 | Tool | Version |
 |------|---------|
@@ -42,11 +51,21 @@ Opens at `http://localhost:5173`. Uses mocked data — no AlphaGSM installation 
 
 ### Run the desktop app
 
+From a fresh checkout, prepare the private runtime described under **Desktop
+installer**, then stage it before starting the development shell:
+
+```bash
+ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:stage-resources
+```
+
 ```bash
 npm run desktop:dev
 ```
 
 Launches the full Tauri desktop shell. Requires Rust and the native platform dependencies described in the [Tauri v2 prerequisites guide](https://tauri.app/start/prerequisites/).
+UI and bridge development can instead explicitly stage `--source-only` resources
+after checking out the pinned AlphaGSM source. That mode cannot prepare a clean
+computer; testing that flow requires the real private runtime pack.
 
 ---
 

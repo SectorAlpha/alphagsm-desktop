@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
+import { prepareLinuxDesktopApplication } from "./linux-package-fixture.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const binary = process.env.ALPHAGSM_DESKTOP_BINARY ?? path.join(root, "src-tauri/target/debug/alphagsm-desktop");
@@ -14,6 +15,12 @@ assert(existsSync(binary), "Build the debug desktop app before running the setup
 assert(existsSync(nativeDriver), "WEBKIT_WEBDRIVER_PATH must identify WebKitWebDriver.");
 
 const temp = mkdtempSync(path.join(os.tmpdir(), "alphagsm-gui-setup-"));
+const packagedApplication = prepareLinuxDesktopApplication(binary, temp, process.env.ALPHAGSM_DESKTOP_DEB);
+if (packagedApplication.requirementsHelper) {
+  console.log("Testing installed Linux package:", packagedApplication.application);
+  console.log("Packaged game setup reader:", packagedApplication.requirementsHelper);
+  console.log("Raw release game setup reader present:", existsSync(path.join(path.dirname(binary), "resources/scripts/game_requirements_helper.py")));
+}
 const runtime = path.join(temp, "runtime");
 const bin = path.join(runtime, "bin");
 const conf = path.join(temp, "data/conf");
@@ -91,7 +98,7 @@ spec = importlib.util.spec_from_file_location("fixture_game_requirements", sys.a
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 print(json.dumps(helper.inspect("teamfortress2")))
-`, path.join(root, "src-tauri/scripts/game_requirements_helper.py")], {
+`, packagedApplication.requirementsHelper ?? path.join(root, "src-tauri/scripts/game_requirements_helper.py")], {
     env: { ...env, ALPHAGSM_ROOT: runtime }, encoding: "utf8", timeout: 10000,
   });
   assert.equal(fixtureChoices.status, 0,
@@ -104,7 +111,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
     await new Promise((resolve)=>setTimeout(resolve,200));
   }
   browser=await remote({hostname:"127.0.0.1",port:4446,logLevel:"error",
-    capabilities:{"tauri:options":{application:binary}}});
+    capabilities:{"tauri:options":{application:packagedApplication.application}}});
   await browser.waitUntil(()=>browser.execute(()=>Boolean(window.__TAURI_INTERNALS__)),{timeout:30000});
   await browser.execute(()=>{localStorage.clear(); history.replaceState(null,"","/setup?game=teamfortress2"); window.dispatchEvent(new PopStateEvent("popstate"));});
   const continueLink=await browser.$('a=Continue with selected game');
@@ -139,7 +146,7 @@ print(json.dumps(helper.inspect("teamfortress2")))
   }, { timeout: 15000, timeoutMsg: "The installation checkpoint did not reach native storage" });
   await browser.deleteSession();
   browser=await remote({hostname:"127.0.0.1",port:4446,logLevel:"error",
-    capabilities:{"tauri:options":{application:binary}}});
+    capabilities:{"tauri:options":{application:packagedApplication.application}}});
   await browser.waitUntil(()=>browser.execute(()=>Boolean(window.__TAURI_INTERNALS__)),{timeout:30000});
   await browser.$('a=Continue setup').waitForDisplayed({timeout:15000});
   await browser.$('a=Continue setup').click();
