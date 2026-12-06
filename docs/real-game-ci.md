@@ -12,6 +12,14 @@ reopening behavior. A passing evidence file is written only after terminal
 shutdown and Steam SDK preservation have been verified. Actual player joining
 and LAN/public reachability are separate checks.
 
+The final cleanup allows 75 seconds for one Stop request, covering TF2's
+existing six 10-second core polls before its forced fallback. The journey's
+earlier GUI Stop/restart checks retain their 30-second limits. A cleanup timeout
+still fails the run even if a backup command later retires the server. The
+`shutdownStopEvidence` report records command timing and the exact core
+`Killing Server` marker as `forceFallbackUsed`; verified shutdown alone does
+not imply a graceful game exit.
+
 The optional test has a 45-minute step budget, including the harness's
 30-minute download budget. It is limited to `linux-x86_64`; enabling it does not
 add a Windows TF2 route or change the existing platform validation gates.

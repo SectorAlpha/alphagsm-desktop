@@ -15,7 +15,7 @@ separately.
 
 The update was first tested in an isolated source copy using Node 20.18.1:
 392 frontend tests passed and the production build passed, without application
-source changes. The adopted project dependencies pass all **397** current
+source changes. The adopted project dependencies pass all **443** current
 frontend tests and the production build.
 Vitest 4 uses `--maxWorkers=1`; the former `--minWorkers` option was removed from CI.
 
@@ -55,7 +55,7 @@ successful installed-app or game-client test on every operating system.
 
 The native lockfile now uses `zip` 9.0.5, `quinn-proto` 0.11.15, `rustls`
 0.23.46, `rustls-webpki` 0.103.17, `serde_with` 3.21.0 and `cookie` 0.18.3.
-The current serial native suite passes 224 tests; the separately invoked real
+The current serial native suite passes 248 tests; the separately invoked real
 private-runtime installer test also passes.
 
 A known Linux renderer dependency remains: `glib` 0.18.5 through the

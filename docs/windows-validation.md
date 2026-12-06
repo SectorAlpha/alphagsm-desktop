@@ -82,6 +82,14 @@ absent and their endpoint retired before cleanup. This diagnostic establishes
 the cause of the earlier shutdown failure; it is separate from acceptance of
 the production patch and installed application.
 
+The production fix is carried by eight versioned, checksum-pinned patches. The
+vanilla game's Windows process hook selects UTF-16LE; other games and older
+session requests retain UTF-8. Invalid values and unsupported process backends
+are rejected before spawning. The production
+[native-world run](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47622674054)
+then passed the same ordinary Stop check with no diagnostic override and
+byte-identical runtime source before and after the test.
+
 Long lifecycle commands also run off the desktop UI dispatcher. The native
 console harness holds a fixture Stop command open and requires a separate
 environment-inspection request to finish before releasing Stop. This checks
@@ -103,7 +111,7 @@ or attaching them to a draft release.
 | --- | --- | --- |
 | Four upstream native Windows tests, with an exact no-skip assertion | Windows process handles, endpoint file contention, Job Object descendant cleanup, console break events | `windows-native-unit-results.xml` |
 | Private runtime pack process check with empty PATH | Bundled Python can start a process, survive the starting invocation, send console input, save/stop, restart and force cleanup without installed Python | `runtime-pack/process-verification.json` |
-| Actual Windows x64 installed desktop GUI journey | Verified NSIS installation/payload, GUI preparation, a real Terraria download, world creation/save, observed startup on the selected port, connection address, existing-world restart and reopening the app | `windows-webview-diagnostics/installer.json`, `windows-real-game.json` |
+| Actual Windows x64 installed desktop GUI journey | Verified NSIS installation/payload, GUI preparation, a real Terraria download, world creation/save, observed startup on the selected port, connection address, ordinary Stop, existing-world restart, reopening the app and final shutdown | `windows-webview-diagnostics/installer.json`, `windows-real-game.json` |
 | Native runtime installer test | Verified extraction/activation works using private Python and disposable configured data paths | CI test log |
 
 The real-game test verifies a saved world, fresh game startup logs and the
@@ -143,9 +151,8 @@ process executable choice, Linux Docker choice, preservation of a custom
 executable and rejection of unsupported native operating systems. These tests
 exercise the exact patched source but simulate the host metadata. Native Windows
 x64 and ARM64 GitHub Actions runners have also executed the private-runtime and
-native bridge checks. Full Windows x64 acceptance remains pending until the
-real-game GUI journey passes and its evidence is reviewed. A real-client playtest
-on Windows 11 remains a separate release check.
+native bridge checks. A real-client playtest on Windows 11 remains a separate
+release check.
 
 On 2026-12-06, the Linux x64 desktop GUI also passed the real Terraria 1.4.6.2
 journey: private runtime preparation with an empty PATH, download to the selected
@@ -159,3 +166,16 @@ The private AlphaGSM runtime created and saved a Small world, observed the
 selected port and running game, and verified force-stop cleanup before deleting
 the isolated test profile. This establishes actual Windows world creation and
 save; the installed desktop GUI journey remains a separate gate above.
+
+On 2026-12-06, the Windows x64 job in
+[desktop validation run 47622642528](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47622642528)
+passed the installed NSIS application journey against source
+`135b1547e0771a56e78c81d04ee0d242a18a988a`. Its reviewed
+`windows-real-game.json` records Terraria 1.4.6.2, all three verified support
+packages, a Small world named Weekend world, UTF-16LE input on real game
+requests, ordinary Stop, existing-world Start, app reopen and verified final
+shutdown. The runtime contains all 22 production patches; no diagnostic source
+override was used. The installer verification and actual private-process smoke
+reports are retained in the same job artifact. Windows ARM64 passed its native
+bridge/process checks and MSI/NSIS builds, including both input encodings; that
+does not establish ARM64 Terraria gameplay.

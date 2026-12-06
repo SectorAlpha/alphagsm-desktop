@@ -46,12 +46,16 @@ invent a TF2 token requirement.
 | --- | --- |
 | Team Fortress 2, Linux x64 subprocess | Fresh SteamCMD download in GitHub Actions, GUI setup, live Source query, console before and after reopening the app, stop/restart, verified final shutdown and preservation of Steam SDK files |
 | Terraria vanilla 1.4.6.2, Linux x64 subprocess | GUI private runtime preparation with an empty PATH, real download, guided world name/size, world creation/save, existing-world restart, app reopen and verified final shutdown |
-| Terraria vanilla, Windows x64 subprocess | Native world creation/save and verified cleanup passed; installed desktop GUI acceptance is tracked separately in [Windows validation](windows-validation.md) |
+| Terraria vanilla 1.4.6.2, Windows x64 subprocess | Verified installed NSIS app, private runtime preparation, real download, guided world creation/save, ordinary Stop, saved-world restart, app reopen and verified final shutdown; details in [Windows validation](windows-validation.md) |
 
 The fresh TF2 run is [GitHub Actions run 47599419918](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47599419918).
 See [real-game CI](real-game-ci.md) for its opt-in workflow and storage budget.
 Subsequent local TF2 checks reused that machine's existing isolated game
 installation and did not claim another download.
+
+The production Windows installed-app journey passed in
+[desktop validation run 47622642528](https://github.com/SectorAlpha/alphagsm-desktop/actions/runs/47622642528).
+Linux Terraria also passed the full GUI journey with the same 22 source patches.
 
 Actual player joining, LAN/public access and firewall behavior remain separate
 playtests. Windows TF2 installation is not currently advertised: the bundled

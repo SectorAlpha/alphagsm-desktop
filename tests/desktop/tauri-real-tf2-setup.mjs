@@ -103,6 +103,7 @@ let browser;
 let started = false;
 let profileVerified = false;
 let ownedRuntimeVerified = false;
+const shutdownStopEvidence = [];
 const invokeFor = (session, command, args) => session.executeAsync((name, values, done) => {
   window.__TAURI_INTERNALS__.invoke(name, values).then(done).catch((error) => done({ error: String(error) }));
 }, command, args);
@@ -233,22 +234,39 @@ async function stopDriver() {
 async function cleanup({ journeyPassed }) {
   const errors = [];
   let shutdownVerified = false;
+  // TF2's core Stop permits six 10-second polls before its forced fallback.
+  // This cleanup bound includes that window; the journey's checks stay at 30s.
+  const cleanupStopTimeoutMs = 75000;
+  let guiStopSucceeded = false;
   if (started) {
     if (browser && profileVerified) {
       const began = performance.now();
       try {
+        await browser.setTimeout({ script: cleanupStopTimeoutMs });
         const result = await invoke("run_local_server_command", { serverId: "tf2-acceptance", command: "stop" });
-        console.log("TF2 cleanup GUI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), success: result?.success === true }));
+        guiStopSucceeded = result?.success === true;
+        const observed = { route: "gui", elapsedMs: Math.round(performance.now() - began), success: guiStopSucceeded,
+          forceFallbackUsed: (result?.stdout ?? "").split(/\r?\n/).includes("Killing Server") };
+        shutdownStopEvidence.push(observed);
+        console.log("TF2 cleanup GUI Stop:", JSON.stringify(observed));
       } catch (error) {
-        console.log("TF2 cleanup GUI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), errorName: error.name }));
+        errors.push(error);
+        const observed = { route: "gui", elapsedMs: Math.round(performance.now() - began), errorName: error.name };
+        shutdownStopEvidence.push(observed);
+        console.log("TF2 cleanup GUI Stop:", JSON.stringify(observed));
       }
     }
-    if (existsSync(path.join(managed, ".runtime-current"))) {
+    if (!guiStopSucceeded && existsSync(path.join(managed, ".runtime-current"))) {
       const began = performance.now();
       try {
-        const result = spawnSync(path.join(activeRuntime(), "bin/alphagsm"), ["tf2-acceptance", "stop"], { env, timeout: 30000, stdio: "ignore" });
-        console.log("TF2 cleanup CLI Stop:", JSON.stringify({ elapsedMs: Math.round(performance.now() - began), exitCode: result.status, signal: result.signal, errorCode: result.error?.code ?? null }));
-      } catch { /* The observed terminal state below decides success. */ }
+        const result = spawnSync(path.join(activeRuntime(), "bin/alphagsm"), ["tf2-acceptance", "stop"], { env, timeout: cleanupStopTimeoutMs, encoding: "utf8", maxBuffer: 65536, stdio: ["ignore", "pipe", "pipe"] });
+        if (result.error) errors.push(result.error);
+        const observed = { route: "cli", elapsedMs: Math.round(performance.now() - began), exitCode: result.status,
+          signal: result.signal, errorCode: result.error?.code ?? null,
+          forceFallbackUsed: (result.stdout ?? "").split(/\r?\n/).includes("Killing Server") };
+        shutdownStopEvidence.push(observed);
+        console.log("TF2 cleanup CLI Stop:", JSON.stringify(observed));
+      } catch (error) { errors.push(error); }
     }
   }
   if (browser) { try { await browser.deleteSession(); } catch {} }
@@ -421,7 +439,7 @@ await withVerifiedCleanup({ run: async () => {
     throw error;
   }
 }, cleanup, report: (evidence) => {
-  const verified = { ...evidence, shutdownVerified: true, sdkPreservationVerified: true };
+  const verified = { ...evidence, shutdownVerified: true, sdkPreservationVerified: true, shutdownStopEvidence };
   if (process.env.ALPHAGSM_TF2_EVIDENCE) writeFileSync(process.env.ALPHAGSM_TF2_EVIDENCE, `${JSON.stringify(verified, null, 2)}\n`);
   console.log(JSON.stringify(verified));
 } });
