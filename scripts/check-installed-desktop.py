@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 BUNDLES = HERE.parent / "src-tauri/target/release/bundle"
@@ -68,7 +69,14 @@ def install_windows(artifact, kind, root):
         run(subprocess.list2cmdline([str(artifact), "/S"]) + f" /D={destination}", timeout=300)
         uninstall = subprocess.list2cmdline([str(destination / "uninstall.exe"), "/S"]) + f" _?={destination}"
     try:
-        yield destination / "alphagsm-desktop.exe"
+        if kind == "msi":
+            powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            location = run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-File", HERE / "locate-installed-msi.ps1", "-Artifact", artifact],
+                           stdout=subprocess.PIPE, encoding="utf-8")
+            yield Path(location.stdout.strip())
+        else:
+            yield destination / "alphagsm-desktop.exe"
     finally:
         run(uninstall, timeout=300)
 
@@ -113,7 +121,7 @@ def launch(binary, kind, target, root):
            "ALPHAGSM_USERCONFIG_LOCATION": str(home / "user.conf")}
     if kind == "dmg":
         arch = "arm64" if target == "macos-aarch64" else "x86_64"
-        run(["lipo", "-verify_arch", arch, binary])
+        run(["lipo", binary, "-verify_arch", arch])
         observer = root / "observe-window"
         run(["xcrun", "swiftc", HERE / "observe-installed-macos.swift", "-o", observer], timeout=180)
         env["CFFIXED_USER_HOME"] = str(home)
@@ -153,6 +161,18 @@ def launch(binary, kind, target, root):
                     app.wait(timeout=10)
 
 
+def cleanup_temporary(temporary):
+    # ARM Windows can briefly hold the NSIS uninstaller image after exit.
+    for attempt in range(31):
+        try:
+            temporary.cleanup()
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 30:
+                raise
+            time.sleep(0.5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=("macos-aarch64", "macos-x86_64", "windows-x86_64", "windows-aarch64"))
@@ -170,13 +190,16 @@ def main():
         if not artifact.match(PATTERNS[args.format]):
             raise ValueError(f"Unexpected {args.format} file: {artifact.name}")
         receipt.update(artifact=artifact.name, sha256=digest(artifact))
-        with tempfile.TemporaryDirectory(prefix="alphagsm-release-", dir=os.environ["RUNNER_TEMP"]) as directory:
-            root = Path(directory)
+        temporary = tempfile.TemporaryDirectory(prefix="alphagsm-release-", dir=os.environ["RUNNER_TEMP"])
+        try:
+            root = Path(temporary.name)
             installation = (install_macos(artifact, root) if args.format == "dmg"
                             else install_windows(artifact, args.format, root))
             with installation as binary:
                 receipt.update(installedBinary=str(binary), installedSha256=digest(binary))
                 receipt["window"] = launch(binary, args.format, args.target, root)
+        finally:
+            cleanup_temporary(temporary)
         receipt["passed"] = True
     except Exception as exc:
         receipt["error"] = str(exc)

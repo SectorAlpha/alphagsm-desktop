@@ -26,8 +26,12 @@ if [[ ${1:-} == --container ]]; then
     *) echo "Unsupported installed package: $format" >&2; exit 2 ;;
   esac
   useradd --create-home launchcheck
-  runuser -u launchcheck -- dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' \
-    python3 /probe/linux_release_gui.py "$format" "$archive" "$target" /home/launchcheck/evidence
+  if ! runuser -u launchcheck -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \
+    python3 /probe/linux_release_gui.py "$format" "$archive" "$target" /home/launchcheck/evidence; then
+    failed="/home/launchcheck/evidence/$format.failed.png"
+    if [[ -f $failed ]]; then cp "$failed" /evidence/; fi
+    exit 1
+  fi
   cp /home/launchcheck/evidence/"$format".{json,png} /evidence/
   exit
 fi
@@ -58,7 +62,7 @@ for format in deb rpm appimage; do
   }
   if [[ $format == appimage ]]; then
     chmod u+x "$archive"
-    dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' \
+    xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \
       python3 "$probe/linux_release_gui.py" "$format" "$archive" "$target" "$evidence"
   else
     package_path="/package/${archive##*/}"

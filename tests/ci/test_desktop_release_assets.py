@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -73,6 +74,25 @@ class DesktopReleaseTests(unittest.TestCase):
         asset.write_bytes(b"not the tested download")
         with self.assertRaisesRegex(ValueError, "checksum"):
             release.assemble(self.version, self.packages, self.downloads)
+
+    def test_existing_lightweight_and_annotated_tags_must_point_to_the_tested_commit(self):
+        repo = self.root / "tags"
+        subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), "-c", "user.name=Release Test",
+                                            "-c", "user.email=release@example.invalid", *args],
+                                           text=True).strip()
+        git("commit", "--allow-empty", "-m", "first")
+        tested = git("rev-parse", "HEAD")
+        git("tag", "v1.0.0")
+        git("tag", "-a", "v2.0.0", "-m", "annotated")
+        git("commit", "--allow-empty", "-m", "other build")
+        other = git("rev-parse", "HEAD")
+        for tag in ("v1.0.0", "v2.0.0"):
+            release.verify_release_tag(str(repo), tag, tested)
+            with self.assertRaisesRegex(ValueError, "different commit"):
+                release.verify_release_tag(str(repo), tag, other)
+        release.verify_release_tag(str(repo), "v3.0.0", other)
 
     def test_release_tag_matches_the_version_inside_installers(self):
         self.assertEqual(release.runtime_tag("0.1.0", "refs/heads/main", "", True, "a"*40), "v0.1.0")

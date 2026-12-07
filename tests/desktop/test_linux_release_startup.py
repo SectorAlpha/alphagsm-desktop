@@ -10,7 +10,7 @@ class ReleaseStartupTest(unittest.TestCase):
     def test_heading_alone_does_not_prove_the_embedded_desktop(self):
         self.assertFalse(library_visible("AlphaGSM Ops Server Library"))
         self.assertFalse(library_visible("Server Library Connect to a server manager"))
-        self.assertTrue(library_visible("SERVER LIBRARY\nDownload a game server\nConnect machine"))
+        self.assertTrue(library_visible("SERVER LIBRARY\nYour servers\nDesktop\nLocal active"))
 
     def test_only_a_mount_error_allows_the_appimage_fallback(self):
         self.assertTrue(fuse_unavailable("Cannot mount AppImage, please check your FUSE setup."))

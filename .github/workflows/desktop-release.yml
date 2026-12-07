@@ -419,6 +419,13 @@ jobs:
     concurrency:
       group: desktop-publish-${{ needs.select-targets.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the release tag points to the tested commit if it exists
+        env:
+          TAG: ${{ needs.select-targets.outputs.tag }}
+        run: python3 scripts/desktop-release-assets.py verify-release-tag
       - uses: actions/download-artifact@v4
         with:
           name: verified-desktop-release

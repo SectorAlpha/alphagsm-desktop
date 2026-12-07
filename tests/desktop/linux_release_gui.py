@@ -15,7 +15,7 @@ from pathlib import Path
 
 def library_visible(text):
     words = " ".join(re.findall(r"[a-z]+", text.lower()))
-    return "server library" in words and "connect machine" in words
+    return "server library" in words and "desktop" in words.split() and "local active" in words
 
 
 def fuse_unavailable(text):
@@ -60,6 +60,7 @@ def capture_window(proc, args, scratch, screenshot):
         ocr = subprocess.run(["tesseract", str(shot), "stdout", "-l", "eng", "--psm", "11"],
                              text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              check=True, timeout=15)
+        (scratch / "window.txt").write_text(ocr.stdout, encoding="utf-8")
         if library_visible(ocr.stdout):
             shutil.copyfile(shot, screenshot)
             if args.format == "appimage":
@@ -80,8 +81,13 @@ def launch(command, args, scratch, env, screenshot):
                 if proof:
                     return proof, ""
                 time.sleep(1)
+            shot = scratch / "window.png"
+            if shot.exists():
+                shutil.copyfile(shot, screenshot.with_suffix(".failed.png"))
+            recognized = scratch / "window.txt"
+            visible = recognized.read_text()[:500] if recognized.exists() else "No owned window found"
             log.seek(0)
-            detail = log.read()[-3000:]
+            detail = log.read()[-3000:] + "\nWindow text: " + visible
             return None, f"Process exit {proc.poll()}. {detail}"
         finally:
             # Includes the AppImage launcher, its desktop child and WebKit helpers.
@@ -120,7 +126,8 @@ def main():
         for key in tuple(env):
             if key.startswith(("ALPHAGSM_", "APPIMAGE_", "XDG_")) or key in ("APPIMAGE", "APPDIR"):
                 del env[key]
-        env.update(HOME=str(scratch), XDG_RUNTIME_DIR=str(scratch), GDK_BACKEND="x11", LANG="C.UTF-8")
+        env.update(HOME=str(scratch), XDG_RUNTIME_DIR=str(scratch), GDK_BACKEND="x11",
+                   WEBKIT_DISABLE_DMABUF_RENDERER="1", LANG="C.UTF-8")
         proof, failure = launch([str(exe)], args, scratch, env, screenshot)
         mode = "direct"
         if appimage and not proof and fuse_unavailable(failure):
@@ -133,7 +140,7 @@ def main():
             mode = "direct-runtime-extraction"
         report = dict(target=args.target, format=args.format, sha256=digest, passed=True,
                       installer=args.package.name, windowTitle="AlphaGSM Ops",
-                      visibleText=["Server Library", "Connect machine"], launchMode=mode,
+                      visibleText=["Server Library", "Desktop", "Local active"], launchMode=mode,
                       filesystem=proof, screenshot=screenshot.name)
         output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(report), flush=True)

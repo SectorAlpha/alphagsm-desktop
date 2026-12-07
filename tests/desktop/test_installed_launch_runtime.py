@@ -2,6 +2,7 @@
 import importlib.util
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/check-installed-desktop.py"
@@ -38,6 +39,46 @@ class InstalledLaunchTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 self.module.check_target(target, kind, system, machine)
+
+    def test_apple_lipo_takes_the_binary_before_the_variadic_architecture_list(self):
+        binary = self.root / "AlphaGSM Ops.app" / "Contents/MacOS/alphagsm-desktop"
+        for target, architecture in (("macos-x86_64", "x86_64"), ("macos-aarch64", "arm64")):
+            with self.subTest(target=target), mock.patch.object(self.module, "run") as run:
+                # Stop at lipo; reaching its invocation does not need a macOS GUI.
+                run.side_effect = OSError("lipo invoked")
+                directory = self.root / architecture
+                directory.mkdir()
+                with self.assertRaisesRegex(OSError, "lipo invoked"):
+                    self.module.launch(binary, "dmg", target, directory)
+                run.assert_called_once_with(["lipo", binary, "-verify_arch", architecture])
+
+    def test_msi_launch_uses_the_owning_product_component_even_when_installdir_changes(self):
+        artifact = self.root / "AlphaGSM Ops.msi"
+        registered = self.root / "Windows Installer path" / "alphagsm-desktop.exe"
+        with mock.patch.dict("os.environ", {"SystemRoot": str(self.root)}), mock.patch.object(self.module, "run") as run:
+            run.return_value.stdout = str(registered) + "\n"
+            with self.module.install_windows(artifact, "msi", self.root) as binary:
+                self.assertEqual(binary, registered)
+            self.assertIn(artifact, run.call_args_list[1].args[0])
+            self.assertEqual(run.call_args_list[-1].args[0][1:3], ["/x", artifact])
+
+    def test_retries_owned_directory_cleanup_only_for_transient_windows_locks(self):
+        temp = mock.Mock()
+        locked = PermissionError("uninstaller still mapped")
+        locked.winerror = 32
+        temp.cleanup.side_effect = [locked, None]
+        with mock.patch("time.sleep"):
+            self.module.cleanup_temporary(temp)
+        self.assertEqual(temp.cleanup.call_count, 2)
+        temp.cleanup.side_effect = locked
+        with mock.patch("time.sleep"), self.assertRaises(PermissionError):
+            self.module.cleanup_temporary(temp)
+        self.assertLess(temp.cleanup.call_count, 40)
+        temp.reset_mock()
+        temp.cleanup.side_effect = PermissionError("permanent denial")
+        with self.assertRaises(PermissionError):
+            self.module.cleanup_temporary(temp)
+        self.assertEqual(temp.cleanup.call_count, 1)
 
     def test_keeps_receipt_bound_to_the_observed_pid_file_and_rendered_content(self):
         binary = self.root / "installed-app"
