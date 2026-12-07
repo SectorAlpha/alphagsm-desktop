@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#050802"/>
+      <stop offset="50%" style="stop-color:#0a1204"/>
+      <stop offset="100%" style="stop-color:#050802"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Dense forest dark silhouette -->
+  <polygon points="0,500 0,140 50,180 90,130 140,165 195,115 240,152 295,108 345,148 395,108 445,150 490,112 540,150 575,120 600,148 625,120 660,148 705,112 750,150 800,108 845,152 900,115 950,155 995,112 1040,148 1090,115 1140,148 1200,120 1200,500" fill="#060e03" opacity="0.97"/>
+  <!-- Mid-tree layer -->
+  <polygon points="0,500 0,220 100,205 200,225 300,208 400,225 500,208 600,228 700,210 800,228 900,210 1000,228 1100,210 1200,224 1200,500" fill="#04090201" opacity="0.9"/>
+  <!-- Cave/bunker entrance -->
+  <ellipse cx="600" cy="350" rx="90" ry="60" fill="#020602" opacity="0.9"/>
+  <ellipse cx="600" cy="345" rx="70" ry="45" fill="#010401" opacity="0.95"/>
+  <!-- Totem/tribal post -->
+  <rect x="594" y="200" width="12" height="150" fill="#0f1a07" opacity="0.7"/>
+  <rect x="580" y="240" width="40" height="8" fill="#0f1a07" opacity="0.6"/>
+  <rect x="584" y="265" width="32" height="7" fill="#0f1a07" opacity="0.55"/>
+  <!-- Eyes glowing from forest -->
+  <circle cx="200" cy="280" r="3" fill="#88ff44" opacity="0.45" filter="url(#glow)"/>
+  <circle cx="215" cy="280" r="3" fill="#88ff44" opacity="0.45" filter="url(#glow)"/>
+  <circle cx="950" cy="290" r="3" fill="#88ff44" opacity="0.4" filter="url(#glow)"/>
+  <circle cx="965" cy="290" r="3" fill="#88ff44" opacity="0.4" filter="url(#glow)"/>
+  <!-- Hex skull/glyph -->
+  <polygon points="575,155 615,133 655,155 655,199 615,221 575,199" fill="none" stroke="#88ff44" stroke-width="1.5" opacity="0.4" filter="url(#glow)"/>
+  <!-- Ground mist -->
+  <ellipse cx="600" cy="430" rx="550" ry="45" fill="#060e03" opacity="0.45"/>
+</svg>

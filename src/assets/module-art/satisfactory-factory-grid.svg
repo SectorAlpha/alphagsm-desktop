@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#060a0f"/>
+      <stop offset="100%" style="stop-color:#0d1520"/>
+    </linearGradient>
+    <linearGradient id="belt" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#1a5080;stop-opacity:0"/>
+      <stop offset="40%" style="stop-color:#37d1c1;stop-opacity:0.22"/>
+      <stop offset="60%" style="stop-color:#37d1c1;stop-opacity:0.22"/>
+      <stop offset="100%" style="stop-color:#1a5080;stop-opacity:0"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Conveyor belt -->
+  <rect x="0" y="230" width="1200" height="40" fill="url(#belt)"/>
+  <line x1="0" y1="243" x2="1200" y2="243" stroke="#37d1c1" stroke-width="1" opacity="0.25"/>
+  <line x1="0" y1="257" x2="1200" y2="257" stroke="#37d1c1" stroke-width="1" opacity="0.25"/>
+  <!-- Conveyor tick marks -->
+  <line x1="100" y1="230" x2="100" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="200" y1="230" x2="200" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="300" y1="230" x2="300" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="400" y1="230" x2="400" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="500" y1="230" x2="500" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="600" y1="230" x2="600" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="700" y1="230" x2="700" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="800" y1="230" x2="800" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="900" y1="230" x2="900" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="1000" y1="230" x2="1000" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <line x1="1100" y1="230" x2="1100" y2="270" stroke="#37d1c1" stroke-width="1" opacity="0.2"/>
+  <!-- Factory modules (assemblers) -->
+  <rect x="150" y="150" width="90" height="80" fill="#0a2a3a" stroke="#37d1c1" stroke-width="1" opacity="0.7"/>
+  <rect x="165" y="165" width="60" height="50" fill="#0d3a50" opacity="0.6"/>
+  <rect x="400" y="130" width="110" height="100" fill="#0a2a3a" stroke="#37d1c1" stroke-width="1" opacity="0.65"/>
+  <rect x="418" y="148" width="74" height="64" fill="#0d3a50" opacity="0.55"/>
+  <rect x="700" y="155" width="95" height="75" fill="#0a2a3a" stroke="#37d1c1" stroke-width="1" opacity="0.7"/>
+  <rect x="715" y="168" width="65" height="49" fill="#0d3a50" opacity="0.6"/>
+  <rect x="950" y="140" width="100" height="90" fill="#0a2a3a" stroke="#37d1c1" stroke-width="1" opacity="0.65"/>
+  <!-- Pipe network -->
+  <line x1="240" y1="190" x2="400" y2="190" stroke="#1a6080" stroke-width="4" opacity="0.5"/>
+  <line x1="510" y1="190" x2="700" y2="190" stroke="#1a6080" stroke-width="4" opacity="0.5"/>
+  <line x1="795" y1="190" x2="950" y2="190" stroke="#1a6080" stroke-width="4" opacity="0.5"/>
+  <!-- Signal indicator hex -->
+  <polygon points="575,310 615,288 655,310 655,354 615,376 575,354" fill="none" stroke="#37d1c1" stroke-width="2" opacity="0.55" filter="url(#glow)"/>
+  <!-- Ground plate -->
+  <polygon points="0,400 1200,380 1200,500 0,500" fill="#050e18" opacity="0.97"/>
+  <line x1="0" y1="385" x2="1200" y2="365" stroke="#1a4060" stroke-width="1" opacity="0.25"/>
+</svg>

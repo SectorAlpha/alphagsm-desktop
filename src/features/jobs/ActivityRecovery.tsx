@@ -1,0 +1,115 @@
+import { setupLocalServerStreaming } from "../setup/setupApi";
+import { inspectLocalServerInstallation, type LocalServerInstallationReport } from "../setup/installationApi";
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { listSshNodeServers, setupSshServerStreaming } from "../nodes/sshNodes";
+import { serverHref, serverIdentity } from "../servers/serverTargets";
+import { loadServerDisplayNames, saveServerDisplayName } from "../servers/serverNames";
+import { GameSetupRequirements } from "../servers/GameSetupRequirements";
+import type { GameSetupValues } from "../setup/gameRequirementsApi";
+import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
+import { type JobRecord, type JobTarget } from "./jobStore";
+import { streamingJobRegistry } from "./streamingJobRegistry";
+import { useJobStream } from "./useJobStream";
+
+type Registration = "unchecked" | "checking" | "registered" | "missing" | "error";
+
+export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; target: JobTarget; serverId: string }) {
+  const [registration, setRegistration] = useState<Registration>("unchecked");
+  const [installation, setInstallation] = useState<LocalServerInstallationReport | null>(null);
+  const [error, setError] = useState("");
+  const [accepted, setAccepted] = useState(false);
+  const [setupValues, setSetupValues] = useState<GameSetupValues>({});
+  const [requirementsReady, setRequirementsReady] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryPending = useRef(false);
+  const moduleId = installation?.moduleId ?? job.install?.moduleId;
+  const needsAgreement = target.transport === "local" && ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"].includes(moduleId ?? "");
+  const { startJob } = useJobStream();
+
+  async function check() {
+    setRegistration("checking");
+    setInstallation(null);
+    setAccepted(false);
+    setRequirementsReady(false);
+    setSetupValues({});
+    setError("");
+    try {
+      if (target.transport === "local") {
+        const report = await inspectLocalServerInstallation(serverId, job.id, job.startedAt);
+        const savedName = job.serverName?.trim();
+        // Recovery may follow an app exit that lost the create-page listener.
+        // Restore only the verified instance's missing preference.
+        if (report.registration === "registered" && report.serverId === serverId && job.serverId === serverId &&
+            job.target?.transport === "local" && (!job.install?.moduleId || report.moduleId === job.install.moduleId) &&
+            savedName && savedName !== serverId && !loadServerDisplayNames()[serverIdentity(target, serverId)]) {
+          saveServerDisplayName(target, serverId, savedName);
+        }
+        setInstallation(report);
+        setRegistration(report.registration === "registered" ? "registered" : report.registration === "missing" ? "missing" : "error");
+      } else {
+        const registered = (await listSshNodeServers(target.nodeId)).some((server) => server.nodeId === target.nodeId && server.serverId === serverId);
+        setRegistration(registered ? "registered" : "missing");
+      }
+    } catch (failure) {
+      setRegistration("error");
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+
+  async function retrySetup() {
+    if (retryPending.current || registration !== "registered" || (needsAgreement && !accepted) ||
+        (target.transport === "local" && (!installation || !requirementsReady || !moduleId || installation.operationStatus === "active" || installation.operationStatus === "unknown" || installation.payloadStatus === "installed"))) return;
+    const busy = streamingJobRegistry.getSnapshot().activeJobs.some((entry) =>
+      entry.serverId === serverId && (target.transport === "local"
+        ? entry.target?.transport === "local" : entry.target?.transport === "ssh" && entry.target.nodeId === target.nodeId),
+    );
+    if (busy) return;
+    const destination = target.transport === "local" ? "local" : `ssh:${target.nodeId}`;
+    const draft = readSetupDraft(destination);
+    retryPending.current = true;
+    setRetrying(true);
+    setError("");
+    try {
+      const operationId = await startJob("setup", serverId, job.serverName ?? serverId,
+        (id) => target.transport === "local" ? setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined)
+          : setupSshServerStreaming(id, target.nodeId, serverId), target,
+        moduleId ? { moduleId, runSetup: true } : job.install ? { ...job.install, runSetup: true } : undefined);
+      if (!operationId || draft?.instanceId !== serverId || draft.moduleId !== moduleId) return;
+      // Associate recovery with the new operation without replacing choices
+      // made for another instance or a newer operation during acceptance.
+      const current = readSetupDraft(destination);
+      if (current?.instanceId === serverId && current.moduleId === moduleId && current.operationId === draft.operationId) {
+        saveSetupDraft({ ...current, operationId, step: "download" });
+      }
+    } catch {
+      setError("Setup could not be started. Check installation and try again.");
+    } finally {
+      retryPending.current = false;
+      setRetrying(false);
+    }
+  }
+
+  const canRetry = registration === "registered" && (target.transport !== "local" || Boolean(installation &&
+    installation.operationStatus !== "active" && installation.operationStatus !== "unknown" && installation.payloadStatus !== "installed"));
+  const canOpen = installation?.registration === "registered" && installation.payloadStatus === "installed" && installation.operationStatus !== "active";
+
+  return (
+    <div className="activity-recovery">
+      {canRetry && target.transport === "local" && moduleId && <GameSetupRequirements moduleId={moduleId} enabled disabled={retrying} onChange={setSetupValues} onReady={setRequirementsReady} />}
+      {canRetry && needsAgreement && <label><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+        I have read and accept the <a href="https://www.minecraft.net/eula" target="_blank" rel="noreferrer">Minecraft EULA</a>.</label>}
+      {canOpen && <Link className="activity-open" to={serverHref(target, serverId)}>{installation.runtimeStatus === "unknown" ? "Check connection" : "Open server"}</Link>}
+      {canRetry ? (
+        <button className="action-button" type="button" disabled={retrying || (needsAgreement && !accepted) || (target.transport === "local" && (!requirementsReady || !moduleId))} onClick={() => void retrySetup()}>{retrying ? "Starting setup…" : "Retry setup"}</button>
+      ) : (
+        <button className="action-button action-button-secondary" type="button" disabled={registration === "checking"} onClick={() => void check()}>
+          {registration === "unchecked" ? target.transport === "local" ? "Check installation" : "Check registration" : registration === "checking" ? "Checking…" : "Check again"}
+        </button>
+      )}
+      {installation && <span role="status">{installation.message}</span>}
+      {!installation && registration === "missing" && <span role="status">Registration was not found on this machine.</span>}
+      {error && <span role="alert">{error}</span>}
+    </div>
+  );
+}

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-process-input-encoding-hook-v1",
+  "path": "src/server/runtime.py",
+  "reason": "Read an optional per-game process input encoding hook and forward only nondefault values, preserving existing process launch call shapes and Docker behavior.",
+  "find": "        screen.start_screen(server.name, command, cwd=cwd)\n",
+  "replace": "        launch_options = {}\n        input_encoding_getter = getattr(server.module, \"get_process_input_encoding\", None)\n        if input_encoding_getter is not None:\n            input_encoding = input_encoding_getter(server)\n            if input_encoding != \"utf-8\":\n                launch_options[\"input_encoding\"] = input_encoding\n        screen.start_screen(server.name, command, cwd=cwd, **launch_options)\n"
+}

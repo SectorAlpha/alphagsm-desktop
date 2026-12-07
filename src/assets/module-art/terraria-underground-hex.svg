@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#050210"/>
+      <stop offset="50%" style="stop-color:#0a0520"/>
+      <stop offset="100%" style="stop-color:#060316"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Glowing ground tiles (2D Terraria feel, blocky layers) -->
+  <!-- Sky gradient -->
+  <rect x="0" y="0" width="1200" height="220" fill="#0a0525" opacity="0.6"/>
+  <!-- Underground gradient -->
+  <rect x="0" y="220" width="1200" height="280" fill="#050210" opacity="0.7"/>
+  <!-- Dirt/stone layer blocks -->
+  <rect x="0" y="220" width="1200" height="30" fill="#1a0f05" opacity="0.8"/>
+  <rect x="0" y="250" width="1200" height="40" fill="#150c04" opacity="0.85"/>
+  <rect x="0" y="290" width="1200" height="50" fill="#0f0802" opacity="0.9"/>
+  <!-- World surface terrain (blocky) -->
+  <rect x="0" y="210" width="80" height="20" fill="#2a1a08" opacity="0.85"/>
+  <rect x="80" y="200" width="60" height="30" fill="#2a1a08" opacity="0.85"/>
+  <rect x="140" y="215" width="100" height="15" fill="#2a1a08" opacity="0.85"/>
+  <rect x="360" y="205" width="80" height="25" fill="#2a1a08" opacity="0.85"/>
+  <rect x="600" y="200" width="60" height="30" fill="#2a1a08" opacity="0.85"/>
+  <rect x="800" y="208" width="100" height="22" fill="#2a1a08" opacity="0.85"/>
+  <rect x="1050" y="200" width="150" height="30" fill="#2a1a08" opacity="0.85"/>
+  <!-- Floating islands / blocks -->
+  <rect x="100" y="100" width="60" height="16" fill="#1a3020" opacity="0.55"/>
+  <rect x="500" y="80" width="80" height="16" fill="#1a3020" opacity="0.5"/>
+  <rect x="850" y="110" width="70" height="16" fill="#1a3020" opacity="0.55"/>
+  <!-- Ore glints in underground -->
+  <rect x="180" y="310" width="8" height="8" fill="#5a9aff" opacity="0.6" filter="url(#glow)"/>
+  <rect x="430" y="330" width="8" height="8" fill="#5a9aff" opacity="0.5" filter="url(#glow)"/>
+  <rect x="700" y="345" width="8" height="8" fill="#aa55ff" opacity="0.55" filter="url(#glow)"/>
+  <rect x="950" y="315" width="8" height="8" fill="#55ff99" opacity="0.5" filter="url(#glow)"/>
+  <!-- Character silhouette -->
+  <rect x="590" y="170" width="12" height="30" fill="#4a3a2a" opacity="0.65"/>
+  <circle cx="596" cy="164" r="8" fill="#4a3a2a" opacity="0.65"/>
+  <!-- Hex portal -->
+  <polygon points="575,350 615,328 655,350 655,394 615,416 575,394" fill="none" stroke="#aa55ff" stroke-width="2" opacity="0.5" filter="url(#glow)"/>
+  <!-- Moon -->
+  <circle cx="1050" cy="70" r="30" fill="#1a1030" opacity="0.7" stroke="#3a2a60" stroke-width="1"/>
+</svg>

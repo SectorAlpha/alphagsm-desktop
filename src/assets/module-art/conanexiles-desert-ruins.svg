@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#0a0804"/>
+      <stop offset="50%" style="stop-color:#1a1205"/>
+      <stop offset="100%" style="stop-color:#0e0c04"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Desert heat shimmer -->
+  <ellipse cx="600" cy="220" rx="700" ry="80" fill="#3a2000" opacity="0.12"/>
+  <!-- Sun disc -->
+  <circle cx="600" cy="80" r="60" fill="#cc7700" opacity="0.3" filter="url(#glow)"/>
+  <circle cx="600" cy="80" r="45" fill="#ffaa00" opacity="0.2" filter="url(#glow)"/>
+  <!-- Rock formations -->
+  <polygon points="0,500 0,300 80,250 140,290 200,220 270,265 320,200 380,250 420,240 450,280 500,500" fill="#1a1000" opacity="0.95"/>
+  <polygon points="700,500 750,280 800,260 860,300 920,240 980,270 1040,230 1100,265 1160,280 1200,260 1200,500" fill="#1a1000" opacity="0.95"/>
+  <!-- Sand dune midground -->
+  <polygon points="0,500 0,380 200,350 400,365 600,345 800,358 1000,342 1200,352 1200,500" fill="#12100a" opacity="0.97"/>
+  <!-- Ruins arch -->
+  <rect x="530" y="200" width="20" height="150" fill="#241a08" opacity="0.85"/>
+  <rect x="650" y="200" width="20" height="150" fill="#241a08" opacity="0.85"/>
+  <path d="M530,200 Q600,140 670,200" fill="none" stroke="#241a08" stroke-width="22" opacity="0.85"/>
+  <path d="M535,200 Q600,148 665,200" fill="none" stroke="#1a1206" stroke-width="12" opacity="0.7"/>
+  <!-- Hex sigil -->
+  <polygon points="575,310 615,288 655,310 655,354 615,376 575,354" fill="none" stroke="#cc7700" stroke-width="2" opacity="0.5" filter="url(#glow)"/>
+  <!-- Angular light shafts -->
+  <polygon points="560,0 640,0 680,220 520,220" fill="#ffaa00" opacity="0.03"/>
+  <!-- Heat haze lines -->
+  <line x1="0" y1="300" x2="1200" y2="300" stroke="#cc7700" stroke-width="0.5" opacity="0.1"/>
+  <line x1="0" y1="310" x2="1200" y2="313" stroke="#cc7700" stroke-width="0.5" opacity="0.08"/>
+</svg>
