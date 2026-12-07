@@ -2,6 +2,7 @@
 """Install a release distributable on a disposable native runner and observe its GUI."""
 import argparse
 from contextlib import contextmanager
+import ctypes
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from uuid import UUID
 
 HERE = Path(__file__).resolve().parent
 BUNDLES = HERE.parent / "src-tauri/target/release/bundle"
@@ -57,6 +59,26 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def msi_component_path(codes):
+    # Bind the actual Win32 signature. COM's indexed ComponentPath property
+    # can reject PowerShell-wrapped GUID strings with DISP_E_TYPEMISMATCH.
+    get_path = ctypes.WinDLL("msi").MsiGetComponentPathW
+    get_path.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_wchar),
+                         ctypes.POINTER(ctypes.c_uint32)]
+    get_path.restype = ctypes.c_int
+    product = "{" + str(UUID(codes["product"])).upper() + "}"
+    component = "{" + str(UUID(codes["component"])).upper() + "}"
+    path = ctypes.create_unicode_buffer(32768)
+    size = ctypes.c_uint32(len(path))
+    state = get_path(product, component, path, ctypes.byref(size))
+    if state != 3:  # INSTALLSTATE_LOCAL
+        raise ValueError(f"MSI component {component} for product {product} returned install state {state}")
+    binary = Path(path.value)
+    if not binary.is_absolute() or binary.name.lower() != "alphagsm-desktop.exe" or not binary.is_file():
+        raise ValueError(f"Windows Installer returned an invalid executable for {product}: {binary}")
+    return binary
+
+
 @contextmanager
 def install_windows(artifact, kind, root):
     destination = root / "installed"
@@ -74,7 +96,7 @@ def install_windows(artifact, kind, root):
             location = run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                             "-File", HERE / "locate-installed-msi.ps1", "-Artifact", artifact],
                            stdout=subprocess.PIPE, encoding="utf-8")
-            yield Path(location.stdout.strip())
+            yield msi_component_path(json.loads(location.stdout))
         else:
             yield destination / "alphagsm-desktop.exe"
     finally:

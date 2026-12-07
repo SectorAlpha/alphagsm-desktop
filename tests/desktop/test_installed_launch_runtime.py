@@ -1,5 +1,7 @@
 """Release receipts bind installed launches to exactly one native artifact."""
+import ctypes
 import importlib.util
+import json
 import tempfile
 import unittest
 from unittest import mock
@@ -55,12 +57,37 @@ class InstalledLaunchTests(unittest.TestCase):
     def test_msi_launch_uses_the_owning_product_component_even_when_installdir_changes(self):
         artifact = self.root / "AlphaGSM Ops.msi"
         registered = self.root / "Windows Installer path" / "alphagsm-desktop.exe"
-        with mock.patch.dict("os.environ", {"SystemRoot": str(self.root)}), mock.patch.object(self.module, "run") as run:
-            run.return_value.stdout = str(registered) + "\n"
+        registered.parent.mkdir()
+        registered.touch()
+        codes = {"product": "{89B67527-CAB8-4AD0-9CC1-C2B6217D9BFF}",
+                 "component": "{76ABB9EC-D037-5062-A8E6-F052BAEC1086}"}
+        def locate(product, component, buffer, capacity):
+            self.assertEqual((product, component), (codes["product"], codes["component"]))
+            self.assertGreater(ctypes.cast(capacity, ctypes.POINTER(ctypes.c_uint32))[0], len(str(registered)))
+            buffer.value = str(registered)
+            return 3  # INSTALLSTATE_LOCAL
+        api = mock.Mock()
+        api.MsiGetComponentPathW.side_effect = locate
+        with (mock.patch.dict("os.environ", {"SystemRoot": str(self.root)}),
+              mock.patch.object(self.module, "run") as run,
+              mock.patch.object(ctypes, "WinDLL", return_value=api, create=True)):
+            run.return_value.stdout = json.dumps(codes)
             with self.module.install_windows(artifact, "msi", self.root) as binary:
                 self.assertEqual(binary, registered)
             self.assertIn(artifact, run.call_args_list[1].args[0])
             self.assertEqual(run.call_args_list[-1].args[0][1:3], ["/x", artifact])
+            for state in (-1, 1, 2, 4):
+                api.MsiGetComponentPathW.side_effect = None
+                api.MsiGetComponentPathW.return_value = state
+                with self.subTest(state=state), self.assertRaisesRegex(ValueError, "state"):
+                    with self.module.install_windows(artifact, "msi", self.root):
+                        self.fail("An absent or non-local MSI component was accepted")
+                self.assertEqual(run.call_args_list[-1].args[0][1:3], ["/x", artifact])
+            api.MsiGetComponentPathW.side_effect = locate
+            registered.unlink()
+            with self.assertRaisesRegex(ValueError, "executable"):
+                with self.module.install_windows(artifact, "msi", self.root):
+                    self.fail("An unregistered file was accepted")
 
     def test_retries_owned_directory_cleanup_only_for_transient_windows_locks(self):
         temp = mock.Mock()
