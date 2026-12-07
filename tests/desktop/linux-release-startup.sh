@@ -7,7 +7,18 @@ if [[ ${1:-} == --display ]]; then
   # D-Bus activation inherits its environment at startup. A new bus with the
   # workstation runtime dir can still find that desktop's existing keyring.
   session=$(mktemp -d)
-  trap 'rm -rf -- "$session"' EXIT
+  cleanup_session() {
+    # The document portal can release its FUSE mount after D-Bus has exited.
+    for attempt in {1..20}; do
+      if ! mountpoint -q -- "$session/runtime/doc" && rm -rf --one-file-system -- "$session"; then
+        return 0
+      fi
+      sleep 0.25
+    done
+    echo "Could not remove the private desktop session at $session" >&2
+    return 1
+  }
+  trap cleanup_session EXIT
   mkdir -m 700 "$session/home" "$session/runtime"
   HOME="$session/home" XDG_RUNTIME_DIR="$session/runtime" \
     xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \

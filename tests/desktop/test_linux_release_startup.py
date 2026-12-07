@@ -66,3 +66,27 @@ class ReleaseStartupTest(unittest.TestCase):
             self.assertEqual(result["XDG_CURRENT_DESKTOP"], env["XDG_CURRENT_DESKTOP"])
             self.assertIn("dbus-run-session", result["argv"])
             self.assertFalse(Path(result["HOME"]).exists())
+
+    def test_cleanup_waits_for_document_portal_to_unmount(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Replay a portal that stays mounted for the first cleanup check.
+            commands = {
+                "xvfb-run": 'mkdir "$XDG_RUNTIME_DIR/doc"\nprintf "%s" "$XDG_RUNTIME_DIR/doc" > "$PROBE/doc"\n',
+                "mountpoint": '[[ ${!#} == "$(cat "$PROBE/doc")" ]] || exit 2\n'
+                              'if [[ ! -e $PROBE/waited ]]; then touch "$PROBE/waited"; exit 0; fi\n'
+                              'touch "$PROBE/unmounted"\nexit 32\n',
+                "rm": '[[ -e $PROBE/unmounted && " $* " == *" --one-file-system "* ]] || exit 1\n'
+                      'exec /bin/rm "$@"\n',
+            }
+            for name, body in commands.items():
+                command = root / name
+                command.write_text("#!/usr/bin/env bash\n" + body)
+                command.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       PROBE=str(root), TMPDIR=str(root))
+            script = Path(__file__).with_name("linux-release-startup.sh")
+            result = subprocess.run(["bash", str(script), "--display", "appimage", "test.AppImage",
+                                     "linux-x86_64", "evidence"], env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(Path((root / "doc").read_text()).parent.parent.exists())
