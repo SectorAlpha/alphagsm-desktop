@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Exercise release files on their native CPU without installing anything on the host.
+set -euo pipefail
+
+if [[ ${1:-} == --container ]]; then
+  shift
+  format=$1 target=$2 archive=$3
+  binary=/usr/bin/alphagsm-desktop
+  case "$format" in
+    deb)
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends python3 xvfb xauth xdotool imagemagick \
+        tesseract-ocr tesseract-ocr-eng dbus-daemon fonts-dejavu-core passwd util-linux "$archive"
+      package=$(dpkg-deb -f "$archive" Package)
+      [[ $(dpkg-deb -f "$archive" Architecture) == "$(dpkg --print-architecture)" ]]
+      [[ $(dpkg-deb -f "$archive" Version) == "$(dpkg-query -W -f='${Version}' "$package")" ]]
+      dpkg-query -L "$package" | grep -Fx "$binary"
+      ;;
+    rpm)
+      dnf -y install python3 xorg-x11-server-Xvfb xorg-x11-xauth xdotool ImageMagick \
+        tesseract tesseract-langpack-eng dbus-daemon dejavu-sans-fonts shadow-utils util-linux "$archive"
+      [[ $(rpm -qp --queryformat '%{ARCH}' "$archive") == "$(uname -m)" ]]
+      [[ $(rpm -qf --queryformat '%{NEVRA}' "$binary") == "$(rpm -qp --queryformat '%{NEVRA}' "$archive")" ]]
+      ;;
+    *) echo "Unsupported installed package: $format" >&2; exit 2 ;;
+  esac
+  useradd --create-home launchcheck
+  runuser -u launchcheck -- dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' \
+    python3 /probe/linux_release_gui.py "$format" "$archive" "$target" /home/launchcheck/evidence
+  cp /home/launchcheck/evidence/"$format".{json,png} /evidence/
+  exit
+fi
+
+if (( $# != 3 )); then
+  echo "Usage: $0 BUNDLE_DIR linux-{x86_64,aarch64} EVIDENCE_DIR" >&2
+  exit 2
+fi
+bundle=$(realpath "$1")
+target=$2
+[[ $target == "linux-$(uname -m)" ]] || { echo "Expected a native runner for $target" >&2; exit 2; }
+mkdir -p "$3"
+evidence=$(realpath "$3")
+probe=$(cd "$(dirname "$0")" && pwd)
+shopt -s nullglob
+for format in deb rpm appimage; do
+  case "$format" in
+    deb) packages=("$bundle"/deb/*.deb); image=ubuntu:24.04 ;;
+    rpm) packages=("$bundle"/rpm/*.rpm); image=fedora:44 ;;
+    appimage) packages=("$bundle"/appimage/*.AppImage) ;;
+  esac
+  if (( ${#packages[@]} != 1 )); then
+    echo "Expected exactly one $format release file, found ${#packages[@]}" >&2; exit 1
+  fi
+  archive=${packages[0]}
+  [[ ! -e "$evidence/$format.json" && ! -e "$evidence/$format.png" ]] || {
+    echo "Use fresh evidence paths for $format" >&2; exit 2
+  }
+  if [[ $format == appimage ]]; then
+    chmod u+x "$archive"
+    dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' \
+      python3 "$probe/linux_release_gui.py" "$format" "$archive" "$target" "$evidence"
+  else
+    package_path="/package/${archive##*/}"
+    docker run --rm --mount "type=bind,source=$archive,target=$package_path,readonly" \
+      --mount "type=bind,source=$probe,target=/probe,readonly" \
+      --mount "type=bind,source=$evidence,target=/evidence" \
+      "$image" bash /probe/linux-release-startup.sh --container "$format" "$target" "$package_path"
+  fi
+done

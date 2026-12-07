@@ -16,7 +16,7 @@ on:
       version:
         description: Runtime version label for this build.
         required: false
-        default: validation
+        default: ""
       publish_draft:
         description: Attach successful bundles to a draft release.
         type: boolean
@@ -47,6 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Check out CI configuration
         uses: actions/checkout@v4
@@ -59,6 +60,12 @@ jobs:
           INPUT_REAL_TF2: ${{ inputs.real_tf2 }}
           INPUT_PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: python3 -B scripts/ci-desktop-targets.py
+      - name: Resolve version and check release tag against installer metadata
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
+        run: python3 scripts/desktop-release-assets.py version
 
   build-desktop-bundles:
     needs: select-targets
@@ -66,11 +73,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Keep this ref synchronized with cliSource in runtime-pack-sources.v1.json.
       - name: Checkout pinned AlphaGSM runtime source
@@ -80,32 +87,6 @@ jobs:
           ref: 96655ed1f40632a1e95552fb4652336b63b82889
           path: AlphaGSM
           persist-credentials: false
-
-      - name: Resolve release tag
-        id: version
-        shell: bash
-        env:
-          REQUESTED_VERSION: ${{ inputs.version }}
-          VALIDATION_TARGET: ${{ inputs.validation_target }}
-          REAL_TF2: ${{ inputs.real_tf2 }}
-          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
-        run: |
-          version="$REQUESTED_VERSION"
-          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version="${GITHUB_REF_NAME}"
-          fi
-          if [ -z "$version" ]; then
-            version="validation-${GITHUB_SHA:0:12}"
-          fi
-          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
-            echo "Invalid runtime version label" >&2
-            exit 1
-          fi
-          case "$version" in
-            v*) tag="$version" ;;
-            *) tag="v$version" ;;
-          esac
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -133,7 +114,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-eng libfuse2t64 dbus-daemon
 
       - name: Install frontend dependencies
         run: npm ci
@@ -201,7 +182,7 @@ jobs:
         run: npm test -- --maxWorkers=1
 
       - name: Build and verify pinned private runtime
-        run: python scripts/build-runtime-pack.py --output runtime-pack --version "${{ steps.version.outputs.tag }}" --expected-target "${{ matrix.target }}"
+        run: python scripts/build-runtime-pack.py --output runtime-pack --version "${{ needs.select-targets.outputs.tag }}" --expected-target "${{ matrix.target }}"
 
       - name: Stage verified native resources
         env:
@@ -227,7 +208,9 @@ jobs:
 
       - name: Verify Linux packaged-application fixtures
         if: runner.os == 'Linux'
-        run: node --test tests/desktop/linux-package-fixture.test.mjs
+        run: |
+          node --test tests/desktop/linux-package-fixture.test.mjs
+          python -m unittest discover -s tests/desktop -p test_linux_release_startup.py
 
       - name: Test runtime installer with empty PATH and temporary profile
         env:
@@ -269,6 +252,24 @@ jobs:
         timeout-minutes: 6
         shell: pwsh
         run: ./scripts/prepare-windows-webview.ps1
+
+      - name: Launch both installed Windows packages and verify the rendered Library
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: |
+          python scripts/check-installed-desktop.py --target "${{ matrix.target }}" --format nsis --output installed-launch/nsis.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-installed-desktop.py --target "${{ matrix.target }}" --format msi --output installed-launch/msi.json
+
+      - name: Launch the application installed from the macOS disk image
+        if: runner.os == 'macOS'
+        timeout-minutes: 12
+        run: python scripts/check-installed-desktop.py --target "${{ matrix.target }}" --format dmg --output installed-launch/dmg.json
+
+      - name: Install Linux packages and launch their native desktop windows
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        run: bash tests/desktop/linux-release-startup.sh src-tauri/target/release/bundle "${{ matrix.target }}" installed-launch
 
       - name: Install and verify Windows distributable in disposable runner
         if: matrix.target == 'windows-x86_64'
@@ -326,14 +327,25 @@ jobs:
           bash scripts/prepare-tf2-ci.sh check
           xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:tf2
 
-      - name: Upload workflow artifact
+      - name: Stage the exact installers exercised on this runner
+        run: python scripts/desktop-release-assets.py stage "${{ matrix.target }}"
+
+      - name: Upload downloads for this OS and processor
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-installers-${{ matrix.target }}
+          path: release-installers/
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload runtime and native acceptance evidence
         # The opt-in game run above contributes only its evidence, never the
         # downloaded Valve payload or the disposable server directories.
         uses: actions/upload-artifact@v4
         with:
           name: desktop-bundle-${{ matrix.target }}
           path: |
-            src-tauri/target/release/bundle/**/*
+            installed-launch/
             runtime-pack/manifest.json
             runtime-pack/*.zip
             runtime-pack/process-verification.json
@@ -357,6 +369,7 @@ jobs:
         with:
           name: desktop-failure-evidence-${{ matrix.target }}
           path: |
+            installed-launch/
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*
@@ -372,13 +385,58 @@ jobs:
             tf2-ci-storage.json
           if-no-files-found: warn
 
-      - name: Publish release files
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft)
+  assemble-downloads:
+    name: Verify all 12 desktop downloads
+    needs: [select-targets, build-desktop-bundles]
+    if: github.event_name != 'workflow_dispatch' || inputs.validation_target == 'all'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: AlphaGSM Ops ${{ steps.version.outputs.tag }}
-          draft: true
-          files: |
-            src-tauri/target/release/bundle/**/*
-            runtime-pack/*.zip
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-installers-*
+          path: native-downloads
+      - name: Verify package coverage and hashes against the native launch results
+        run: python3 scripts/desktop-release-assets.py assemble
+      - name: Preserve the verified asset set for the release job
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-desktop-release
+          path: verified-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish-draft:
+    name: Create the tested desktop release draft
+    needs: [select-targets, assemble-downloads]
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-publish-${{ needs.select-targets.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-desktop-release
+          path: verified-release
+      - name: Attach the checked installers to a single draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.select-targets.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish > existing.json; then
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' existing.json >/dev/null || {
+              echo 'This version belongs to a published release or a different build.' >&2
+              exit 1
+            }
+            gh release upload "$TAG" verified-release/assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" verified-release/assets/* --draft --target "$GITHUB_SHA" \
+              --title "AlphaGSM Ops $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
+          fi
