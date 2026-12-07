@@ -1,4 +1,7 @@
 """Proof boundaries for the native Linux package launch checks."""
+import json
+import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,3 +37,32 @@ class ReleaseStartupTest(unittest.TestCase):
             self.assertFalse(expected_window_executable("appimage", other, actual, env))
             self.assertFalse(expected_window_executable("appimage", image, other, env))
             self.assertFalse(expected_window_executable("appimage", image, actual, {}))
+
+    def test_display_privately_scopes_home_and_runtime_before_dbus(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snapshot = root / "session.json"
+            xvfb = root / "xvfb-run"
+            xvfb.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\nfrom pathlib import Path\n"
+                "keys = ('HOME', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP')\n"
+                "values = {key: os.environ[key] for key in keys}\n"
+                "values['mode'] = Path(values['XDG_RUNTIME_DIR']).stat().st_mode & 0o777\n"
+                "values['argv'] = sys.argv[1:]\n"
+                "Path(os.environ['SESSION_SNAPSHOT']).write_text(json.dumps(values))\n"
+            )
+            xvfb.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       HOME="/workstation/home", XDG_RUNTIME_DIR="/workstation/runtime",
+                       XDG_CURRENT_DESKTOP="ubuntu:GNOME", SESSION_SNAPSHOT=str(snapshot))
+            script = Path(__file__).with_name("linux-release-startup.sh")
+            subprocess.run(["bash", str(script), "--display", "deb", "sample.deb", "linux-x86_64",
+                            "evidence"], env=env, check=True, capture_output=True)
+            result = json.loads(snapshot.read_text())
+            self.assertNotEqual(result["HOME"], env["HOME"])
+            self.assertNotEqual(result["XDG_RUNTIME_DIR"], env["XDG_RUNTIME_DIR"])
+            self.assertEqual(result["mode"], 0o700)
+            self.assertEqual(result["XDG_CURRENT_DESKTOP"], env["XDG_CURRENT_DESKTOP"])
+            self.assertIn("dbus-run-session", result["argv"])
+            self.assertFalse(Path(result["HOME"]).exists())

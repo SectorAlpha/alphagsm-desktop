@@ -2,6 +2,19 @@
 # Exercise release files on their native CPU without installing anything on the host.
 set -euo pipefail
 
+if [[ ${1:-} == --display ]]; then
+  shift
+  # D-Bus activation inherits its environment at startup. A new bus with the
+  # workstation runtime dir can still find that desktop's existing keyring.
+  session=$(mktemp -d)
+  trap 'rm -rf -- "$session"' EXIT
+  mkdir -m 700 "$session/home" "$session/runtime"
+  HOME="$session/home" XDG_RUNTIME_DIR="$session/runtime" \
+    xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \
+    python3 "$(dirname "$0")/linux_release_gui.py" "$@"
+  exit
+fi
+
 if [[ ${1:-} == --container ]]; then
   shift
   format=$1 target=$2 archive=$3
@@ -26,8 +39,7 @@ if [[ ${1:-} == --container ]]; then
     *) echo "Unsupported installed package: $format" >&2; exit 2 ;;
   esac
   useradd --create-home launchcheck
-  if ! runuser -u launchcheck -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \
-    python3 /probe/linux_release_gui.py "$format" "$archive" "$target" /home/launchcheck/evidence; then
+  if ! runuser -u launchcheck -- bash "$0" --display "$format" "$archive" "$target" /home/launchcheck/evidence; then
     failed="/home/launchcheck/evidence/$format.failed.png"
     if [[ -f $failed ]]; then cp "$failed" /evidence/; fi
     exit 1
@@ -62,8 +74,7 @@ for format in deb rpm appimage; do
   }
   if [[ $format == appimage ]]; then
     chmod u+x "$archive"
-    xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' dbus-run-session -- \
-      python3 "$probe/linux_release_gui.py" "$format" "$archive" "$target" "$evidence"
+    bash "$0" --display "$format" "$archive" "$target" "$evidence"
   else
     package_path="/package/${archive##*/}"
     docker run --rm --mount "type=bind,source=$archive,target=$package_path,readonly" \
