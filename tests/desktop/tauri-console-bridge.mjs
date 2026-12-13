@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, chmodSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -76,6 +76,7 @@ async function main() {
     assert.match(statusResult.result.stdout, /status:mc-local:status/);
 
     await assertInventoryRespondsDuringStop(browser, fakeRoot);
+    await assertBackupRestoreRoundTrip(browser, fakeRoot);
 
     const consoleResult = await browser.executeAsync((done) => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -165,6 +166,39 @@ async function main() {
     rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   console.log("Desktop console bridge test passed.");
+}
+
+async function assertBackupRestoreRoundTrip(browser, fixtureRoot) {
+  const game = path.join(fixtureRoot, "game");
+  mkdirSync(game, { recursive: true });
+  const payload = path.join(game, "world.txt");
+  writeFileSync(payload, "verified original world bytes\n");
+  writeFileSync(path.join(fixtureRoot, "data/conf/mc-local.json"), JSON.stringify({module:"minecraft.vanilla",runtime:"process",dir:game,exe_name:"server.jar"}));
+  await browser.execute(() => { history.pushState(null, "", "/backups"); window.dispatchEvent(new PopStateEvent("popstate")); });
+  const backup = await browser.$("button=Run Backup");
+  await backup.waitForEnabled({ timeout: 15000 });
+  await backup.click();
+  await browser.waitUntil(() => existsSync(path.join(game, "full fixture.zip")), { timeout: 15000 });
+  await browser.$('option=full fixture.zip').waitForExist({ timeout: 15000 });
+  await browser.$("#backup-archive").selectByVisibleText("full fixture.zip");
+  writeFileSync(payload, "changed world bytes\n");
+  await browser.$("button=Run Restore").click();
+  const dialog = await browser.$('[role="dialog"]');
+  assert.match(await dialog.getText(), /mc-local/);
+  assert.match(await dialog.getText(), /full fixture.zip/);
+  await browser.$("button=Cancel").click();
+  assert.equal(await browser.execute(() => document.activeElement?.textContent), "Run Restore");
+  assert.equal(readFileSync(payload, "utf8"), "changed world bytes\n");
+  await browser.$("button=Run Restore").click();
+  await browser.$("button=Confirm restore").click();
+  await browser.waitUntil(() => readFileSync(payload, "utf8") === "verified original world bytes\n", { timeout: 15000 });
+  await browser.waitUntil(async () => (await browser.$("body").getText()).includes("Restore complete: full fixture.zip"), { timeout: 15000 });
+  writeFileSync(path.join(game, "fail-backup"), "failure injection");
+  await backup.waitForEnabled({ timeout: 15000 });
+  await backup.click();
+  await browser.waitUntil(async () => browser.execute(() => JSON.parse(localStorage.getItem("alphagsm.jobHistory") || "[]").some((job) => job.command === "backup" && job.serverId === "mc-local" && job.status === "failed" && job.exitCode === 9)), { timeout: 15000 });
+  assert.equal(readFileSync(path.join(game, "full fixture.zip"), "utf8"), "verified original world bytes\n");
+  console.log("Native recovery UI verified exact archive restore, cancellation focus, fixture bytes and failed Activity job.");
 }
 
 async function assertInventoryRespondsDuringStop(browser, fakeRoot) {
@@ -322,6 +356,29 @@ server_id="\${1:-}"
 command_name="\${2:-}"
 if [[ "$command_name" == "status" ]]; then
   printf 'status:%s:%s\n' "$server_id" "$command_name"
+  exit 0
+fi
+if [[ "$command_name" == "backup" ]]; then
+  if [[ -f "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/fail-backup" ]]; then
+    printf 'Archive creation failed\\n' >&2
+    exit 9
+  fi
+  /bin/cp "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/world.txt" "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/full fixture.zip"
+  printf 'Backup complete\\n'
+  exit 0
+fi
+if [[ "$command_name" == "restore" ]]; then
+  if [[ -z "\${3:-}" ]]; then
+    if [[ -f "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/full fixture.zip" ]]; then
+      printf '[0]  full  2026-12-13 12:00:00  (full fixture.zip)\\n'
+    else
+      printf 'No backups found.\\n'
+    fi
+    exit 0
+  fi
+  [[ "$3" == "full fixture.zip" ]] || exit 8
+  /bin/cp "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/$3" "$ALPHAGSM_CONSOLE_FIXTURE_ROOT/game/world.txt"
+  printf 'Restore complete: %s\\n' "$3"
   exit 0
 fi
 if [[ "$command_name" == "stop" ]]; then

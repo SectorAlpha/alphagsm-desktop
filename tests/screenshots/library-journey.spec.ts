@@ -36,3 +36,27 @@ test("offer computer setup from an empty desktop library", async ({ page }) => {
   await expect(page).toHaveURL(/\/setup\?scenario=local-missing-install/);
   await expect(page.getByRole("heading", { name: /set up this computer/i }).first()).toBeVisible();
 });
+
+for (const theme of ["dark", "light"] as const) {
+ test(`recovery controls fit minimum desktop window in ${theme}`, async ({page}, testInfo) => {
+  await page.addInitScript((value) => localStorage.setItem("alphagsm.theme", value), theme);
+  await page.setViewportSize({width:1100,height:720});
+  await page.goto("/backups?scenario=local");
+  for (const name of ["Run Backup", "Run Restore"]) {
+   const box = await page.getByRole("button", {name}).boundingBox();
+   expect(box).not.toBeNull();
+   expect(box!.y).toBeGreaterThanOrEqual(0);
+   expect(box!.y + box!.height).toBeLessThanOrEqual(720);
+  }
+  await page.screenshot({path:testInfo.outputPath("backups-minimum.png")});
+ });
+ test(`server detail fits narrow shared frontend in ${theme}`, async ({page}, testInfo) => {
+  await page.addInitScript((value) => localStorage.setItem("alphagsm.theme", value), theme);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/servers/tf2-main?scenario=local");
+  await expect(page.getByRole("heading", {name:/TF2|Team Fortress/i}).first()).toBeVisible();
+  const dimensions = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
+  expect(dimensions.width).toBeLessThanOrEqual(dimensions.viewport);
+  await page.screenshot({path:testInfo.outputPath("detail-narrow.png")});
+ });
+}

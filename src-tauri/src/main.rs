@@ -76,6 +76,7 @@ fn main() {
             commands::server::run_local_server_command,
             commands::jobs::run_local_server_job,
             commands::jobs::run_local_server_job_streaming,
+            commands::jobs::list_local_server_backup_archives,
             commands::jobs::create_local_server_streaming,
             commands::jobs::setup_local_server_streaming,
             commands::ssh_nodes::list_ssh_nodes,

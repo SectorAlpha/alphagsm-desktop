@@ -1,3 +1,4 @@
+import { RegisteredServerDownload } from "../jobs/ActivityRecovery";
 import { useServerDisplayNames } from "./serverNames";
 import { ServerJoinPanel } from "./ServerJoinPanel";
 import { FirstStartWorld } from "./FirstStartWorld";
@@ -775,7 +776,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
   const canViewActivity =
     !screenshotScenario && (!isRemoteDetail || Boolean(remoteViewerPermissions?.canViewActivity));
   const canManageSchedules =
-    !screenshotScenario && (!isRemoteDetail || Boolean(remoteViewerPermissions?.canManageSchedules));
+    !screenshotScenario && isRemoteDetail && Boolean(remoteViewerPermissions?.canManageSchedules);
   const canManageFiles =
     !screenshotScenario &&
     Boolean(fileRootPath) &&
@@ -2867,6 +2868,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         </>
       ) : null}
 
+      {localServer && !isRemoteDetail && !screenshotScenario && isTauriRuntime() &&
+        <RegisteredServerDownload serverId={serverId} moduleId={serverDetails?.module} serverName={visualServerName ?? serverId} />}
       {localServer && !isRemoteDetail && !screenshotScenario ? <ServerJoinPanel
         report={connectionReport} moduleId={serverDetails?.module}
         startRequested={commandResult?.command === "start" && commandResult.success}

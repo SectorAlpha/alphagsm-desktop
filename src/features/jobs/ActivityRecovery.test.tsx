@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ActivityRecovery } from "./ActivityRecovery";
+import { ActivityRecovery, RegisteredServerDownload } from "./ActivityRecovery";
 import { createJobRecord, finalizeJobRecord, loadJobHistory, type JobRecord, type JobTarget } from "./jobStore";
 import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { getServerDisplayName, saveServerDisplayName } from "../servers/serverNames";
@@ -293,4 +293,41 @@ describe("local installation recovery", () => {
     await act(async () => accept("retry-operation"));
     expect(readSetupDraft("local")).toEqual(newer);
   });
+});
+
+it("offers a registered instance download independently of saved Activity history", async () => {
+  const local = { transport: "local" } as const;
+  native.inspect.mockResolvedValue({ ...report, operationStatus: "interrupted" });
+  native.start.mockResolvedValue("new-download");
+  render(<MemoryRouter><RegisteredServerDownload serverId="friday" moduleId="factorio" serverName="Friday night" /></MemoryRouter>);
+  const download = await screen.findByRole("button", {name:"Download server files"});
+  await waitFor(() => expect(download).toBeEnabled());
+  fireEvent.click(download);
+  await waitFor(() => expect(native.start).toHaveBeenCalledWith("setup","friday",expect.any(String),expect.any(Function),local,expect.objectContaining({runSetup:true})));
+  expect(native.inspect).toHaveBeenCalledWith("friday","installation-check",0);
+});
+
+it("passes the missing-payload-only precondition into the native download operation", async () => {
+  native.inspect.mockResolvedValue(report);
+  native.start.mockImplementation(async (_command, _server, _name, invoke) => { await invoke("download-guard"); return "download-guard"; });
+  render(<MemoryRouter><ActivityRecovery job={{...job,id:"installation-check",startedAt:0}} target={{transport:"local"}} serverId="friday" downloadOnly /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByRole("button", {name:"Download server files"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", {name:"Download server files"}));
+  await waitFor(() => expect(native.setup).toHaveBeenCalledWith("download-guard","friday",undefined,undefined,true));
+});
+it("does not offer a deferred download over existing unverified files", async () => {
+  native.inspect.mockResolvedValue({...report,payloadStatus:"unknown",message:"Existing files need review"});
+  render(<MemoryRouter><ActivityRecovery job={{...job,id:"installation-check",startedAt:0}} target={{transport:"local"}} serverId="friday" downloadOnly /></MemoryRouter>);
+  await screen.findByText("Existing files need review");
+  expect(screen.queryByRole("button", {name:"Download server files"})).not.toBeInTheDocument();
+  expect(native.start).not.toHaveBeenCalled();
+});
+
+it("does not render a download panel for a verified installed server", async () => {
+ native.inspect.mockResolvedValue({...report,payloadStatus:"installed"});
+ render(<MemoryRouter><RegisteredServerDownload serverId="friday" moduleId="factorio" /></MemoryRouter>);
+ await waitFor(() => expect(native.inspect).toHaveBeenCalled());
+ await waitFor(() => expect(screen.queryByRole("button",{name:"Checking…"})).not.toBeInTheDocument());
+ expect(screen.queryByRole("region",{name:"Server installation"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Download server files"})).not.toBeInTheDocument();
 });

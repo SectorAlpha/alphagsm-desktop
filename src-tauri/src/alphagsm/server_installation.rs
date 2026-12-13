@@ -105,6 +105,22 @@ pub fn inspect_local_server_installation(
     Ok(report)
 }
 
+/// Called with the native operation lock held. Never replace files that appeared
+/// since the UI inspection, even if their installation provenance is unknown.
+pub fn assert_missing_payload(context: &super::discovery::DiscoveryContext, server_id: &str) -> Result<(), String> {
+    let environment = super::discovery::discover_local_environment_with_context(context).map_err(|error| error.to_string())?;
+    let server = environment.servers.iter().find(|server| server.id == server_id).ok_or("This server is no longer registered.")?;
+    assert_missing_definition(Path::new(&server.path), server_id)
+}
+
+fn assert_missing_definition(path: &Path, server_id: &str) -> Result<(), String> {
+    let report = inspect_definition(path, server_id, Some(0), None);
+    if report.registration != "registered" || report.payload_status != "missing" {
+        return Err("Game files now exist or could not be verified. Check the installation before downloading again.".into());
+    }
+    Ok(())
+}
+
 fn unknown(server_id: &str) -> ServerInstallationReport {
     ServerInstallationReport {
         server_id: server_id.into(),
@@ -678,6 +694,19 @@ mod tests {
                 index.to_string()
             );
         }
+    }
+
+    #[test]
+    fn download_only_rechecks_the_current_payload_instead_of_trusting_a_previous_check() {
+        let fixture = Fixture::new();
+        fixture.register();
+        assert!(assert_missing_definition(&fixture.path(), "friday").is_ok());
+        fixture.payload();
+        assert!(assert_missing_definition(&fixture.path(), "friday").is_err());
+        fixture.provenance();
+        assert!(assert_missing_definition(&fixture.path(), "friday").is_err());
+        fs::remove_file(fixture.path()).unwrap();
+        assert!(assert_missing_definition(&fixture.path(), "friday").is_err());
     }
 
     #[test]

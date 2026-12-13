@@ -46,6 +46,9 @@ export function JobsPage() {
       return <Link className="activity-open" to={`/setup${search}`}>{job.status === "completed" ? "Continue setup" : "Check computer setup"}</Link>;
     }
     if (!job.target || !job.serverId) return null;
+    if (job.status === "completed" && job.command === "create" && job.install?.runSetup === false && job.target.transport === "local" && !scenario && isTauriRuntime()) {
+      return <ActivityRecovery job={job} target={job.target} serverId={job.serverId} downloadOnly />;
+    }
     if (job.status === "completed") {
       return <Link className="activity-open" to={serverHref(job.target, job.serverId, scenario?.name)}>Open server</Link>;
     }

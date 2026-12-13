@@ -815,9 +815,10 @@ export async function runLocalServerJobStreaming(
   jobId: string,
   serverId: string,
   command: string,
+  archive?: string,
 ): Promise<string> {
   assertDesktopRuntime();
-  return invoke<string>("run_local_server_job_streaming", { jobId, serverId, command });
+  return invoke<string>("run_local_server_job_streaming", { jobId, serverId, command, ...(archive === undefined ? {} : { archive }) });
 }
 
 /**
@@ -841,4 +842,9 @@ export async function createLocalServerStreaming(
     ...(eulaAccepted !== undefined ? { eulaAccepted } : {}),
     ...(setupValues !== undefined ? { setupValues } : {}),
   });
+}
+
+export function listLocalServerBackupArchives(serverId: string): Promise<string[]> {
+  assertDesktopRuntime();
+  return invoke("list_local_server_backup_archives", { serverId });
 }

@@ -2154,3 +2154,35 @@ fieldset.ssh-connection-fields {
     gap: 0.6rem;
   }
 }
+
+/* Grid items must shrink independently of the longest terminal line. */
+.console-panel {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.console-panel .command-output-block {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+.restore-confirmation {
+  position: fixed;
+  z-index: 100;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .65);
+}
+
+.command-output-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+.command-output-panel .command-output-block-live {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+}

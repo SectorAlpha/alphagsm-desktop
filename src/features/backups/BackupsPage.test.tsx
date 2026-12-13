@@ -44,7 +44,7 @@ vi.mock("../jobs/useJobStream", () => ({
 }));
 
 describe("BackupsPage", () => {
-  it("renders the backups page with server selector and stat cards", () => {
+  it("renders backup controls before the decorative banner", () => {
     render(
       <MemoryRouter>
         <BackupsPage />
@@ -55,8 +55,8 @@ describe("BackupsPage", () => {
     expect(screen.getAllByText("Data Safety").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("heading", { name: "Server Backups" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Server" })).toBeInTheDocument();
-    // stat card for server count shows "2"
-    expect(screen.getByText("Available for backup")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Backup archive" })).toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"Run Backup"}).compareDocumentPosition(screen.getByLabelText("Backups page banner")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("disables backup and restore in browser mode with an informational note", () => {

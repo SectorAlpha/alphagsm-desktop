@@ -1,6 +1,6 @@
 import { setupLocalServerStreaming } from "../setup/setupApi";
 import { inspectLocalServerInstallation, type LocalServerInstallationReport } from "../setup/installationApi";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { listSshNodeServers, setupSshServerStreaming } from "../nodes/sshNodes";
 import { serverHref, serverIdentity } from "../servers/serverTargets";
@@ -8,13 +8,13 @@ import { loadServerDisplayNames, saveServerDisplayName } from "../servers/server
 import { GameSetupRequirements } from "../servers/GameSetupRequirements";
 import type { GameSetupValues } from "../setup/gameRequirementsApi";
 import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
-import { type JobRecord, type JobTarget } from "./jobStore";
+import { createJobRecord, type JobRecord, type JobTarget } from "./jobStore";
 import { streamingJobRegistry } from "./streamingJobRegistry";
 import { useJobStream } from "./useJobStream";
 
 type Registration = "unchecked" | "checking" | "registered" | "missing" | "error";
 
-export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; target: JobTarget; serverId: string }) {
+export function ActivityRecovery({ job, target, serverId, downloadOnly = false }: { job: JobRecord; target: JobTarget; serverId: string; downloadOnly?: boolean }) {
   const [registration, setRegistration] = useState<Registration>("unchecked");
   const [installation, setInstallation] = useState<LocalServerInstallationReport | null>(null);
   const [error, setError] = useState("");
@@ -57,9 +57,13 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
     }
   }
 
+  useEffect(() => {
+    if (downloadOnly) void check();
+  }, [downloadOnly, serverId, job.id]);
+
   async function retrySetup() {
     if (retryPending.current || registration !== "registered" || (needsAgreement && !accepted) ||
-        (target.transport === "local" && (!installation || !requirementsReady || !moduleId || installation.operationStatus === "active" || installation.operationStatus === "unknown" || installation.payloadStatus === "installed"))) return;
+        (target.transport === "local" && (!installation || !requirementsReady || !moduleId || installation.operationStatus === "active" || installation.operationStatus === "unknown" || installation.payloadStatus === "installed" || (downloadOnly && installation.payloadStatus !== "missing")))) return;
     const busy = streamingJobRegistry.getSnapshot().activeJobs.some((entry) =>
       entry.serverId === serverId && (target.transport === "local"
         ? entry.target?.transport === "local" : entry.target?.transport === "ssh" && entry.target.nodeId === target.nodeId),
@@ -72,7 +76,7 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
     setError("");
     try {
       const operationId = await startJob("setup", serverId, job.serverName ?? serverId,
-        (id) => target.transport === "local" ? setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined)
+        (id) => target.transport === "local" ? (downloadOnly ? setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined, true) : setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined))
           : setupSshServerStreaming(id, target.nodeId, serverId), target,
         moduleId ? { moduleId, runSetup: true } : job.install ? { ...job.install, runSetup: true } : undefined);
       if (!operationId || draft?.instanceId !== serverId || draft.moduleId !== moduleId) return;
@@ -91,20 +95,22 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
   }
 
   const canRetry = registration === "registered" && (target.transport !== "local" || Boolean(installation &&
-    installation.operationStatus !== "active" && installation.operationStatus !== "unknown" && installation.payloadStatus !== "installed"));
+    installation.operationStatus !== "active" && installation.operationStatus !== "unknown" && installation.payloadStatus !== "installed" && (!downloadOnly || installation.payloadStatus === "missing")));
   const canOpen = installation?.registration === "registered" && installation.payloadStatus === "installed" && installation.operationStatus !== "active";
 
-  return (
+  if (downloadOnly && canOpen) return null;
+
+  const controls = (
     <div className="activity-recovery">
       {canRetry && target.transport === "local" && moduleId && <GameSetupRequirements moduleId={moduleId} enabled disabled={retrying} onChange={setSetupValues} onReady={setRequirementsReady} />}
       {canRetry && needsAgreement && <label><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
         I have read and accept the <a href="https://www.minecraft.net/eula" target="_blank" rel="noreferrer">Minecraft EULA</a>.</label>}
       {canOpen && <Link className="activity-open" to={serverHref(target, serverId)}>{installation.runtimeStatus === "unknown" ? "Check connection" : "Open server"}</Link>}
       {canRetry ? (
-        <button className="action-button" type="button" disabled={retrying || (needsAgreement && !accepted) || (target.transport === "local" && (!requirementsReady || !moduleId))} onClick={() => void retrySetup()}>{retrying ? "Starting setup…" : "Retry setup"}</button>
+        <button className="action-button" type="button" disabled={retrying || (needsAgreement && !accepted) || (target.transport === "local" && (!requirementsReady || !moduleId))} onClick={() => void retrySetup()}>{retrying ? "Starting setup…" : downloadOnly ? "Download server files" : "Retry setup"}</button>
       ) : (
         <button className="action-button action-button-secondary" type="button" disabled={registration === "checking"} onClick={() => void check()}>
-          {registration === "unchecked" ? target.transport === "local" ? "Check installation" : "Check registration" : registration === "checking" ? "Checking…" : "Check again"}
+          {registration === "unchecked" ? downloadOnly ? "Download server files" : target.transport === "local" ? "Check installation" : "Check registration" : registration === "checking" ? "Checking…" : "Check again"}
         </button>
       )}
       {installation && <span role="status">{installation.message}</span>}
@@ -112,4 +118,15 @@ export function ActivityRecovery({ job, target, serverId }: { job: JobRecord; ta
       {error && <span role="alert">{error}</span>}
     </div>
   );
+  return downloadOnly && canRetry ? <section className="panel page-stack" aria-label="Server installation">
+    <h3>Download server files</h3>
+    <p className="panel-copy">Download the missing game files for this registered instance.</p>
+    {controls}
+  </section> : controls;
+}
+
+/** Reopens setup from the registered instance; no Activity record is required. */
+export function RegisteredServerDownload({ serverId, moduleId, serverName }: { serverId: string; moduleId?: string | null; serverName?: string }) {
+  const job = useMemo(() => ({ ...createJobRecord("setup", { serverId, serverName, target: {transport:"local"}, ...(moduleId ? {install:{moduleId, runSetup:true}} : {}) }), id:"installation-check", startedAt:0 }), [serverId, moduleId, serverName]);
+  return <ActivityRecovery key={serverId} job={job} target={{transport:"local"}} serverId={serverId} downloadOnly />;
 }

@@ -153,12 +153,14 @@ pub(crate) fn spawn_streaming_process_for_target(
 /// Stream a mirrored server command (start, stop, restart, backup, restore, etc.) as live job events.
 /// The frontend must listen for `job:line` and `job:finish` events filtered by `jobId`.
 #[tauri::command]
-pub fn run_local_server_job_streaming(
+pub async fn run_local_server_job_streaming(
     job_id: String,
     server_id: String,
     command: String,
+    archive: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
     let cmd_variant = MirroredServerCommand::parse(&command)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     if matches!(cmd_variant, MirroredServerCommand::Start | MirroredServerCommand::Restart) {
@@ -167,9 +169,17 @@ pub fn run_local_server_job_streaming(
     let executable = resolve_alphagsm_executable(&context).ok_or_else(|| {
         "AlphaGSM executable could not be resolved for streaming job.".to_string()
     })?;
-    let args = vec![server_id, cmd_variant.as_str().to_string()];
-    spawn_streaming_process(app, job_id.clone(), executable, args, None)?;
+    let held_lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
+    let args = if cmd_variant == MirroredServerCommand::Restore {
+        let available = crate::alphagsm::backup_archives::list_archives(&context, &server_id)?;
+        crate::alphagsm::backup_archives::restore_args(&server_id, archive.as_deref(), &available)?
+    } else {
+        if archive.is_some() { return Err("An archive may only be supplied for restore.".into()); }
+        vec![server_id, cmd_variant.as_str().to_string()]
+    };
+    spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock))?;
     Ok(job_id)
+    }).await.map_err(|error| error.to_string())?
 }
 
 /// Stream a server create (+optional setup) command as live job events.
@@ -210,11 +220,14 @@ pub async fn create_local_server_streaming(
 #[tauri::command]
 pub async fn setup_local_server_streaming(
     job_id: String, server_id: String, eula_accepted: Option<bool>,
-    setup_values: Option<crate::alphagsm::game_requirements::GameSetupValues>, app: tauri::AppHandle,
+    setup_values: Option<crate::alphagsm::game_requirements::GameSetupValues>, download_only: Option<bool>, app: tauri::AppHandle,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
         let held_lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
+        if download_only.unwrap_or(false) {
+            crate::alphagsm::server_installation::assert_missing_payload(&context, &server_id)?;
+        }
         let environment = crate::alphagsm::discovery::discover_local_environment_with_context(&context)
             .map_err(|error| error.to_string())?;
         let server = environment.servers.iter().find(|entry| entry.id == server_id)
@@ -253,4 +266,13 @@ mod guided_job_tests {
         assert!(minecraft_eula_args("teamfortress2", true, true).unwrap().is_empty());
         assert!(minecraft_eula_args("minecraft.vanilla", false, false).unwrap().is_empty());
     }
+}
+
+#[tauri::command]
+pub async fn list_local_server_backup_archives(server_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+        let _lock = crate::alphagsm::operation_lock::lock_server_operation(&context, &server_id)?;
+        crate::alphagsm::backup_archives::list_archives(&context, &server_id)
+    }).await.map_err(|error| error.to_string())?
 }

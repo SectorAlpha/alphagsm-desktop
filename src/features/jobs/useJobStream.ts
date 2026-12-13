@@ -47,9 +47,9 @@ export function useJobStream() {
   }, []);
 
   const startServerJob = useCallback(
-    (serverId: string, command: string, serverName?: string) =>
+    (serverId: string, command: string, serverName?: string, archive?: string) =>
       startJob(command, serverId, serverName, (jobId) =>
-        runLocalServerJobStreaming(jobId, serverId, command), { transport: "local" }),
+        archive === undefined ? runLocalServerJobStreaming(jobId, serverId, command) : runLocalServerJobStreaming(jobId, serverId, command, archive), { transport: "local" }),
     [startJob],
   );
   const startCreateJob = useCallback(

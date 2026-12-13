@@ -32,3 +32,5 @@ pub mod first_start;
 pub mod windows_docker;
 pub mod vc2010_runtime;
 pub mod windows_terraria;
+
+pub mod backup_archives;
