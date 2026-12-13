@@ -12,6 +12,7 @@ context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 cp "$package" "$context/desktop.deb"
 cp "$root/docker/desktop/"{Dockerfile,entrypoint.sh} "$context/"
+cp "$root/LICENSE" "$root/NOTICE" "$root/docs/legal/third-party-images.md" "$context/"
 docker build -t alphagsm-desktop-review:local "$context"
 docker volume create "${ALPHAGSM_REVIEW_VOLUME:-alphagsm-desktop-review}" >/dev/null
 echo "Open http://127.0.0.1:${ALPHAGSM_REVIEW_PORT:-6080}/vnc.html"

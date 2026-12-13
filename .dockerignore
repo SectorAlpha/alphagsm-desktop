@@ -9,3 +9,9 @@
 !index.html
 !src/
 !src/**
+
+!LICENSE
+!NOTICE
+!docs/
+!docs/legal/
+!docs/legal/third-party-images.md
