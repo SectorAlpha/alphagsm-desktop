@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#050a04"/>
+      <stop offset="60%" style="stop-color:#080d05"/>
+      <stop offset="100%" style="stop-color:#040804"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background - dark overcast sky -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Overcast sky tint -->
+  <rect x="0" y="0" width="1200" height="180" fill="#0c1008" opacity="0.5"/>
+  <!-- Buildings left block -->
+  <rect x="0" y="90" width="130" height="310" fill="#0c140a" opacity="0.9"/>
+  <rect x="15" y="110" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <rect x="60" y="110" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <rect x="95" y="110" width="25" height="22" fill="#121a0a" opacity="0.7"/>
+  <rect x="15" y="155" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <rect x="60" y="155" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <!-- Buildings centre-left -->
+  <rect x="150" y="140" width="100" height="260" fill="#0a1208" opacity="0.9"/>
+  <rect x="155" y="155" width="25" height="20" fill="#050a04" opacity="0.85"/>
+  <rect x="200" y="155" width="25" height="20" fill="#050a04" opacity="0.85"/>
+  <rect x="155" y="195" width="25" height="20" fill="#050a04" opacity="0.85"/>
+  <rect x="200" y="195" width="25" height="20" fill="#121a0a" opacity="0.7"/>
+  <!-- Buildings right -->
+  <rect x="950" y="120" width="120" height="280" fill="#0a1208" opacity="0.9"/>
+  <rect x="958" y="140" width="26" height="20" fill="#050a04" opacity="0.85"/>
+  <rect x="1000" y="140" width="26" height="20" fill="#050a04" opacity="0.85"/>
+  <rect x="1090" y="100" width="110" height="300" fill="#0c140a" opacity="0.9"/>
+  <rect x="1098" y="120" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <rect x="1145" y="120" width="28" height="22" fill="#050a04" opacity="0.85"/>
+  <!-- Street -->
+  <polygon points="0,400 1200,380 1200,500 0,500" fill="#060a04" opacity="0.98"/>
+  <line x1="0" y1="392" x2="1200" y2="374" stroke="#0e180a" stroke-width="2" opacity="0.5"/>
+  <!-- Abandoned cars -->
+  <rect x="340" y="355" width="100" height="45" rx="4" fill="#0a130a" opacity="0.8"/>
+  <rect x="356" y="347" width="68" height="14" rx="3" fill="#0a130a" opacity="0.7"/>
+  <rect x="780" y="358" width="90" height="42" rx="4" fill="#0a130a" opacity="0.8"/>
+  <rect x="795" y="350" width="60" height="13" rx="3" fill="#0a130a" opacity="0.7"/>
+  <!-- Zombie silhouettes -->
+  <rect x="555" y="330" width="8" height="50" fill="#0f180a" opacity="0.85"/>
+  <circle cx="559" cy="320" r="9" fill="#0f180a" opacity="0.85"/>
+  <rect x="600" y="335" width="7" height="48" fill="#0f180a" opacity="0.8"/>
+  <circle cx="603" cy="325" r="9" fill="#0f180a" opacity="0.8"/>
+  <rect x="645" y="328" width="8" height="52" fill="#0f180a" opacity="0.85"/>
+  <circle cx="649" cy="318" r="9" fill="#0f180a" opacity="0.85"/>
+  <!-- Hex grid overlay -->
+  <polygon points="575,185 615,163 655,185 655,229 615,251 575,229" fill="none" stroke="#3aaa44" stroke-width="1.5" opacity="0.4" filter="url(#glow)"/>
+  <!-- Infected zombie eyes -->
+  <circle cx="560" cy="318" r="2.5" fill="#55dd44" opacity="0.5" filter="url(#glow)"/>
+  <circle cx="604" cy="323" r="2.5" fill="#55dd44" opacity="0.5" filter="url(#glow)"/>
+  <circle cx="650" cy="316" r="2.5" fill="#55dd44" opacity="0.5" filter="url(#glow)"/>
+</svg>

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-supervisor-input-encoding-validation-v1",
+  "path": "src/screen/supervisor.py",
+  "reason": "Default old session requests to UTF-8 and reject unsupported stdin encodings before any server process or Windows Job Object is created.",
+  "find": "    job = None\n    try:\n        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:\n",
+  "replace": "    job = None\n    try:\n        input_encoding = request.get(\"input_encoding\", \"utf-8\")\n        if input_encoding not in (\"utf-8\", \"utf-16-le\"):\n            raise ValueError(\"Unsupported process input encoding\")\n        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:\n"
+}

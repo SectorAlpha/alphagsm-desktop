@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-process-launch-hook-v1",
+  "path": "src/server/runtime.py",
+  "reason": "Allow modules to opt into a process-specific command while preserving all other process launch paths and final command platform validation.",
+  "find": "        command, cwd = server.module.get_start_command(server, *args, **kwargs)\n        try:\n            platform_support.validate_process_command(",
+  "replace": "        try:\n            command_getter = getattr(server.module, \"get_process_start_command\", server.module.get_start_command)\n            command, cwd = command_getter(server, *args, **kwargs)\n            platform_support.validate_process_command("
+}

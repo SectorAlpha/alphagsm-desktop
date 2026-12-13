@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#060308"/>
+      <stop offset="50%" style="stop-color:#0d050f"/>
+      <stop offset="100%" style="stop-color:#060308"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Gothic forest silhouette -->
+  <polygon points="0,500 0,200 40,240 70,180 100,220 140,160 170,200 210,150 240,190 280,140 310,175 340,130 370,165 400,500" fill="#0a0310" opacity="0.95"/>
+  <polygon points="800,500 800,145 830,175 860,130 890,165 920,140 950,170 980,150 1010,185 1040,155 1075,190 1110,160 1150,195 1200,170 1200,500" fill="#0a0310" opacity="0.95"/>
+  <!-- Moon and cloud -->
+  <circle cx="600" cy="75" r="55" fill="#1a0d20" opacity="0.85"/>
+  <circle cx="600" cy="75" r="50" fill="#201028" opacity="0.7"/>
+  <ellipse cx="600" cy="75" rx="50" ry="50" fill="none" stroke="#4a2a60" stroke-width="1" opacity="0.5"/>
+  <!-- Fog wisps -->
+  <ellipse cx="300" cy="350" rx="250" ry="50" fill="#1a0a20" opacity="0.25"/>
+  <ellipse cx="900" cy="370" rx="220" ry="45" fill="#1a0a20" opacity="0.2"/>
+  <!-- Camp fire glow -->
+  <circle cx="600" cy="380" r="30" fill="#ff6600" opacity="0.12" filter="url(#glow)"/>
+  <circle cx="600" cy="375" r="12" fill="#ff8800" opacity="0.2" filter="url(#glow)"/>
+  <!-- Character silhouettes (Wilson-style) -->
+  <rect x="576" y="340" width="8" height="40" fill="#1a0d20" opacity="0.75"/>
+  <circle cx="580" cy="330" r="9" fill="#1a0d20" opacity="0.75"/>
+  <rect x="614" y="343" width="7" height="37" fill="#1a0d20" opacity="0.65"/>
+  <circle cx="617" cy="334" r="8" fill="#1a0d20" opacity="0.65"/>
+  <!-- Angular hex motif around moon -->
+  <polygon points="567,50 600,28 633,50 633,97 600,119 567,97" fill="none" stroke="#6a3a80" stroke-width="1.5" opacity="0.5" filter="url(#glow)"/>
+  <!-- Ground -->
+  <polygon points="0,420 1200,400 1200,500 0,500" fill="#050208" opacity="0.98"/>
+  <!-- Stars -->
+  <circle cx="150" cy="50" r="1" fill="white" opacity="0.45"/>
+  <circle cx="420" cy="40" r="1" fill="white" opacity="0.5"/>
+  <circle cx="780" cy="55" r="1" fill="white" opacity="0.4"/>
+  <circle cx="1000" cy="35" r="1.5" fill="white" opacity="0.5"/>
+</svg>

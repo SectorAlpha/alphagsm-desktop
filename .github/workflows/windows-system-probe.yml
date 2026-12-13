@@ -1,0 +1,36 @@
+name: Windows boot query timing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-boot-query:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+          - runner: windows-11-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Measure cold and repeated Windows PowerShell boot queries
+        run: python scripts/verify-windows-boot-query.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-boot-query-${{ matrix.architecture }}
+          path: windows-boot-query.json
+          if-no-files-found: error

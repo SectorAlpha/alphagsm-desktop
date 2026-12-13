@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-terraria-local-network-v1",
+  "path": "src/utils/gamemodules/terraria/common.py",
+  "reason": "Disable Terraria vanilla automatic router port forwarding for local-first desktop hosting. Preserve the existing world, port and other game settings.",
+  "evidence": {
+    "source": "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
+    "archiveSha256": "51a1f96c9f2c781cfaa28bd2467d4d11427fad3da90c3e6d21984ba6278deb80",
+    "file": "1462/Windows/serverconfig.txt",
+    "flag": "-noupnp",
+    "meaning": "Disables automatic port forwarding"
+  },
+  "find": "    cmd = [\n        \"./\" + server.data[\"exe_name\"],\n        \"-port\",\n",
+  "replace": "    cmd = [\n        \"./\" + server.data[\"exe_name\"],\n        \"-noupnp\",\n        \"-port\",\n"
+}

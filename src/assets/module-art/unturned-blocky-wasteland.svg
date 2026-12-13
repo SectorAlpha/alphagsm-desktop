@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#040d06"/>
+      <stop offset="55%" style="stop-color:#060f07"/>
+      <stop offset="100%" style="stop-color:#031005"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Square moon -->
+  <rect x="910" y="52" width="44" height="44" rx="3" ry="3" fill="#0d2014" opacity="0.70"/>
+  <!-- Flat stepwise terrain -->
+  <polygon points="0,500 0,310 180,310 180,280 480,280 480,310 720,310 720,285 960,285 960,310 1200,310 1200,500" fill="#060f07" opacity="0.88"/>
+  <!-- Far background flat plateau -->
+  <rect x="0" y="307" width="1200" height="193" fill="#050d06" opacity="0.95"/>
+  <!-- Left block building (very boxy, Unturned style) -->
+  <rect x="100" y="168" width="132" height="140" fill="#071008" opacity="0.92"/>
+  <!-- Left building windows (square) -->
+  <rect x="118" y="188" width="18" height="18" fill="#0c2010" opacity="0.40"/>
+  <rect x="148" y="188" width="18" height="18" fill="#0c2010" opacity="0.28"/>
+  <rect x="178" y="188" width="18" height="18" fill="#0c2010" opacity="0.35"/>
+  <rect x="118" y="222" width="18" height="18" fill="#0c2010" opacity="0.25"/>
+  <rect x="148" y="222" width="18" height="18" fill="#0c2010" opacity="0.32"/>
+  <!-- Right block building -->
+  <rect x="960" y="180" width="140" height="128" fill="#071008" opacity="0.92"/>
+  <!-- Right building windows -->
+  <rect x="976" y="200" width="18" height="18" fill="#0c2010" opacity="0.35"/>
+  <rect x="1006" y="200" width="18" height="18" fill="#0c2010" opacity="0.28"/>
+  <rect x="1036" y="200" width="18" height="18" fill="#0c2010" opacity="0.40"/>
+  <rect x="1066" y="200" width="18" height="18" fill="#0c2010" opacity="0.25"/>
+  <rect x="976" y="232" width="18" height="18" fill="#0c2010" opacity="0.30"/>
+  <!-- Block-style pine trees (left group) -->
+  <!-- tree 1 -->
+  <polygon points="310,226 330,166 350,226" fill="#071008" opacity="0.90"/>
+  <rect x="326" y="225" width="9" height="20" fill="#060f07" opacity="0.90"/>
+  <!-- tree 2 -->
+  <polygon points="355,234 376,175 397,234" fill="#071008" opacity="0.88"/>
+  <rect x="372" y="232" width="9" height="22" fill="#060f07" opacity="0.88"/>
+  <!-- tree 3 -->
+  <polygon points="400,228 418,172 436,228" fill="#071008" opacity="0.90"/>
+  <rect x="415" y="226" width="8" height="20" fill="#060f07" opacity="0.90"/>
+  <!-- Block-style pine trees (right group) -->
+  <polygon points="770,230 788,174 806,230" fill="#071008" opacity="0.90"/>
+  <rect x="785" y="228" width="9" height="22" fill="#060f07" opacity="0.90"/>
+  <polygon points="812,236 830,178 848,236" fill="#071008" opacity="0.88"/>
+  <rect x="827" y="234" width="9" height="22" fill="#060f07" opacity="0.88"/>
+  <polygon points="856,228 872,170 888,228" fill="#071008" opacity="0.90"/>
+  <rect x="869" y="226" width="8" height="22" fill="#060f07" opacity="0.90"/>
+  <!-- Supply crate (centre) -->
+  <rect x="552" y="248" width="48" height="40" fill="#081210" opacity="0.90"/>
+  <!-- Crate cross lines -->
+  <line x1="552" y1="268" x2="600" y2="268" stroke="#0c1e14" stroke-width="1.5" opacity="0.55"/>
+  <line x1="576" y1="248" x2="576" y2="288" stroke="#0c1e14" stroke-width="1.5" opacity="0.55"/>
+  <!-- Blocky zombie silhouette (rect-only) -->
+  <rect x="648" y="258" width="16" height="40" fill="#090f0a" opacity="0.78"/>
+  <rect x="648" y="244" width="16" height="16" fill="#090f0a" opacity="0.78"/>
+  <!-- Arms -->
+  <rect x="636" y="260" width="12" height="8" fill="#090f0a" opacity="0.75"/>
+  <rect x="664" y="262" width="12" height="8" fill="#090f0a" opacity="0.72"/>
+  <!-- Teal hex mark -->
+  <polygon points="48,400 82,380 116,400 116,440 82,460 48,440" fill="none" stroke="#1a8a60" stroke-width="1.5" opacity="0.44" filter="url(#glow)"/>
+  <text x="82" y="424" text-anchor="middle" dominant-baseline="middle" font-family="monospace" font-size="8" fill="#1a8a60" opacity="0.52" letter-spacing="1">UTD</text>
+</svg>

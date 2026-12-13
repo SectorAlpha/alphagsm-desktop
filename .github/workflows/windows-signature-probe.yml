@@ -1,0 +1,28 @@
+name: Windows support signature diagnostic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-signature:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Compare native signature verification with and without a read lock
+        run: python tests/desktop/windows-support-signature-probe.py --output windows-support-signature.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-support-signature-diagnostic
+          path: windows-support-signature.json
+          if-no-files-found: error

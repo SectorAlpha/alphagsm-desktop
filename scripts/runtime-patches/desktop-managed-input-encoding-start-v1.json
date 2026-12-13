@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-managed-input-encoding-start-v1",
+  "path": "src/screen/managed_subprocess.py",
+  "reason": "Explicitly advertise managed input encoding support, reject unsupported values before starting, and keep default launches compatible with existing callers.",
+  "find": "    def start(self, name, command, cwd=None):\n        self._ensure_log_dir()\n        try:\n            with state_lock(self._session_path(name), timeout=0):\n                return self._start_locked(name, command, cwd)\n        except (OSError, ValueError) as error:\n            raise ProcessError(\"Cannot start supervisor: \" + str(error)) from error\n",
+  "replace": "    supports_input_encoding = True\n\n    def start(self, name, command, cwd=None, *, input_encoding=\"utf-8\"):\n        if input_encoding not in (\"utf-8\", \"utf-16-le\"):\n            raise ProcessError(\"Unsupported process input encoding\")\n        self._ensure_log_dir()\n        try:\n            with state_lock(self._session_path(name), timeout=0):\n                if input_encoding == \"utf-8\":\n                    return self._start_locked(name, command, cwd)\n                return self._start_locked(name, command, cwd, input_encoding=input_encoding)\n        except (OSError, ValueError) as error:\n            raise ProcessError(\"Cannot start supervisor: \" + str(error)) from error\n"
+}

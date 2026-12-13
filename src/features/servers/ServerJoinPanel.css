@@ -1,0 +1,3 @@
+
+.server-join-panel { margin-block: 1rem; }
+.server-join-panel code { display: block; padding: .8rem; background: var(--bg); overflow-wrap: anywhere; }
