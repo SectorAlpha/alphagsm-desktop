@@ -51,3 +51,14 @@ it("closes confirmation when its server changes and never reuses the prior archi
  expect(screen.getByRole("button", {name:"Run Restore"})).toBeDisabled();
  expect(native.start).not.toHaveBeenCalled();
 });
+it("waits for its archive listing to release the native operation lock before backup", async () => {
+ let finishListing: (archives: string[]) => void = () => {};
+ native.list.mockImplementation(() => new Promise<string[]>((resolve) => { finishListing = resolve; }));
+ open();
+ await waitFor(() => expect(native.list).toHaveBeenCalledWith("friday"));
+ expect(screen.getByRole("button", {name:"Run Backup"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button", {name:"Run Backup"}));
+ expect(native.start).not.toHaveBeenCalled();
+ finishListing([]);
+ await waitFor(() => expect(screen.getByRole("button", {name:"Run Backup"})).toBeEnabled());
+});

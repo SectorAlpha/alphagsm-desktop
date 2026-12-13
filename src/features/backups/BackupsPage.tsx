@@ -49,12 +49,12 @@ export function BackupsPage() {
   useEffect(() => { if (confirmRestore) cancelButton.current?.focus(); }, [confirmRestore]);
   function closeConfirmation() { setConfirmRestore(false); restoreButton.current?.focus(); }
   const handleStart = useCallback(async (action: BackupAction) => {
-    if (!effectiveServerId || (action === "restore" && !archives.includes(archive))) return;
+    if (loadingArchives || !effectiveServerId || (action === "restore" && !archives.includes(archive))) return;
     startTransition(() => { setPendingAction(action); });
     setConfirmRestore(false);
     await startServerJob(effectiveServerId, action, effectiveServerId, action === "restore" ? archive : undefined);
     restoreButton.current?.focus();
-  }, [effectiveServerId, archive, archives, startServerJob]);
+  }, [effectiveServerId, archive, archives, loadingArchives, startServerJob]);
   useEffect(() => {
     if (streamState.job && !streamState.isRunning) setArchiveRevision((revision) => revision + 1);
   }, [streamState.job?.id, streamState.isRunning]);
@@ -123,7 +123,7 @@ export function BackupsPage() {
             <div className="action-row">
               <button
                 className="action-button action-button-primary"
-                disabled={streamState.isRunning || confirmRestore || !isTauriRuntime()}
+                disabled={streamState.isRunning || confirmRestore || loadingArchives || !isTauriRuntime()}
                 onClick={() => void handleStart("backup")}
                 type="button"
               >
