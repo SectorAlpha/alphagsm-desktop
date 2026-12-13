@@ -14,6 +14,20 @@ export function stageDesktopResources(options = {}) {
   const packInput = options.packInput ?? process.env.ALPHAGSM_RUNTIME_PACK_DIR;
   const target = `${{ darwin: "macos", win32: "windows", linux: "linux" }[process.platform]}-${{ x64: "x86_64", arm64: "aarch64" }[process.arch]}`;
 
+  const legacySourceTest = options.legacySourceTest ?? process.argv.includes("--legacy-source-pack-test");
+  if (!sourceOnly && !legacySourceTest) {
+    const flag = process.argv.indexOf("--release-lock");
+    const releaseLock = options.releaseLock ?? process.env.ALPHAGSM_RELEASE_LOCK ?? (flag >= 0 ? process.argv[flag + 1] : undefined);
+    if (!releaseLock) throw new Error("Production staging requires an explicit published core release lock (--release-lock or ALPHAGSM_RELEASE_LOCK).");
+    if (!packInput) throw new Error("Set ALPHAGSM_RUNTIME_PACK_DIR to the output of scripts/build-binary-runtime-pack.py.");
+    const python = options.python ?? process.env.ALPHAGSM_BUILD_PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+    const staged = spawnSync(python, ["-I", "-B", path.join(path.dirname(scriptFile), "stage-binary-resources.py"),
+      "--pack-input", packInput, "--release-lock", releaseLock, "--resources", resourcesRoot], { encoding: "utf8" });
+    if (staged.error || staged.status !== 0) throw new Error(`Published core resource staging failed: ${staged.error?.message ?? staged.stderr}`);
+    console.log(`Staged release-locked ${target} AlphaGSM executable`);
+    return;
+  }
+
   // Validate before touching staged files. A release never silently ships a
   // source-only catalog which cannot prepare a clean computer.
   let pack;

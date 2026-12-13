@@ -2,17 +2,20 @@ use super::discovery::{desktop_install_root, resolve_config_paths, DiscoveryCont
 use std::env;
 use std::path::PathBuf;
 
+pub(crate) fn cli_name() -> &'static str {
+    if cfg!(windows) { "alphagsm.exe" } else { "alphagsm" }
+}
+
 pub(crate) fn resolve_alphagsm_executable(context: &DiscoveryContext) -> Option<PathBuf> {
     let paths = resolve_config_paths(context);
     if let Some(root) = paths.alphagsm_root {
-        let bundled_binary = root.join("bin").join(if cfg!(windows) {
-            "alphagsm.exe"
-        } else {
-            "alphagsm"
-        });
+        let bundled_binary = root.join("bin").join(cli_name());
         if bundled_binary.is_file() {
             return Some(bundled_binary);
         }
+
+        let binary = root.join(cli_name());
+        if binary.is_file() { return Some(binary); }
 
         let script = root.join("alphagsm");
         if script.is_file() {
