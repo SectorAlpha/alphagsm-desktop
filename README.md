@@ -30,6 +30,7 @@ the routes exercised with real game servers.
 Windows hosting support depends on the selected game and runtime. See
 [Windows validation](docs/windows-validation.md) and the
 [guided Docker setup](docs/windows-docker-setup.md) for current coverage.
+Windows backup/restore roundtrip validation is pending; see the [archive prerequisites](docs/windows-validation.md#backup-and-restore-coverage) before using these operations.
 
 ---
 

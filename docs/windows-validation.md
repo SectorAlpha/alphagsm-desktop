@@ -102,6 +102,29 @@ engine, suitable image, and shared game-data location. The GUI checks those
 prerequisites separately. Windows ARM64 remains a desktop/runtime candidate;
 Terraria native hosting is not advertised on ARM64 until separately verified.
 
+## Backup and restore coverage
+
+Current Windows validation covers native binaries, resources, process behavior
+and Terraria world lifecycle. Archive round-trip validation is pending.
+
+AlphaGSM currently invokes external `zip` for backups and `unzip` for restores.
+Provide compatible `zip`/`unzip` commands on PATH as operating-system
+prerequisites. The current default backup timestamp contains colons, which
+[Windows forbids in normal filenames](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+In **Runtime & Config → User config**, configure a filename-safe format before
+creating Windows backups:
+
+```ini
+[backup]
+timestamptformat = %Y.%m.%d %H-%M-%S.%f
+```
+
+`timestamptformat` is the existing AlphaGSM configuration key, including its
+spelling. Configured environments with compatible tools and the filename-safe
+format may perform these operations. Native Windows acceptance still needs an
+actual backup, changed fixture, exact archive restore and content verification,
+plus archiver failure and prior-archive preservation checks.
+
 ## Required evidence
 
 The desktop release workflow runs these checks before uploading Windows bundles
