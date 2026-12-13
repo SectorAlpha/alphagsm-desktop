@@ -18,8 +18,6 @@ REPOSITORY = "SectorAlpha/AlphaGSM"
 ORIGIN = "https://github.com/" + REPOSITORY
 TARGETS = {f"{system}-{arch}" for system in ("linux", "macos", "windows")
            for arch in ("x86_64", "aarch64")}
-OPERATIONS = {"catalog", "mod-state", "module-commands", "settings", "connection",
-              "game-requirements", "first-start"}
 MAX_BYTES = 2 * 1024**3
 
 
