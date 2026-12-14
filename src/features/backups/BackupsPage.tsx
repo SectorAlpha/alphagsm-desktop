@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { ConsolePanel } from "../../components/ConsolePanel";
 import { listLocalServerBackupArchives } from "../local/api";
 import { useScreenshotScenario } from "../demo/scenarios";
@@ -74,8 +75,8 @@ export function BackupsPage() {
         <p className="eyebrow">Data Safety</p>
         <h2>Backups</h2>
         <p className="panel-copy">
-          Trigger and monitor backup and restore operations for local game servers.
-          Output streams live as the AlphaGSM backup process runs.
+          Backups require <code>zip</code> and restores require <code>unzip</code> on PATH.
+          On Windows, set a filename-safe backup timestamp in <Link to="/config" style={{ textDecoration: "underline" }}>Runtime &amp; Config</Link>.
         </p>
       </section>
 

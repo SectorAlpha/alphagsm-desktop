@@ -171,12 +171,27 @@ pub(crate) fn configure_background_command(command: &mut Command) {
     let _ = command;
 }
 
+/// Native release executables cannot infer the desktop's stable (non-versioned)
+/// configuration from their own installation directory.
+pub(crate) fn configure_local_cli_command(command: &mut Command, context: &DiscoveryContext) {
+    let paths = resolve_config_paths(context);
+    if let Some(root) = paths.alphagsm_root {
+        configure_managed_command(command, context, &root);
+    } else {
+        configure_background_command(command);
+        super::windows_docker::configure_docker_path(command, context);
+    }
+}
+
 pub(crate) fn configure_managed_command(
     command: &mut Command,
     context: &DiscoveryContext,
     root: &Path,
 ) {
     configure_background_command(command);
+    if let Some(path) = &context.path_env {
+        command.env("PATH", path);
+    }
     super::windows_docker::configure_docker_path(command, context);
     if root.join(".desktop-runtime.json").is_file() {
         let paths = resolve_config_paths(context);
@@ -185,6 +200,7 @@ pub(crate) fn configure_managed_command(
         }
         command
             .env("ALPHAGSM_USERCONFIG_LOCATION", paths.user_config_path)
+            .env_remove("ALPHAGSM_VERSION")
             .env_remove("PYTHONHOME")
             .env_remove("PYTHONPATH")
             .env("PYTHONNOUSERSITE", "1");

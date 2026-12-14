@@ -67,8 +67,7 @@ pub fn list_archives(context: &DiscoveryContext, server_id: &str) -> Result<Vec<
     // Legacy CLI restore without an argument is read-only archive enumeration.
     // Parse its exact filename field; never forward its mutable list index.
     let mut command = Command::new(executable);
-    crate::alphagsm::runtime_paths::configure_background_command(&mut command);
-    crate::alphagsm::windows_docker::configure_docker_path(&mut command, context);
+    crate::alphagsm::runtime_paths::configure_local_cli_command(&mut command, context);
     let output = command
         .args([server_id, "restore"])
         .stdin(Stdio::null())
@@ -178,6 +177,13 @@ mod tests {
             vec!["full 2026.zip"]
         );
         assert!(list_archives(&context, "saturday").is_err());
+        // A managed binary must use the stable desktop configuration rather
+        // than trying to infer it beside its versioned executable.
+        fs::write(root.join(".desktop-runtime.json"), "{}").unwrap();
+        fs::write(root.join("alphagsm.conf-template"), "[core]\n").unwrap();
+        fs::write(&executable, format!("#!/bin/sh\n[ \"$ALPHAGSM_CONFIG_LOCATION\" = '{}' ] || exit 7\nprintf 'No backups found.\\n'\n", config.display())).unwrap();
+        assert!(list_archives(&context, "friday.vanilla").unwrap().is_empty());
+
         fs::write(
             &executable,
             "#!/bin/sh\necho 'Archive listing failed' >&2\nexit 9\n",

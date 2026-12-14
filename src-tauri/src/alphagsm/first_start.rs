@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use super::discovery::{discover_local_environment_with_context, resolve_config_paths, DiscoveryContext};
-use super::runtime_paths::{configure_managed_command, resolve_support_script, resolve_venv_python};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,13 +82,9 @@ pub fn inspect_with_context(context: &DiscoveryContext, server_id: &str) -> Resu
     let data: Value = serde_json::from_slice(&bytes).map_err(|_| "The server definition could not be inspected.")?;
     let module_id = data.get("module").and_then(Value::as_str).ok_or("The registered game could not be identified.")?;
     let root = resolve_config_paths(context).alphagsm_root.ok_or("The game server runtime is unavailable.")?;
-    let python = resolve_venv_python(context, &root).ok_or("The game server runtime is unavailable.")?;
-    let helper = resolve_support_script(context, "first_start_helper.py").ok_or("The first-world helper is unavailable.")?;
-    let mut command = Command::new(python);
-    configure_managed_command(&mut command, context, &root);
-    let mut child = command.env("ALPHAGSM_ROOT", &root).args(["-I", "-B"]).arg(helper).arg(module_id)
+    let mut child = super::desktop_cli::command(context, &root, "first-start")?.arg(module_id)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "The world check could not start.")?;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + super::desktop_cli::probe_timeout(&root);
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,

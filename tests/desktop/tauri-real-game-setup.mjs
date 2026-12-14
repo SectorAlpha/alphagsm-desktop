@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { probeWindowsStartup } from "./windows-startup-probe.mjs";
 import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
+import { runReleasedCore } from "./tf2-acceptance-safety.mjs";
 import { waitForRetainedWindowsProfile } from "./windows-profile-readiness.mjs";
 
 assert.equal(process.env.ALPHAGSM_REAL_GAME_TEST, "1", "Set ALPHAGSM_REAL_GAME_TEST=1 to authorize this real game download.");
@@ -96,6 +97,23 @@ function recordWorldImportDiagnostics() {
   const version = readFileSync(pointer, "utf8").trim();
   assert(/^[a-f0-9-]+$/.test(version), "Invalid owned test runtime activation");
   const active = path.join(managed, "runtimes", version);
+  const activation = JSON.parse(readFileSync(path.join(active, ".desktop-runtime.json"), "utf8"));
+  if (activation.schemaVersion === 2) {
+    const variants = [["capabilities"], ["game-requirements", "terraria.vanilla"], ["first-start", "inspect", "lan-adventure"]].map((operation) => {
+      const answer = runReleasedCore(temp, active, activation, ["desktop", ...operation], env, 30000);
+      let payload; try { payload = JSON.parse(answer.stdout); } catch {}
+      return { operation: operation[0], exitCode: answer.status, result: {
+        result: answer.status === 0 && payload ? "passed" : "unavailable",
+        ...(payload?.protocolVersion === 1 ? { protocolVersion: 1 } : {}),
+        ...(payload?.moduleId === "terraria.vanilla" ? { moduleId: "terraria.vanilla" } : {}),
+        ...(["missing", "present", "unknown"].includes(payload?.worldState) ? { worldState: payload.worldState } : {}),
+      } };
+    });
+    const diagnostics = { mode: "released-cli", variants };
+    if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.imports.json`, `${JSON.stringify(diagnostics, null, 2)}\n`);
+    console.log("Isolated world API diagnostics:", JSON.stringify(diagnostics));
+    return;
+  }
   const python = path.join(active, windows ? "python/python.exe" : "python/bin/python3");
   const variants = ["original", "private-python"].map((pathMode) => {
     const probeEnv = { ...env };
@@ -118,6 +136,20 @@ function recordWindowsWorldState() {
   const version = readFileSync(pointer, "utf8").trim();
   assert(/^[a-f0-9-]+$/.test(version), "Invalid owned test runtime activation");
   const active = path.join(managed, "runtimes", version);
+  const activation = JSON.parse(readFileSync(path.join(active, ".desktop-runtime.json"), "utf8"));
+  if (activation.schemaVersion === 2) {
+    const connection = runReleasedCore(temp, active, activation, ["desktop", "connection", "lan-adventure"], env, 30000);
+    const world = runReleasedCore(temp, active, activation, ["desktop", "first-start", "inspect", "lan-adventure"], env, 30000);
+    let observedConnection, observedWorld;
+    try { observedConnection = JSON.parse(connection.stdout); observedWorld = JSON.parse(world.stdout); } catch {}
+    const result = { result: connection.status === 0 && world.status === 0 ? "captured" : "unavailable", observer: "released-cli",
+      running: typeof observedConnection?.running === "boolean" ? observedConnection.running : null,
+      worldState: ["missing", "present", "unknown"].includes(observedWorld?.worldState) ? observedWorld.worldState : "unknown",
+      canCreateWorld: observedWorld?.canCreateWorld === true };
+    if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.world-state.json`, `${JSON.stringify(result, null, 2)}\n`);
+    console.log("Isolated Windows world state:", JSON.stringify(result));
+    return;
+  }
   const answer = spawnSync(path.join(active, "python/python.exe"), ["-I", "-B",
     path.join(root, "tests/desktop/windows-world-state-probe.py"), temp, active, config,
     env.ALPHAGSM_USERCONFIG_LOCATION, "lan-adventure"],
@@ -260,7 +292,7 @@ try {
     consoleInputEncoding,
     ...(windowsPrerequisite ? { windowsPrerequisite } : {}),
     ...(windowsProfileReadiness ? { windowsProfileReadiness } : {}),
-    runtimeVersion: activation.version, runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
+    runtimeVersion: activation.version, runtimeSha256: activation.sha256, coreIdentity: activation.alphaGsm ?? null, desktopPatches: activation.desktopPatches,
     worldName: completedDefinition.worldname, worldSize: Number(completedDefinition.worldsize),
     checks: ["GUI private runtime setup with empty PATH", "real game download", "guided world creation and save", "runtime running and selected port in startup log", "automatic port forwarding disabled", "stop and reopen existing world", "app reopen", "verified final shutdown"] };
   console.log(JSON.stringify(evidence));

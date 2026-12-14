@@ -310,9 +310,20 @@ fn local_settings(context: &DiscoveryContext) -> (SettingsMap, SettingsMap, Opti
 }
 
 fn inspect_runtime(context: &DiscoveryContext, root: Option<&Path>) -> SetupCheck {
+    let mut reported_version = None;
     let ready = (|| {
         let root = root?;
         let executable = resolve_alphagsm_executable(context)?;
+        if super::desktop_cli::uses_binary_api(root) {
+            let mut capabilities = super::desktop_cli::command(context, root, "capabilities").ok()?;
+            let output = super::windows_docker::bounded_output(&mut capabilities, Duration::from_secs(30))?;
+            let capabilities = super::desktop_cli::capabilities(&output)?;
+            reported_version = capabilities.alpha_gsm_version.filter(|version| {
+                !version.is_empty() && version.len() <= 80
+                    && version.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
+            });
+            return Some(());
+        }
         let python = resolve_venv_python(context, root)?;
         let mut cli = Command::new(executable);
         configure_managed_command(&mut cli, context, root);
@@ -338,7 +349,8 @@ fn inspect_runtime(context: &DiscoveryContext, root: Option<&Path>) -> SetupChec
             SetupCheckId::Runtime,
             SetupCheckState::Ready,
             None,
-            "Server software and its supporting tools can run.",
+            reported_version.map(|version| format!("AlphaGSM {version} and its desktop operations are ready."))
+                .unwrap_or_else(|| "Server software and its supporting tools can run.".into()),
         )
     } else {
         item(SetupCheckId::Runtime, SetupCheckState::NeedsInstall, Some(SetupCheckAction::PrepareRuntime),
@@ -638,7 +650,7 @@ fn inspect_game(
             ),
         );
     }
-    if let Some(platforms) = local_module_install_platforms(context, &module.id) {
+    if let Some(platforms) = module.install_platforms.clone().or_else(|| local_module_install_platforms(context, &module.id)) {
         if !platforms.iter().any(|platform| platform == os) {
             return (Some(module.id.clone()), item(SetupCheckId::Game, SetupCheckState::Unavailable,
                 Some(SetupCheckAction::ReviewGameRequirement),
@@ -1072,12 +1084,15 @@ mod tests {
         .unwrap();
         fs::write(
             source.join("gamemodules/tf2/main.py"),
-            include_str!("../../resources/runtime/AlphaGSM/src/gamemodules/teamfortress2/main.py"),
+            "from utils import steamcmd\n",
         )
         .unwrap();
         fs::write(
             source.join("utils/steamcmd.py"),
-            include_str!("../../resources/runtime/AlphaGSM/src/utils/steamcmd.py"),
+            r#"def install_steamcmd():
+    if PLATFORM != "linux":
+        raise RuntimeError("Linux is required")
+"#,
         )
         .unwrap();
     }

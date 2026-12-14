@@ -142,6 +142,10 @@ fn engine_status(path: &Path) -> Option<String> {
     )
 }
 pub(crate) fn bounded_output(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
+    bounded_output_with_limit(command, timeout, 16 * 1024)
+}
+
+pub(crate) fn bounded_output_with_limit(command: &mut Command, timeout: Duration, limit: usize) -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -157,8 +161,8 @@ pub(crate) fn bounded_output(command: &mut Command, timeout: Duration) -> Option
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let read = stdout.take(16385).read_to_end(&mut bytes);
-        let _ = send.send(read.ok().filter(|_| bytes.len() <= 16384).map(|_| bytes));
+        let read = stdout.take(limit as u64 + 1).read_to_end(&mut bytes);
+        let _ = send.send(read.ok().filter(|_| bytes.len() <= limit).map(|_| bytes));
     });
     let deadline = Instant::now() + timeout;
     let success = loop {
