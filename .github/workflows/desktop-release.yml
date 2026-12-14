@@ -297,6 +297,31 @@ jobs:
         shell: pwsh
         run: ./scripts/install-windows-ci-bundle.ps1
 
+      - name: Provide explicit Windows archive prerequisites
+        if: matrix.target == 'windows-x86_64'
+        id: archive-tools
+        # Official action; pacman verifies the signed MSYS2 packages. These
+        # Info-ZIP tools are CI prerequisites, never desktop bundle contents.
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        with:
+          msystem: MSYS
+          path-type: strict
+          install: zip unzip libiconv
+
+      - name: Verify installed Windows core backup and exact archive restore
+        if: matrix.target == 'windows-x86_64'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          ALPHAGSM_WINDOWS_ARCHIVE_TEST: '1'
+          ARCHIVE_MSYS2_ROOT: ${{ steps.archive-tools.outputs.msys2-location }}
+        run: >-
+          python scripts/verify-windows-backups.py
+          --desktop-binary "$env:ALPHAGSM_DESKTOP_BINARY"
+          --release-lock scripts/alphagsm-release-lock.v1.json
+          --msys2-root "$env:ARCHIVE_MSYS2_ROOT"
+          --output windows-archive-acceptance.json
+
       # Install the publisher's legacy x86 dependency only on the disposable
       # hosted test machine. The product opens an interactive installer instead.
       - name: Prepare official Windows Terraria prerequisite
@@ -371,6 +396,7 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*
+            windows-archive-acceptance.json
             windows-terraria-prerequisite.json
             windows-directx-prerequisite.json
             windows-xna-prerequisite.json
@@ -393,6 +419,7 @@ jobs:
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*
+            windows-archive-acceptance.json
             windows-terraria-prerequisite.json
             windows-directx-prerequisite.json
             windows-xna-prerequisite.json

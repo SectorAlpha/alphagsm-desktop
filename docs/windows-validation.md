@@ -125,6 +125,24 @@ format may perform these operations. Native Windows acceptance still needs an
 actual backup, changed fixture, exact archive restore and content verification,
 plus archiver failure and prior-archive preservation checks.
 
+The Windows x64 installed-package lane now requires that archive journey through
+`scripts/verify-windows-backups.py`, once the genuine published core release lock
+is available. It verifies the installed NSIS runtime ZIP and executable against
+that lock, extracts those exact core bytes into a disposable profile, and runs
+the ordinary CLI with tiny world/config fixtures. This is compiled-core archive
+acceptance, separate from the desktop GUI game journey.
+
+CI provides [MSYS2's zip](https://github.com/msys2/MSYS2-packages/tree/master/zip)
+and [unzip](https://github.com/msys2/MSYS2-packages/tree/master/unzip) packages
+through its signed package manager. Both carry Info-ZIP license notices; the
+package installation retains them, and the acceptance report records their
+hashes, package versions and actual tool/DLL hashes. These tools are disposable
+runner prerequisites and are not redistributed in the application. The tested
+core receives only the staged archiver directory and Windows system directories
+on PATH, with host Python, source imports and global AlphaGSM configuration
+excluded. Missing tools or notices fail the check. Native execution and its
+`windows-archive-acceptance.json` report remain pending until that lane runs.
+
 ## Required evidence
 
 The desktop release workflow runs these checks before uploading Windows bundles
@@ -133,9 +151,10 @@ or attaching them to a draft release.
 | Check | What it establishes | Evidence |
 | --- | --- | --- |
 | Four upstream native Windows tests, with an exact no-skip assertion | Windows process handles, endpoint file contention, Job Object descendant cleanup, console break events | `windows-native-unit-results.xml` |
-| Private runtime pack process check with empty PATH | Bundled Python can start a process, survive the starting invocation, send console input, save/stop, restart and force cleanup without installed Python | `runtime-pack/process-verification.json` |
+| Release-locked native core resources | Original upstream ZIP, native target, protocol, executable checksum and redistribution notices match the published release pin | `runtime-pack/manifest.json`, bundled ZIP and its `release.json` |
 | Actual Windows x64 installed desktop GUI journey | Verified NSIS installation/payload, GUI preparation, a real Terraria download, world creation/save, observed startup on the selected port, connection address, ordinary Stop, existing-world restart, reopening the app and final shutdown | `windows-webview-diagnostics/installer.json`, `windows-real-game.json` |
-| Native runtime installer test | Verified extraction/activation works using private Python and disposable configured data paths | CI test log |
+| Native runtime installer test | Verified release-locked extraction/activation and core desktop operations work without system Python in disposable configured data paths | CI test log |
+| Windows x64 installed core archive journey | Exact packaged core, documented safe timestamp, real zip/unzip backup and byte-verified restore, nonzero backup failure with unchanged prior archive | `windows-archive-acceptance.json` |
 
 The real-game test verifies a saved world, fresh game startup logs and the
 running runtime. It does not establish a human player's successful join or
