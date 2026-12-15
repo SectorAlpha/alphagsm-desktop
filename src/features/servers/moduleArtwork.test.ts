@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import placeholder from "../../assets/module-art/server-placeholder-grid.svg";
-import tf2Cover from "../../assets/module-art/tf2-industrial-trainyard.jpg";
-import tf2Logo from "../../assets/module-logos/tf2-logo.png";
+import tf2Cover from "../../assets/game-art/teamfortress2.svg";
+
 import { getModuleArtwork } from "./moduleArtwork";
 
 describe("module artwork lookup", () => {
@@ -19,14 +19,14 @@ describe("module artwork lookup", () => {
     expect(artwork.src === placeholder).toBe(true);
   });
 
-  it("keeps existing artwork for a known namespace", () => {
+  it("keeps distinct artwork for known variants", () => {
     expect(getModuleArtwork({ id: "minecraft.custom", namespace: "minecraft" }))
-      .toEqual(getModuleArtwork({ id: "minecraft.vanilla", namespace: "minecraft" }));
+      .not.toEqual(getModuleArtwork({ id: "minecraft.vanilla", namespace: "minecraft" }));
   });
 
-  it("selects the existing TF2 cover and official logo for the native canonical ID", () => {
+  it("selects the TF2 background independently of its identifying logo", () => {
     expect(getModuleArtwork({ id: "teamfortress2", namespace: null })).toMatchObject({
-      src: tf2Cover, officialLogoSrc: tf2Logo,
+      src: tf2Cover,
     });
   });
 });

@@ -16,7 +16,10 @@
     "desktop:build": "tauri build",
     "test:desktop:setup": "node ./tests/desktop/tauri-guided-setup.mjs",
     "test:desktop:real-game": "node ./tests/desktop/tauri-real-game-setup.mjs",
-    "test:desktop:tf2": "node ./tests/desktop/tauri-real-tf2-setup.mjs"
+    "test:desktop:tf2": "node ./tests/desktop/tauri-real-tf2-setup.mjs",
+    "artwork:check": "node scripts/generate-game-art.mjs --check",
+    "artwork:generate": "node scripts/generate-game-art.mjs",
+    "prebuild": "npm run artwork:check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

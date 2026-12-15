@@ -31,3 +31,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+declare module "*.txt?raw" { const text: string; export default text; }
+
+declare module "*.webp" { const src: string; export default src; }

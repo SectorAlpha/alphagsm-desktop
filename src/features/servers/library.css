@@ -128,3 +128,15 @@
   .server-library-populated .library-hero .library-hero-actions { margin-top: 12px; gap: 8px; }
   .library-continue { gap: 3px 10px; padding: 11px 12px; }
 }
+
+.library-card-logo { max-width: 78%; height: 44px; max-height: 42%; object-position: left center; }
+
+.shelf-game .shelf-logo {
+  inset: 12px auto auto 12px;
+  width: auto;
+  height: 40px;
+  max-width: 65%;
+  max-height: 26%;
+  object-fit: contain;
+  z-index: 0;
+}

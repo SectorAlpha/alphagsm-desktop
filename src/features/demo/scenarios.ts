@@ -602,8 +602,8 @@ const screenshotScenarios: Record<ScreenshotScenarioName, ScreenshotScenario> = 
     commandResults: {},
     sshNodes: sshPreviewNodes,
     sshServersByNode: {
-      "ssh-west": [{ nodeId: "ssh-west", serverId: "tf2-main" }],
-      "ssh-east": [{ nodeId: "ssh-east", serverId: "tf2-main" }],
+      "ssh-west": [{ nodeId: "ssh-west", serverId: "tf2-main", moduleId: "tf2" }],
+      "ssh-east": [{ nodeId: "ssh-east", serverId: "tf2-main", moduleId: "tf2" }],
     },
     sshErrorsByNode: { "ssh-offline": "Host key for pending.ssh.example is not trusted yet. Review the fingerprint in Nodes before trusting this machine." },
     sshGameModulesByNode: { "ssh-west": localGameModules, "ssh-east": localGameModules },

@@ -1,10 +1,10 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { Download, Link2, Server } from "lucide-react";
 import { startTransition, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { RemoteAccessCallout } from "../../components/RemoteAccessCallout";
 import { isTauriRuntime } from "../../platform/runtime";
 import { LibraryServerCard, type LibraryInstance } from "./LibraryServerCard";
-import { getModuleArtwork } from "./moduleArtwork";
 import { readSetupDraft } from "../setup/setupDraft";
 import { gameCatalogHref } from "./gameCatalog";
 import { useServerDisplayNames } from "./serverNames";
@@ -24,7 +24,7 @@ import {
   type ServerBannerOverrides,
 } from "./serverVisuals";
 
-const heroPhoto = getModuleArtwork({ id: "minecraft.vanilla", namespace: "minecraft" });
+const heroPhoto = { sourceUrl: "https://unsplash.com/photos/aerial-shot-of-forest-2Hzmz15wGik", photographerName: "pine watt" };
 
 type RemoteLoadState = "idle" | "loading" | "ready" | "error";
 
@@ -144,8 +144,8 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
     instance(server.id, server.name, { transport: "controller" }, "Remote controller", server.status,
       [server.location, server.map], isRemoteScenario ? screenshotScenario?.serverDetails[server.id]?.module : null));
   const sshInstances = sshFleet.nodes.flatMap((node) =>
-    (sshFleet.inventoryByNode[node.id]?.servers ?? []).map(({ serverId }) =>
-      instance(serverId, serverId, { transport: "ssh", nodeId: node.id }, node.name, "Status unknown", ["ssh", node.host])));
+    (sshFleet.inventoryByNode[node.id]?.servers ?? []).map(({ serverId, moduleId }) =>
+      instance(serverId, serverId, { transport: "ssh", nodeId: node.id }, node.name, "Status unknown", ["ssh", node.host], moduleId ?? null)));
   const instances = preferredFleetScope === "remote"
     ? [...controllerInstances, ...localInstances, ...sshInstances]
     : [...localInstances, ...controllerInstances, ...sshInstances];
@@ -309,6 +309,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         </p>}
       </section>
 
+      <MinecraftNotice ids={visible.map(entry => entry.moduleId)} />
       {unconfiguredBrowser && !instances.length && !loading && <LibraryGameShelf />}
 
       <div className="library-diagnostics">

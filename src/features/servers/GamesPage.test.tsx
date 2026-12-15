@@ -30,7 +30,7 @@ describe("Browse Games", () => {
     expect(screen.getByText(/browse.only/i)).toBeVisible();
     fireEvent.change(screen.getByRole("searchbox", { name: /search games/i }), { target: { value: "fortress" } });
     expect(screen.queryByRole("link", { name: /Minecraft/ })).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: /Team Fortress 2/ }));
+    fireEvent.click(screen.getByRole("link", { name: "Team Fortress 2" }));
     expect(await screen.findByRole("heading", { name: "Team Fortress 2" })).toBeVisible();
     expect(screen.getByText(/desktop app/i)).toBeVisible();
     expect(screen.queryByRole("button", { name: /download.*set up/i })).toBeNull();

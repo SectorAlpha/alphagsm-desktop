@@ -1,4 +1,6 @@
 import "@testing-library/jest-dom/vitest";
+import { getModuleArtwork } from "./moduleArtwork";
+import placeholderArt from "../../assets/module-art/server-placeholder-grid.svg";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -186,9 +188,9 @@ describe("ServerCreatePage", () => {
     });
 
     const gameArt = screen.getByRole("region", { name: "Team Fortress 2 banner" });
-    expect(gameArt.querySelector("img[src*=tf2-industrial-trainyard]")).toBeTruthy();
-    expect(within(gameArt).getByText("Howei Wang")).toBeInTheDocument();
-    expect(within(gameArt).getByText(/Logo via/i)).toBeInTheDocument();
+    expect(gameArt.querySelector(".games-art > img")).toHaveAttribute("src", getModuleArtwork({ id: "tf2", namespace: null }).src);
+    expect(within(gameArt).getByText("Sector Alpha contributors")).toBeInTheDocument();
+    expect(within(gameArt).getByText("GPL-3.0-or-later")).toBeInTheDocument();
     expect(gameArt.querySelector("img[src*=tf2-logo]")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Server name"), {
@@ -241,8 +243,8 @@ describe("ServerCreatePage", () => {
     });
 
     const banner = screen.getByRole("region", { name: /ops sandbox banner/i });
-    expect(banner.querySelector("img")).toBeNull();
-    expect(within(banner).getByText("OS", { selector: ".games-lettermark" })).toBeInTheDocument();
+    expect(banner.querySelector("img")).toHaveAttribute("src", placeholderArt);
+    expect(banner.querySelector("img")).toHaveAttribute("alt", "");
     expect(within(banner).getByRole("heading", { name: "Ops Sandbox" })).toBeInTheDocument();
     expect(screen.queryByText(/Logo via/i)).not.toBeInTheDocument();
   });
@@ -260,7 +262,7 @@ describe("ServerCreatePage", () => {
     fireEvent.change(search, { target: { value: "Counter-Strike" } });
     expect(screen.getByRole("link", { name: "Counter-Strike 2" })).toHaveAttribute("href", "/servers/create?module=counterstrike2");
     fireEvent.change(search, { target: { value: "Left 4 Dead" } });
-    expect(screen.getByText("Left 4 Dead 2")).toBeVisible();
+    expect(screen.getByText("Left 4 Dead 2", { selector: ".games-card-title" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Left 4 Dead 2" })).toBeNull();
   });
 

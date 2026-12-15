@@ -1,9 +1,11 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { useEffect, useState } from "react";
 import type { LocalGameModule } from "../local/api";
 import { filterGames } from "./gameCatalog";
 import { GameCover } from "./GameCover";
 import { GameArtworkCredit } from "./GameArtworkCredit";
-import { getModuleArtwork } from "./moduleArtwork";
+import { useGameArtwork } from "./gamePictures";
+import { GamePictureControls } from "./GamePictureControls";
 
 export function GameModulePicker({ modules, selectedModuleId, searchText, onSelect, disabled }: {
   modules: LocalGameModule[];
@@ -17,14 +19,15 @@ export function GameModulePicker({ modules, selectedModuleId, searchText, onSele
   const matches = filterGames(modules, searchText);
   const visible = matches.slice(0, limit);
   const selectedGame = modules.find((module) => module.id === selectedModuleId);
-  const selectedArt = selectedGame && getModuleArtwork(selectedGame);
+  const selectedArt = useGameArtwork({ id: selectedGame?.id ?? "", namespace: selectedGame?.namespace ?? null });
   return <>
     {selectedGame && selectedArt && <section className="install-heading" aria-label={`${selectedGame.displayName} banner`}>
-      <GameCover game={selectedGame} />
+      <GameCover game={selectedGame} showTitle />
       <div className="install-title">
         <h3>{selectedGame.displayName}</h3>
+        <GamePictureControls id={selectedGame.id} title={selectedGame.displayName} />
         <p>{selectedGame.id}</p>
-        {(selectedArt.sourceLabel === "Unsplash" || selectedArt.officialLogoSrc) && <details className="games-credits">
+        {(Boolean(selectedArt.src)) && <details className="games-credits">
           <summary>Artwork credits</summary><GameArtworkCredit artwork={selectedArt} />
         </details>}
       </div>
@@ -42,6 +45,7 @@ export function GameModulePicker({ modules, selectedModuleId, searchText, onSele
         </button>
       </li>)}
     </ul>
+    {!selectedArt.label.startsWith("Minecraft") && <MinecraftNotice ids={visible.map(game => game.id)} />}
     {matches.length === 0 && <p role="status" className="panel-copy">No games match this search.</p>}
     {limit < matches.length && <button type="button" className="action-button action-button-secondary games-more"
       disabled={disabled} onClick={() => setLimit((current) => current + 24)}>Show more games</button>}

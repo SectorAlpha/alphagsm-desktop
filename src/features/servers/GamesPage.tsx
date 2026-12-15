@@ -1,3 +1,4 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -9,7 +10,9 @@ import { browserGames, filterGames, gameCatalogHref, setupForGameHref } from "./
 import { GuidedSetupSteps } from "../setup/GuidedSetupSteps";
 import { allocateInstanceId, readSetupDraft, shouldResumeSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { GameCover } from "./GameCover";
+import { ArtworkNotices } from "./ArtworkNotices";
 import { GameArtworkCredit } from "./GameArtworkCredit";
+import { useGameArtwork } from "./gamePictures";
 import { getModuleArtwork } from "./moduleArtwork";
 import { useCreationCatalog } from "./useCreationCatalog";
 import "./games.css";
@@ -42,7 +45,7 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
   const visible = matches.slice(0, limit);
   const credited = visible.filter((game) => {
     const art = getModuleArtwork(game);
-    return art.sourceLabel === "Unsplash" || art.officialLogoSrc;
+    return Boolean(art.src);
   });
   const machine = ssh ? node?.name : "this computer";
   const missingMachine = !browser && ssh && !node;
@@ -121,12 +124,14 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
         )}
         {visible.length < matches.length && <button className="action-button action-button-secondary games-more"
           onClick={() => setMore({ key, count: limit + 24 })}>Show more games</button>}
+        <MinecraftNotice ids={visible.map(game => game.id)} />
         {credited.length > 0 && <details className="games-credits">
           <summary>Artwork credits</summary>
-          <ul>{credited.map((game) => <li key={game.id}><strong>{game.displayName}</strong> · <GameArtworkCredit artwork={getModuleArtwork(game)} /></li>)}</ul>
+          <ul>{credited.map((game) => <li key={game.id}><strong>{game.displayName}</strong> · <CatalogArtworkCredit game={game} /></li>)}</ul>
         </details>}
       </>}
-    </section>
+    <ArtworkNotices />
+</section>
   );
 }
 
@@ -144,4 +149,8 @@ function GameCard({ game, browseOnly, href, action, onChoose }: { game: LocalGam
   return <li className={selectable ? "games-card" : "games-card games-card-disabled"}>
     {selectable ? <Link aria-label={game.displayName} to={href} onClick={onChoose}>{content}</Link> : <div>{content}</div>}
   </li>;
+}
+
+function CatalogArtworkCredit({ game }: { game: LocalGameModule }) {
+  return <GameArtworkCredit artwork={useGameArtwork(game)} />;
 }
