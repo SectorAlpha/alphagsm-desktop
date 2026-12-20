@@ -7,6 +7,9 @@ on:
       - ".github/workflows/unit-tests.yml"
       - "scripts/ci-desktop-targets.py"
       - "scripts/desktop-release-assets.py"
+      - "scripts/binary_release.py"
+      - "scripts/pin-alphagsm-release.py"
+      - "scripts/build-binary-runtime-pack.py"
       - "tests/ci/**"
       - "package.json"
       - "package-lock.json"
@@ -21,6 +24,9 @@ on:
       - ".github/workflows/unit-tests.yml"
       - "scripts/ci-desktop-targets.py"
       - "scripts/desktop-release-assets.py"
+      - "scripts/binary_release.py"
+      - "scripts/pin-alphagsm-release.py"
+      - "scripts/build-binary-runtime-pack.py"
       - "tests/ci/**"
       - "package.json"
       - "package-lock.json"
@@ -70,6 +76,9 @@ jobs:
 
       - name: Install frontend dependencies from the lockfile
         run: npm ci
+
+      - name: Verify published-core consumer and archive contracts
+        run: python -m unittest discover -s tests/desktop -p test_binary_release_runtime.py
 
       - name: Test Windows retained-profile readiness policy
         run: node tests/desktop/windows-profile-readiness.test.mjs

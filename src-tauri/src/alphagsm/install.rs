@@ -47,14 +47,43 @@ struct RuntimePack {
     #[serde(default)]
     desktop_patches: Vec<String>,
     entry_points: RuntimeEntryPoints,
+    alpha_gsm: Option<ReleaseIdentity>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RuntimeEntryPoints {
     cli: String,
-    python: String,
-    catalog: String,
+    python: Option<String>,
+    catalog: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReleaseIdentity {
+    version: String,
+    revision: String,
+    asset: String,
+    sha256: String,
+    protocol_version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseRecord {
+    schema_version: u32,
+    version: String,
+    target: String,
+    revision: String,
+    repository: String,
+    protocol_version: u32,
+    binary: ReleaseExecutable,
+}
+
+#[derive(Deserialize)]
+struct ReleaseExecutable {
+    path: String,
+    sha256: String,
 }
 
 pub fn install_local_alphagsm(resources: &Path) -> Result<InstallLocalAlphaGsmResult, String> {
@@ -161,7 +190,9 @@ fn install_with_progress(
         progress("Verifying server software");
         smoke_test(&staging, &pack, context)?;
         fs::write(staging.join(".desktop-runtime.json"), serde_json::json!({
-            "schemaVersion":1,"target":pack.target,"version":pack.version,"sha256":pack.sha256, "desktopPatches":pack.desktop_patches
+            "schemaVersion":if pack.alpha_gsm.is_some() { 2 } else { 1 },
+            "target":pack.target,"version":pack.version,"sha256":pack.sha256,
+            "desktopPatches":pack.desktop_patches,"alphaGsm":pack.alpha_gsm
         }).to_string()).map_err(|error| error.to_string())?;
         let version_name = format!("{}-{}", pack.sha256, unique_stamp()?);
         let version_root = base.join("runtimes").join(&version_name);
@@ -278,7 +309,7 @@ fn resolve_runtime_pack(
         let manifest: RuntimeManifest =
             serde_json::from_slice(&fs::read(&manifest_path).map_err(|error| error.to_string())?)
                 .map_err(|error| format!("The bundled runtime manifest is invalid: {error}"))?;
-        if manifest.schema_version != 1 {
+        if !matches!(manifest.schema_version, 1 | 2) {
             return Err("Unsupported runtime manifest version.".into());
         }
         let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
@@ -291,6 +322,9 @@ fn resolve_runtime_pack(
             .ok_or_else(|| format!("No verified runtime pack is available for {target}."))?;
         if matching.next().is_some() {
             return Err("The runtime manifest has duplicate targets.".into());
+        }
+        if (manifest.schema_version == 2) != pack.alpha_gsm.is_some() {
+            return Err("The runtime's release identity does not match its manifest version.".into());
         }
         validate_pack(&pack)?;
         return Ok((directory, pack));
@@ -316,12 +350,19 @@ fn validate_pack(pack: &RuntimePack) -> Result<(), String> {
     if archive.components().count() != 1 {
         return Err("Runtime archive must be adjacent to its manifest.".into());
     }
-    for entry in [
-        &pack.entry_points.cli,
-        &pack.entry_points.python,
-        &pack.entry_points.catalog,
-    ] {
-        safe_relative_path(entry)?;
+    safe_relative_path(&pack.entry_points.cli)?;
+    if let Some(identity) = &pack.alpha_gsm {
+        if identity.protocol_version != 1 || identity.version != pack.version
+            || identity.asset != pack.archive || identity.sha256 != pack.sha256
+            || identity.revision.len() != 40 || !identity.revision.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || pack.entry_points.cli != format!("bin/{}", super::console::cli_name())
+            || pack.entry_points.python.is_some() || pack.entry_points.catalog.is_some()
+        {
+            return Err("Invalid published AlphaGSM release identity.".into());
+        }
+    } else {
+        safe_relative_path(pack.entry_points.python.as_deref().ok_or("Missing runtime Python entry point.")?)?;
+        safe_relative_path(pack.entry_points.catalog.as_deref().ok_or("Missing runtime catalog entry point.")?)?;
     }
     Ok(())
 }
@@ -406,59 +447,99 @@ fn extract_pack(archive: &Path, staging: &Path, pack: &RuntimePack) -> Result<()
             .map_err(|e| e.to_string())?;
         }
     }
-    for entry in [
-        &pack.entry_points.cli,
-        &pack.entry_points.python,
-        &pack.entry_points.catalog,
-        "src/core/main.py",
-        "src/server/module_aliases.json",
-        "alphagsm.conf-template",
-    ] {
+    let mut required = vec![pack.entry_points.cli.as_str(), "alphagsm.conf-template"];
+    if pack.alpha_gsm.is_some() {
+        required.extend(["release.json", "LICENSE", "CREDITS"]);
+    } else {
+        required.extend([
+            pack.entry_points.python.as_deref().ok_or("Missing runtime Python entry point.")?,
+            pack.entry_points.catalog.as_deref().ok_or("Missing runtime catalog entry point.")?,
+            "src/core/main.py", "src/server/module_aliases.json",
+        ]);
+    }
+    for entry in required {
         if !staging.join(entry).is_file() {
             return Err(format!("Runtime pack entry point is missing: {entry}"));
+        }
+    }
+    if let Some(identity) = &pack.alpha_gsm {
+        let record: ReleaseRecord = serde_json::from_reader(fs::File::open(staging.join("release.json")).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("Invalid AlphaGSM release record: {e}"))?;
+        if record.schema_version != 1 || record.version != pack.version || record.target != pack.target
+            || record.revision != identity.revision || record.repository != "SectorAlpha/AlphaGSM"
+            || record.protocol_version != identity.protocol_version || record.binary.path != pack.entry_points.cli
+        {
+            return Err("The executable's release record differs from its pinned identity.".into());
+        }
+        if sha256_hex(&staging.join(&pack.entry_points.cli))? != record.binary.sha256 {
+            return Err("The released AlphaGSM executable checksum differs from its release record.".into());
         }
     }
     Ok(())
 }
 
 fn smoke_test(root: &Path, pack: &RuntimePack, context: &DiscoveryContext) -> Result<(), String> {
+    let profile = unique_directory(root, ".smoke-profile")?;
+    fs::write(profile.join("user.conf"), "").map_err(|e| e.to_string())?;
     let mut cli = Command::new(root.join(&pack.entry_points.cli));
     cli.arg("--version");
-    let output = bounded_smoke_command(&mut cli, root, context)?;
-    if !output.contains("AlphaGSM") {
-        return Err("The runtime CLI did not identify itself as AlphaGSM.".into());
-    }
-    let mut python = Command::new(root.join(&pack.entry_points.python));
-    python
-        .arg("-I")
-        .arg("-B")
-        .arg(root.join(&pack.entry_points.catalog));
-    let output = bounded_smoke_command(&mut python, root, context)?;
+    let output = bounded_smoke_command(&mut cli, root, &profile, context)?;
+    let output = if pack.alpha_gsm.is_some() {
+        if output.trim() != format!("AlphaGSM {}", pack.version) {
+            return Err("The executable did not report the pinned AlphaGSM version.".into());
+        }
+        let mut capabilities = Command::new(root.join(&pack.entry_points.cli));
+        capabilities.args(["desktop", "capabilities"]);
+        let data = bounded_smoke_command(&mut capabilities, root, &profile, context)?;
+        let capabilities = super::desktop_cli::capabilities(data.as_bytes())
+            .ok_or("The executable does not support the required desktop operations.")?;
+        if capabilities.alpha_gsm_version.as_deref().is_some_and(|reported| reported != pack.version) {
+            return Err("The desktop protocol did not identify the pinned AlphaGSM version.".into());
+        }
+        let mut catalog = Command::new(root.join(&pack.entry_points.cli));
+        catalog.args(["desktop", "catalog"]);
+        bounded_smoke_command(&mut catalog, root, &profile, context)?
+    } else {
+        if !output.contains("AlphaGSM") {
+            return Err("The runtime CLI did not identify itself as AlphaGSM.".into());
+        }
+        let mut python = Command::new(root.join(pack.entry_points.python.as_deref().ok_or("Missing runtime Python entry point.")?));
+        python.args(["-I", "-B"]).arg(root.join(pack.entry_points.catalog.as_deref().ok_or("Missing runtime catalog entry point.")?));
+        bounded_smoke_command(&mut python, root, &profile, context)?
+    };
     let catalog: serde_json::Value = serde_json::from_str(output.trim())
-        .map_err(|_| "The private Python catalog check returned invalid data.")?;
+        .map_err(|_| "The AlphaGSM catalog check returned invalid data.")?;
     if catalog
         .get("modules")
         .and_then(|value| value.as_array())
         .filter(|modules| !modules.is_empty())
         .is_none()
     {
-        return Err("The private Python catalog check found no game modules.".into());
+        return Err("The AlphaGSM catalog check found no game modules.".into());
     }
-    Ok(())
+    fs::remove_dir_all(profile).map_err(|e| e.to_string())
 }
 
 fn bounded_smoke_command(
     command: &mut Command,
     root: &Path,
+    profile: &Path,
     context: &DiscoveryContext,
 ) -> Result<String, String> {
     // Smoke tests never inherit a developer's Python, site-packages or config.
-    let capture = root.join(format!(".smoke-{}", unique_stamp()?));
+    let capture = profile.join("output");
     let file = fs::File::create(&capture).map_err(|e| e.to_string())?;
     let errors = file.try_clone().map_err(|e| e.to_string())?;
     command
         .current_dir(root)
+        .env("HOME", profile)
+        .env("USERPROFILE", profile)
+        .env("LOCALAPPDATA", profile)
+        .env("APPDATA", profile)
+        .env("XDG_DATA_HOME", profile)
+        .env("XDG_CONFIG_HOME", profile)
         .env("PATH", context.path_env.as_deref().unwrap_or(""))
+        .env_remove("ALPHAGSM_VERSION")
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
         .env("PYTHONNOUSERSITE", "1")
@@ -468,15 +549,24 @@ fn bounded_smoke_command(
         )
         .env(
             "ALPHAGSM_USERCONFIG_LOCATION",
-            root.join(".smoke-user.conf"),
+            profile.join("user.conf"),
         )
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(errors));
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Cannot run private runtime check: {e}"))?;
     let start = Instant::now();
+    // A concurrent fork can briefly retain the just-extracted file's write
+    // descriptor until exec closes it. ETXTBSY means the check never started.
+    let mut child = loop {
+        match command.spawn() {
+            Ok(child) => break child,
+            #[cfg(unix)]
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY)
+                && start.elapsed() < Duration::from_millis(500) =>
+                std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => return Err(format!("Cannot run private runtime check: {error}")),
+        }
+    };
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
@@ -703,6 +793,96 @@ mod guided_setup_tests {
         assert_eq!(active_managed_runtime_digest(&context).unwrap(), None,
             "A configured external CLI stays external even when a managed activation also exists");
         assert_eq!(fs::read_to_string(base.join(".runtime-current")).unwrap(), "abc123");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn smoke_waits_for_a_transient_executable_write_descriptor_to_close() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = unique_temp_dir("runtime-executable-busy").unwrap();
+        let context = context(&root);
+        let executable = root.join("probe");
+        fs::write(&executable, "#!/bin/sh\necho ready\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let writer = fs::OpenOptions::new().write(true).open(&executable).unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+        let profile = unique_directory(&root, "profile").unwrap();
+        let result = bounded_smoke_command(&mut Command::new(executable), &root, &profile, &context);
+        closer.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(result.unwrap().trim(), "ready");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_binary_pack_and_reads_catalog_without_python_or_sources() {
+        use zip::write::SimpleFileOptions;
+        let root = unique_temp_dir("released-binary-install").unwrap();
+        let context = context(&root);
+        let resources = root.join("packaged");
+        let packs = resources.join("resources/runtime-packs");
+        fs::create_dir_all(&packs).unwrap();
+        let archive = packs.join("binary.zip");
+        let cli = r#"#!/bin/sh
+case "$*" in
+    --version) echo 'AlphaGSM 1.2.3';;
+    "desktop capabilities") echo '{"protocolVersion":1,"alphaGsmVersion":"1.2.3","operations":["catalog","mod-state","module-commands","settings","connection","game-requirements","first-start"]}';;
+    "desktop catalog") echo '{"modules":["tf2"],"aliases":{"teamfortress2":"tf2"},"disabled":{"tf2":"maintenance"},"installPlatforms":{"tf2":["linux"]}}';;
+    "desktop game-requirements tf2") echo '{"moduleId":"tf2","requirementsKnown":true,"fields":[],"unsupportedInputs":[],"requiresManualSetup":false,"agreement":null,"directoryRequiresPort":false}';;
+    *) exit 2;;
+esac
+"#;
+        let source_cli = root.join("release-asset");
+        fs::write(&source_cli, cli).unwrap();
+        let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let write_pack = |executable_digest: String| {
+            let record = serde_json::json!({
+                "schemaVersion":1,"version":"1.2.3","revision":"a".repeat(40),"target":target,
+                "protocolVersion":1,"repository":"SectorAlpha/AlphaGSM",
+                "binary":{"path":"bin/alphagsm","sha256":executable_digest}
+            }).to_string();
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            for (name, content) in [("bin/alphagsm", cli), ("alphagsm.conf-template", "[runtime]\nbackend=process\n"),
+                                    ("release.json", record.as_str()), ("LICENSE", "fixture license"), ("CREDITS", "fixture credits"),
+                                    ("notices/runtime.txt", "fixture notice")] {
+                zip.start_file(name, SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
+                zip.write_all(content.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+            let digest = sha256_hex(&archive).unwrap();
+            let manifest = serde_json::json!({
+                "schemaVersion":2,"packs":[{
+                    "target":target, "version":"1.2.3", "archive":"binary.zip", "sha256":digest,
+                    "archiveBytes":archive.metadata().unwrap().len(), "unpackedBytes":4096,
+                    "entryPoints":{"cli":"bin/alphagsm"},
+                    "alphaGsm":{"version":"1.2.3","revision":"a".repeat(40),"asset":"binary.zip",
+                                "sha256":digest,"protocolVersion":1}
+                }]
+            });
+            fs::write(packs.join("manifest.json"), manifest.to_string()).unwrap();
+        };
+        write_pack("0".repeat(64));
+        let rejected = install_with_context(&context, Some(&resources)).unwrap_err();
+        assert!(rejected.contains("executable checksum"), "{rejected}");
+        assert!(!desktop_install_root(&context).join(".runtime-current").exists());
+        write_pack(sha256_hex(&source_cli).unwrap());
+        install_with_context(&context, Some(&resources)).unwrap();
+        let installed = resolve_config_paths(&context).alphagsm_root.unwrap();
+        assert!(!installed.join("python").exists());
+        assert!(!installed.join("src").exists());
+        let modules = crate::alphagsm::catalog::list_local_game_modules_with_context(&context).unwrap();
+        assert_eq!(modules[0].aliases, ["teamfortress2"]);
+        assert_eq!(modules[0].disabled_reason.as_deref(), Some("maintenance"));
+        assert!(!modules[0].supported);
+        assert!(crate::alphagsm::game_requirements::inspect_with_context(&context, "tf2").unwrap().requirements_known);
+        let report = inspect_local_setup_with_context(&context, None).unwrap();
+        let runtime = report.checks.iter().find(|check| check.id == SetupCheckId::Runtime).unwrap();
+        assert_eq!(runtime.state, SetupCheckState::Ready);
+        assert!(runtime.message.contains("1.2.3"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -960,7 +1140,7 @@ mod guided_setup_tests {
     }
 
     #[test]
-    #[ignore = "requires a real pack produced by scripts/build-runtime-pack.py"]
+    #[ignore = "requires a released binary pack produced by scripts/build-binary-runtime-pack.py"]
     fn installs_real_built_pack_without_system_python() {
         use crate::alphagsm::runtime_paths::{active_runtime_root, resolve_venv_python};
         let input = PathBuf::from(
@@ -968,7 +1148,8 @@ mod guided_setup_tests {
                 .expect("ALPHAGSM_TEST_RUNTIME_PACK_DIR must name the built pack directory"),
         );
         let root = unique_temp_dir("real-private-runtime-install").unwrap();
-        let context = context(&root);
+        let mut context = context(&root);
+        context.path_env = Some(String::new());
         let resources = root.join("packaged/resources/runtime-packs");
         fs::create_dir_all(&resources).unwrap();
         let manifest = fs::read(input.join("manifest.json")).unwrap();
@@ -981,33 +1162,46 @@ mod guided_setup_tests {
             .expect("real pack must prepare clean profile with no system Python");
         assert!(result.success);
         let active = active_runtime_root(&desktop_install_root(&context)).unwrap();
-        let python = resolve_venv_python(&context, &active).unwrap();
-        assert!(python.starts_with(&active));
-        let mut catalog = Command::new(&python);
-        catalog
-            .arg("-I")
-            .arg("-B")
-            .arg(active.join("scripts/runtime_catalog_smoke.py"));
-        let output = bounded_smoke_command(&mut catalog, &active, &context).unwrap();
-        let catalog: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert!(catalog["modules"].as_array().unwrap().len() > 10);
-        let patch_notes: serde_json::Value =
-            serde_json::from_slice(&fs::read(active.join("runtime-patches/applied.json")).unwrap())
-                .unwrap();
-        assert_eq!(
-            patch_notes[0]["id"],
-            "desktop-preserve-existing-definition-v1"
+        assert!(resolve_venv_python(&context, &active).is_none());
+        assert!(!active.join("src").exists());
+        let identity: serde_json::Value = serde_json::from_slice(&fs::read(active.join("release.json")).unwrap()).unwrap();
+        let activation: serde_json::Value = serde_json::from_slice(&fs::read(active.join(".desktop-runtime.json")).unwrap()).unwrap();
+        assert_eq!(activation["alphaGsm"]["version"], identity["version"]);
+        assert_eq!(activation["alphaGsm"]["revision"], identity["revision"]);
+        let paths = resolve_config_paths(&context);
+        let test_config = format!(
+            "[core]\nalphagsm_path={}\n[server]\ndatapath={}\n[runtime]\nbackend=process\n[process]\nbackend=subprocess\n",
+            root.join("data").display(), root.join("data/conf").display()
         );
-        let activation: serde_json::Value =
-            serde_json::from_slice(&fs::read(active.join(".desktop-runtime.json")).unwrap())
-                .unwrap();
+        fs::write(paths.system_config_path.as_ref().unwrap(), test_config).unwrap();
+        fs::create_dir_all(paths.user_config_path.parent().unwrap()).unwrap();
+        fs::write(&paths.user_config_path, "").unwrap();
+        let mut create = Command::new(resolve_alphagsm_executable(&context).unwrap());
+        super::super::runtime_paths::configure_local_cli_command(&mut create, &context);
+        let created = create.args(["desktop-test", "create", "terraria.vanilla"]).output().unwrap();
+        assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+        assert!(root.join("data/conf/desktop-test.json").is_file());
+        let query = |operation, args: &[&str]| {
+            let output = super::super::desktop_cli::command(&context, &active, operation).unwrap()
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{operation}: {}", String::from_utf8_lossy(&output.stderr));
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        assert!(query("settings", &["read", "desktop-test"])["settings"].as_array().is_some_and(|items| !items.is_empty()));
+        assert_eq!(query("mod-state", &["desktop-test"])["serverId"], "desktop-test");
+        assert!(query("module-commands", &["read", "desktop-test"])["commands"].is_array());
+        assert_eq!(query("connection", &["desktop-test"])["running"], false);
+        assert_eq!(super::super::first_start::inspect_with_context(&context, "desktop-test").unwrap().module_id.as_deref(), Some("terraria.vanilla"));
+        let modules = super::super::catalog::list_local_game_modules_with_context(&context).unwrap();
+        assert!(modules.len() > 10);
+        let tf2 = modules.iter().find(|module| module.id == "teamfortress2").unwrap();
+        assert!(tf2.aliases.iter().any(|alias| alias == "tf2"));
+        assert_eq!(tf2.install_platforms.as_deref(), Some(["linux".to_string()].as_slice()));
+        assert!(modules.iter().any(|module| module.id == "terraria.vanilla"));
         assert_eq!(
-            activation["desktopPatches"][0],
-            "desktop-preserve-existing-definition-v1"
+            super::super::game_requirements::inspect_with_context(&context, "terraria.vanilla").unwrap().module_id,
+            "terraria.vanilla"
         );
-        assert!(fs::read_to_string(active.join("src/core/main.py"))
-            .unwrap()
-            .contains("if os.path.lexists(definition):"));
         let paths = super::super::discovery::resolve_config_paths(&context);
         assert_eq!(paths.alphagsm_root, Some(active));
         assert_eq!(
@@ -1019,6 +1213,18 @@ mod guided_setup_tests {
                 .unwrap()
                 .alphagsm_installed
         );
+        // A separately installed release can also be discovered solely on PATH.
+        let standalone_root = root.join("standalone");
+        let standalone_bin = standalone_root.join("commands");
+        fs::create_dir_all(&standalone_bin).unwrap();
+        let executable = standalone_bin.join(binary_name());
+        fs::copy(&result.command_preview, &executable).unwrap();
+        let mut standalone = self::context(&standalone_root);
+        standalone.path_env = Some(standalone_bin.display().to_string());
+        assert_eq!(resolve_config_paths(&standalone).alphagsm_root.as_deref(), Some(standalone_bin.as_path()));
+        assert_eq!(resolve_alphagsm_executable(&standalone), Some(executable));
+        assert!(super::super::catalog::list_local_game_modules_with_context(&standalone)
+            .unwrap().iter().any(|module| module.id == "terraria.vanilla"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1031,10 +1237,11 @@ mod guided_setup_tests {
             archive_bytes: fs::metadata(archive).unwrap().len(),
             unpacked_bytes: 4096,
             desktop_patches: Vec::new(),
+            alpha_gsm: None,
             entry_points: RuntimeEntryPoints {
                 cli: "bin/alphagsm".into(),
-                python: "python/bin/python3".into(),
-                catalog: "scripts/runtime_catalog_smoke.py".into(),
+                python: Some("python/bin/python3".into()),
+                catalog: Some("scripts/runtime_catalog_smoke.py".into()),
             },
         }
     }

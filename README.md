@@ -30,6 +30,7 @@ the routes exercised with real game servers.
 Windows hosting support depends on the selected game and runtime. See
 [Windows validation](docs/windows-validation.md) and the
 [guided Docker setup](docs/windows-docker-setup.md) for current coverage.
+Windows backup/restore roundtrip validation is pending; see the [archive prerequisites](docs/windows-validation.md#backup-and-restore-coverage) before using these operations.
 
 ---
 
@@ -70,11 +71,11 @@ Opens at `http://localhost:5173`. Uses mocked data — no AlphaGSM installation 
 
 ### Run the desktop app
 
-From a fresh checkout, prepare the private runtime described under **Desktop
+From a fresh checkout, collect the published core runtime described under **Desktop
 installer**, then stage it before starting the development shell:
 
 ```bash
-ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:stage-resources
+ALPHAGSM_RELEASE_LOCK="$PWD/scripts/alphagsm-release-lock.v1.json" ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:stage-resources
 ```
 
 ```bash
@@ -100,16 +101,19 @@ Output goes to `dist/`.
 
 ### Desktop installer
 
-Build the private runtime on the same OS and architecture as the installer. Build-only Python 3.12+ and Rust are required here; the finished installer requires neither on the user's computer.
+Collect the published AlphaGSM executable for the same OS and architecture as the installer. Build-only Python and Rust are required; the finished installer carries its native core executable and its runtime dependencies.
 
-Check out [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) into `AlphaGSM/` at the `cliSource.revision` recorded in [the runtime source lock](scripts/runtime-pack-sources.v1.json). GitHub Actions performs that checkout automatically.
+The production build requires `scripts/alphagsm-release-lock.v1.json`. That file must be generated from a real published core release after its six native ZIPs and checksum sidecars are available. Core and Desktop versions are independent. Generate and commit the lock after core publication; release packaging remains pending until then.
 
 ```bash
-python3 scripts/build-runtime-pack.py --output runtime-pack --version 0.1.0
-ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
+python3 scripts/pin-alphagsm-release.py --tag "$CORE_TAG" --revision "$CORE_REVISION" --output scripts/alphagsm-release-lock.v1.json
+python3 scripts/build-binary-runtime-pack.py --release-lock scripts/alphagsm-release-lock.v1.json --output runtime-pack
+ALPHAGSM_RELEASE_LOCK="$PWD/scripts/alphagsm-release-lock.v1.json" ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npm run desktop:build
 ```
 
-On Windows, use `python` and set `ALPHAGSM_RUNTIME_PACK_DIR` in the shell environment before running the build. Resource staging also uses build-only Python 3.12+ (`ALPHAGSM_BUILD_PYTHON` can select its executable). Production fallback source and helpers come from the verified pack; source-only development exports the pinned Git source. The builder verifies the portable Python archive and every dependency against [pinned source hashes](scripts/runtime-pack-sources.v1.json), retains redistribution notices, builds the CLI launcher, and smoke-tests the CLI and catalog with an empty PATH. No pip or developer-toolchain bootstrap runs on the user's machine.
+Use the actual published `vMAJOR.MINOR.PATCH` tag and full source commit for `CORE_TAG` and `CORE_REVISION`. Review and commit the generated lock before release CI. The pin producer verifies all six downloaded archives, checksum sidecars, embedded identity, executable architecture and redistribution notices. The collector preserves the original ZIP bytes. On Windows, use `python` and set both environment variables in the shell before building.
+
+Source-only development remains explicit: check out the `cliSource.revision` from [the legacy source lock](scripts/runtime-pack-sources.v1.json) in `AlphaGSM/` and run `node scripts/stage-desktop-resources.mjs --source-only`. Existing user-installed source runtimes retain their compatibility helpers. Production packs carry the upstream native executable and its redistribution material.
 
 The native bundle contains `resources/runtime-packs/manifest.json` and its target's archive. Setup verifies it again, extracts to a new staging directory, runs the same smoke checks, and activates an immutable version under `AlphaGSM/runtimes/`. `AlphaGSM/alphagsm.conf`, user configuration and server data stay outside the version directory. A failed setup never switches the active version. [Runtime pack contract](docs/runtime-packs.md) describes fixture tests and release evidence.
 
@@ -150,7 +154,7 @@ the private runtime pack above, build their default debug executable with the
 Tauri CLI so frontend assets and runtime resources are included:
 
 ```bash
-ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npx tauri build --debug --no-bundle
+ALPHAGSM_RELEASE_LOCK="$PWD/scripts/alphagsm-release-lock.v1.json" ALPHAGSM_RUNTIME_PACK_DIR="$PWD/runtime-pack" npx tauri build --debug --no-bundle
 npm run test:desktop:setup
 ```
 

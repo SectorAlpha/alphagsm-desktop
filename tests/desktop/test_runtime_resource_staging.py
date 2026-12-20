@@ -91,7 +91,7 @@ class RuntimeResourceStagingTests(unittest.TestCase):
         environment.pop("ALPHAGSM_SOURCE_ONLY_TEST_BUILD", None)
         environment.update(ALPHAGSM_RUNTIME_PACK_DIR=str(self.pack_directory), ALPHAGSM_BUILD_PYTHON=sys.executable)
         return subprocess.run([shutil.which("node"), str(repository / "scripts/stage-desktop-resources.mjs"),
-                               *( ["--source-only"] if source_only else [])],
+                               *( ["--source-only"] if source_only else ["--legacy-source-pack-test"])],
                               cwd=repository, env=environment, capture_output=True, text=True, timeout=20)
 
     def linked_repository(self):
@@ -126,7 +126,7 @@ class RuntimeResourceStagingTests(unittest.TestCase):
         self.assertIn("Unsafe archive path", result.stderr)
         self.assertEqual(sentinel.read_bytes(), b"Existing staged source\n")
 
-    def test_production_source_and_helpers_come_from_verified_pack_not_adjacent_checkout(self):
+    def test_legacy_source_pack_test_source_and_helpers_come_from_verified_pack_not_adjacent_checkout(self):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
         source = self.resources / "runtime/AlphaGSM"

@@ -1,10 +1,7 @@
 use super::discovery::{resolve_config_paths, DiscoveryContext};
-use super::runtime_paths::{
-    configure_managed_command, resolve_support_script, resolve_venv_python,
-};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -90,15 +87,7 @@ pub fn inspect_with_context(
     let root = resolve_config_paths(context)
         .alphagsm_root
         .ok_or("Server software is unavailable.")?;
-    let python =
-        resolve_venv_python(context, &root).ok_or("The game setup reader is unavailable.")?;
-    let helper = resolve_support_script(context, "game_requirements_helper.py")
-        .ok_or("The game setup reader is unavailable.")?;
-    let mut command = Command::new(python);
-    configure_managed_command(&mut command, context, &root);
-    let output = command
-        .env("ALPHAGSM_ROOT", root)
-        .arg(helper)
+    let output = super::desktop_cli::command(context, &root, "game-requirements")?
         .arg(module_id)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

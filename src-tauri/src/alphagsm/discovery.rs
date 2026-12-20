@@ -223,7 +223,7 @@ fn resolve_system_config(context: &DiscoveryContext) -> ResolvedSystemConfig {
         let system_config_path = expand_home_path(path, &context.home_dir);
         let alphagsm_root = system_config_path
             .parent()
-            .filter(|path| looks_like_alphagsm_root(path))
+            .filter(|path| looks_like_alphagsm_root(path) || native_cli(&path.join(super::console::cli_name())))
             .map(Path::to_path_buf)
             .or_else(|| discover_nearby_alphagsm_root(context));
 
@@ -236,8 +236,14 @@ fn resolve_system_config(context: &DiscoveryContext) -> ResolvedSystemConfig {
     let alphagsm_root = discover_nearby_alphagsm_root(context);
     let base = desktop_install_root(context);
     let system_config_path = alphagsm_root.as_ref().map(|path| {
-        if path.starts_with(base.join("runtimes")) { base.join("alphagsm.conf") }
-        else { path.join("alphagsm.conf") }
+        if path.starts_with(base.join("runtimes")) {
+            base.join("alphagsm.conf")
+        } else if super::desktop_cli::uses_binary_api(path) && path.join("bin").join(super::console::cli_name()).is_file() {
+            // An unpacked standalone release reads config alongside its executable.
+            path.join("bin/alphagsm.conf")
+        } else {
+            path.join("alphagsm.conf")
+        }
     });
 
     ResolvedSystemConfig {
@@ -252,7 +258,7 @@ fn discover_nearby_alphagsm_root(context: &DiscoveryContext) -> Option<PathBuf> 
         if looks_like_alphagsm_root(&active) { return Some(active); }
     }
     let candidates = [
-        base,
+        base.clone(),
         context.current_dir.join("AlphaGSM"),
         context.executable_dir.join("AlphaGSM"),
         context.current_dir.clone(),
@@ -262,6 +268,15 @@ fn discover_nearby_alphagsm_root(context: &DiscoveryContext) -> Option<PathBuf> 
     candidates
         .into_iter()
         .find(|candidate| looks_like_alphagsm_root(candidate))
+        .or_else(|| {
+            // Frozen standalone releases use a config alongside the executable.
+            // Existing source launch scripts keep their own discovery semantics.
+            let executable = super::console::find_command_in_path("alphagsm", context)?;
+            if base.join(SETUP_MARKER).is_file() && executable.starts_with(&base) {
+                return None;
+            }
+            executable.parent().filter(|_| native_cli(&executable)).map(Path::to_owned)
+        })
 }
 
 fn resolve_user_config_path(context: &DiscoveryContext, system_settings: &SettingsMap) -> PathBuf {
@@ -289,10 +304,20 @@ fn default_user_config_dir(context: &DiscoveryContext) -> PathBuf {
     }
 }
 
+fn native_cli(file: &Path) -> bool {
+    use std::io::Read;
+    if !file.is_file() { return false; }
+    let mut magic = [0; 4];
+    std::fs::File::open(file).and_then(|mut f| f.read_exact(&mut magic)).is_ok()
+        && (magic == *b"\x7fELF" || magic.starts_with(b"MZ")
+            || matches!(u32::from_be_bytes(magic), 0xfeedfacf | 0xcffaedfe | 0xcafebabe | 0xcafebabf))
+}
+
 pub(crate) fn looks_like_alphagsm_root(path: &Path) -> bool {
     !path.join(SETUP_MARKER).is_file()
         && (path.join("src").join("core").join("main.py").is_file()
-            || path.join("alphagsm.conf-template").is_file())
+            || path.join("alphagsm.conf-template").is_file()
+            || (path.join("release.json").is_file() && path.join("bin").join(super::console::cli_name()).is_file()))
 }
 
 fn normalize_runtime_backend(value: Option<&str>) -> String {

@@ -21,3 +21,8 @@ src-tauri/target
 src-tauri/resources/runtime-packs/*.zip
 src-tauri/resources/runtime-packs/manifest.json
 src-tauri/resources/runtime-packs/SOURCE-ONLY-TEST.txt
+
+# Persistent advisory locks used only by local resource/pin publication.
+/src-tauri/.resources.lock
+/scripts/.alphagsm-release-lock.v1.json.lock
+/.runtime-pack.lock
