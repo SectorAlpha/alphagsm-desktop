@@ -282,10 +282,16 @@ try {
       const jobs = await browser.execute(() => {
         const records = JSON.parse(localStorage.getItem("alphagsm.jobHistory") ?? "[]");
         return records.filter((job) => job.serverId === "lan-adventure").slice(0, 4).map((job) => ({
-          command: job.command, status: job.status, exitCode: job.exitCode,
-          error: job.error, rawLines: (job.rawLines ?? []).slice(-80).map((line) => line.slice(0, 2048)),
+          id: job.id, command: job.command, status: job.status, exitCode: job.exitCode,
+          error: job.error,
         }));
       });
+      // Persisted history deliberately strips raw lines. The native collector
+      // retains them even after a failed process exits.
+      for (const job of jobs) {
+        const state = await invoke("get_local_job_state", { jobId: job.id }).catch(() => null);
+        job.rawLines = (state?.lines ?? []).slice(-80).map((line) => line.slice(0, 2048));
+      }
       console.error("Isolated game job diagnostics:", JSON.stringify(jobs));
       if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.jobs.json`, `${JSON.stringify(jobs, null, 2)}\n`);
       console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));

@@ -820,14 +820,20 @@ mod tests {
         );
         #[cfg(target_os = "linux")]
         {
-            // A killed grandchild can briefly await init's reaper as a zombie;
-            // that process is dead and cannot retain a lock or an open pipe.
-            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{descendant}/stat")) {
+            // Group SIGKILL delivery and descendant scheduling are asynchronous.
+            // Wait for death, including a zombie awaiting init's reaper, while
+            // still failing within a fixed deadline if the descendant survives.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                let Ok(stat) = std::fs::read_to_string(format!("/proc/{descendant}/stat")) else {
+                    break;
+                };
                 let state = stat.rsplit_once(") ").unwrap().1.chars().next().unwrap();
-                assert!(
-                    matches!(state, 'Z' | 'X'),
-                    "probe descendant is still executing: {state}"
-                );
+                if matches!(state, 'Z' | 'X') {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "probe descendant is still executing: {state}");
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
         #[cfg(not(target_os = "linux"))]

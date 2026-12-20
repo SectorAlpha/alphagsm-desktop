@@ -3,9 +3,9 @@ use crate::alphagsm::actions::{
 };
 use crate::alphagsm::console::resolve_alphagsm_executable;
 use crate::alphagsm::discovery::DiscoveryContext;
-use crate::alphagsm::runner::{RunnerFinishEvent, RunnerLineEvent};
+use crate::alphagsm::runner::{read_output_lines, RunnerFinishEvent, RunnerLineEvent};
 use serde::Serialize;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use tauri::Emitter;
@@ -107,7 +107,7 @@ fn spawn_streaming_prepared_command(
         let stdout_thread = stdout_pipe.map(|pipe| {
             let reader = BufReader::new(pipe);
             std::thread::spawn(move || {
-                for line in reader.lines().map_while(|r| r.ok()) {
+                let _ = read_output_lines(reader, |line| {
                     super::job_state::line(&jid_stdout, line.clone());
                     let _ = app_stdout.emit(
                         JOB_LINE_EVENT,
@@ -117,7 +117,7 @@ fn spawn_streaming_prepared_command(
                             stream: "stdout".to_string(),
                         },
                     );
-                }
+                });
             })
         });
 
@@ -126,7 +126,7 @@ fn spawn_streaming_prepared_command(
         let stderr_thread = stderr_pipe.map(|pipe| {
             let reader = BufReader::new(pipe);
             std::thread::spawn(move || {
-                for line in reader.lines().map_while(|r| r.ok()) {
+                let _ = read_output_lines(reader, |line| {
                     super::job_state::line(&jid_stderr, line.clone());
                     let _ = app_stderr.emit(
                         JOB_LINE_EVENT,
@@ -136,7 +136,7 @@ fn spawn_streaming_prepared_command(
                             stream: "stderr".to_string(),
                         },
                     );
-                }
+                });
             })
         });
 
