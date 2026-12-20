@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AlphaGSM Ops",
+  "productName": "alphagsm-desktop",
   "version": "0.1.0",
   "identifier": "net.sector-alpha.alphagsm.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AlphaGSM Ops",
+        "title": "alphagsm-desktop",
         "width": 1440,
         "height": 960,
         "minWidth": 1100,

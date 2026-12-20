@@ -22,3 +22,8 @@ Send line. A successful submission confirms writing to the SSH connection. Check
 the console output for the game's response. A command that could not be written
 remains in the input box, and the UI reports the failure. Reconnect after a lost
 connection. Reconnecting and navigating away release the old console listeners.
+
+Existing SSH servers can download and set up only after status confirms they are
+stopped. Running and unknown states disable setup with an explanation. Setup
+rechecks status immediately before starting, and lifecycle actions refresh the
+status. A connected console shows Disconnect instead of another Connect button.

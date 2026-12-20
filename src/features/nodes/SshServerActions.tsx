@@ -1,3 +1,6 @@
+import { useServerTelemetry } from "../servers/useServerTelemetry";
+import { inspectServerTelemetry, type TelemetryTarget } from "../servers/serverTelemetry";
+import { serverIdentity } from "../servers/serverTargets";
 import { ServerTelemetryPanel } from "../servers/ServerTelemetryPanel";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -55,6 +58,11 @@ function SshServerActionView() {
     (entry) => entry.id === nodeId,
   );
   const native = desktop && !scenario && Boolean(node);
+  const telemetryTarget: TelemetryTarget = { id: serverId ?? "", source: { transport: "ssh", nodeId: nodeId ?? "" } };
+  const telemetry = useServerTelemetry(nodeId && serverId ? [telemetryTarget] : [], native);
+  const current = telemetry.byId[serverIdentity(telemetryTarget.source, telemetryTarget.id)];
+  const stopped = current?.state === "offline" && current.runtimeRunning !== true;
+  const [checkingSetup, setCheckingSetup] = useState(false);
   const { state: setupState, startJob } = useJobStream();
   const { activeJobs, jobs } = useSharedJobs();
   const [observedJobId, setObservedJobId] = useState<string | null>(null);
@@ -119,6 +127,7 @@ function SshServerActionView() {
         null,
         null,
       );
+      if (["start", "stop", "restart"].includes(command)) await telemetry.refresh();
       startTransition(() => {
         setResult(nextResult);
         setPendingCommand(null);
@@ -142,31 +151,34 @@ function SshServerActionView() {
   }
 
   async function handleSetup() {
-    if (
-      !native ||
-      !node ||
-      !nodeId ||
-      !serverId ||
-      commandInFlight.current ||
-      setupInFlight.current ||
-      backgroundJob
-    )
-      return;
+    if (!native || !node || !nodeId || !serverId || !stopped || commandInFlight.current || setupInFlight.current || backgroundJob) return;
     setupInFlight.current = true;
+    setCheckingSetup(true);
     setError(null);
     setResult(null);
-    const started = await startJob(
-      "setup",
-      serverId,
-      serverId,
-      (jobId) => setupSshServerStreaming(jobId, nodeId, serverId),
-      { transport: "ssh", nodeId, nodeName: node.name },
-    );
-    if (!started) setupInFlight.current = false;
+    let started: string | null = null;
+    try {
+      const latest = await inspectServerTelemetry(telemetryTarget);
+      if (latest.state !== "offline" || latest.runtimeRunning === true) {
+        setError(latest.runtimeRunning || latest.state === "online"
+          ? "Stop the server before downloading or setting it up."
+          : "Check that the server is stopped before downloading or setting it up.");
+        void telemetry.refresh();
+        return;
+      }
+      started = await startJob("setup", serverId, serverId,
+        (jobId) => setupSshServerStreaming(jobId, nodeId, serverId),
+        { transport: "ssh", nodeId, nodeName: node.name });
+    } catch (failure) {
+      setError(actionErrorMessage(failure));
+    } finally {
+      setCheckingSetup(false);
+      if (!started) setupInFlight.current = false;
+    }
   }
 
   async function handleConnect() {
-    if (backgroundJob || setupInFlight.current) return;
+    if (backgroundJob || setupInFlight.current || consoleConnected || consoleConnecting) return;
     setError(null);
     await sshConsole.connect();
   }
@@ -247,7 +259,7 @@ function SshServerActionView() {
                 <button
                   className="action-button"
                   disabled={
-                    !native || pendingCommand !== null || Boolean(backgroundJob)
+                    !native || checkingSetup || pendingCommand !== null || Boolean(backgroundJob)
                   }
                   key={item.command}
                   onClick={() => void handleCommand(item.command)}
@@ -261,24 +273,29 @@ function SshServerActionView() {
               <button
                 className="action-button"
                 disabled={
-                  !native || pendingCommand !== null || Boolean(backgroundJob)
+                  !native || !stopped || checkingSetup || pendingCommand !== null || Boolean(backgroundJob)
                 }
+                aria-describedby={!stopped ? "ssh-setup-status" : undefined}
                 onClick={() => void handleSetup()}
                 type="button"
               >
-                {setupState.isRunning ? "Setting up…" : "Download and set up"}
+                {checkingSetup ? "Checking server…" : setupState.isRunning ? "Setting up…" : "Download and set up"}
               </button>
-              <button
+              {!consoleConnected && <button
                 className="action-button action-button-secondary"
                 disabled={
-                  !native || consoleConnecting || Boolean(backgroundJob)
+                  !native || checkingSetup || consoleConnecting || Boolean(backgroundJob)
                 }
                 onClick={() => void handleConnect()}
                 type="button"
               >
                 {consoleConnecting ? "Connecting console…" : "Connect console"}
-              </button>
+              </button>}
             </div>
+
+            {native && !stopped && <p id="ssh-setup-status" className="panel-copy">{current?.runtimeRunning || current?.state === "online"
+              ? "Stop the server before downloading or setting it up."
+              : "Setup is available after the server is confirmed offline."}</p>}
 
             {displayedJob ? (
               <section

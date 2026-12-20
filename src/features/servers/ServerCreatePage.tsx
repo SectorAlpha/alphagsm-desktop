@@ -378,9 +378,9 @@ function ServerCreateJourney({
       {browserGame ? <InstallGameHeading game={browserGame} /> : <h2>Download a game server</h2>}
       {browserGame && <TerrariaWindowsRequirement moduleId={browserGame.id} />}
       <div className="games-empty">
-        <h3>Available in AlphaGSM Desktop</h3>
+        <h3>Available in alphagsm-desktop</h3>
         <p>Use the desktop app to choose a machine, download the server files and track setup.</p>
-        <Link className="action-button" to={setupForGameHref(undefined, requestedModule)}>Set up AlphaGSM Desktop</Link>
+        <Link className="action-button" to={setupForGameHref(undefined, requestedModule)}>Set up alphagsm-desktop</Link>
       </div>
     </section>;
   }

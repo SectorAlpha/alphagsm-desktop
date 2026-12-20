@@ -1,4 +1,4 @@
-# AlphaGSM Desktop
+# alphagsm-desktop
 
 A desktop client for managing [AlphaGSM](https://github.com/SectorAlpha/AlphaGSM) game servers.
 Built with Tauri 2, React 18, and TypeScript.
@@ -10,12 +10,12 @@ own AlphaGSM runtime; players do not need to install Python or Node.js.
 
 ## Download and install
 
-Open [AlphaGSM Desktop releases](https://github.com/SectorAlpha/alphagsm-desktop/releases) and choose your computer in the release's download table. Each installer includes the app and its private AlphaGSM runtime.
+Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop/releases) and choose your computer in the release's download table. Each installer includes the app and its private AlphaGSM runtime.
 
 | Computer | Which download to choose | How to open it |
 | --- | --- | --- |
-| Windows | **Setup EXE** for x64 (Intel/AMD) or ARM64. An MSI is also available. | Double-click the installer, then open **AlphaGSM Ops** from Start. Find your processor under **Settings → System → About → System type**. |
-| Mac | **DMG** for Apple silicon or Intel. **About This Mac** shows the chip or processor. | Open the DMG, drag **AlphaGSM Ops** into **Applications**, then open it there. |
+| Windows | **Setup EXE** for x64 (Intel/AMD) or ARM64. An MSI is also available. | Double-click the installer, then open **alphagsm-desktop** from Start. Find your processor under **Settings → System → About → System type**. |
+| Mac | **DMG** for Apple silicon or Intel. **About This Mac** shows the chip or processor. | Open the DMG, drag **alphagsm-desktop** into **Applications**, then open it there. |
 | Linux | **DEB** for Ubuntu/Debian-family systems, **RPM** for Fedora-family systems, or **AppImage**. Choose x64 or ARM64 for your processor. | Open the DEB or RPM with your software installer. For AppImage, select **Allow executing as program** in the file properties, then open it. |
 
 Availability depends on a maintainer publishing a release. Preview installers are also available to signed-in GitHub users under **Actions → Desktop Validation and Release → Artifacts** on a successful build. Choose the `desktop-installers-` download for your system and extract the ZIP. Unsigned builds can trigger Windows SmartScreen or macOS Gatekeeper warnings.
@@ -265,7 +265,7 @@ All attribution data is stored in `src/features/servers/moduleArtwork.ts` and su
 
 ## License
 
-AlphaGSM Desktop is licensed under [GPL-3.0-or-later](LICENSE), matching AlphaGSM.
+alphagsm-desktop is licensed under [GPL-3.0-or-later](LICENSE), matching AlphaGSM.
 The [project notice](NOTICE) records the copyright and the permission to use
 version 3 or any later version.
 Bundled dependencies and game artwork retain their own license and attribution notices.

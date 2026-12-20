@@ -11,7 +11,7 @@ from linux_release_gui import expected_window_executable, fuse_unavailable, libr
 
 class ReleaseStartupTest(unittest.TestCase):
     def test_heading_alone_does_not_prove_the_embedded_desktop(self):
-        self.assertFalse(library_visible("AlphaGSM Ops Server Library"))
+        self.assertFalse(library_visible("alphagsm-desktop Server Library"))
         self.assertFalse(library_visible("Server Library Connect to a server manager"))
         self.assertTrue(library_visible("SERVER LIBRARY\nYour servers\nDesktop\nLocal active"))
 

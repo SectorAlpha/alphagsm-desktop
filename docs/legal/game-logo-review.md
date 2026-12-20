@@ -1,6 +1,6 @@
 # Game logo review
 
-Reviewed 15 December 2026 for AlphaGSM Desktop, an independent GPL-3.0-or-later game-server management app. The catalogue uses 37 different identifying files for 38 entries. Six files have an explicit upstream licence. The other 31 are Commons simple-text or geometric marks subject to the qualified assessment below. It does not clear every publisher represented by the 250-entry game catalog. Background-art permissions remain recorded separately in [Game artwork](game-artwork.md).
+Reviewed 15 December 2026 for alphagsm-desktop, an independent GPL-3.0-or-later game-server management app. The catalogue uses 37 different identifying files for 38 entries. Six files have an explicit upstream licence. The other 31 are Commons simple-text or geometric marks subject to the qualified assessment below. It does not clear every publisher represented by the 250-entry game catalog. Background-art permissions remain recorded separately in [Game artwork](game-artwork.md).
 
 Logos can identify the game being managed without becoming AlphaGSM branding. Open-source distribution does not itself grant permission to copy publisher artwork. Copyright permission, trademark use and compliance with any applicable contractual terms are separate questions.
 

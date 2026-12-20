@@ -105,5 +105,5 @@ fn main() {
             commands::ssh_nodes::stop_ssh_node_forward
         ])
         .run(context)
-        .expect("error while running AlphaGSM Ops");
+        .expect("error while running alphagsm-desktop");
 }

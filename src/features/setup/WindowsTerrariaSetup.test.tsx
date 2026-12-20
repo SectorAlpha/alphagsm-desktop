@@ -30,10 +30,10 @@ describe("Terraria Windows support", () => {
   });
 
   it("requires the authoritative Windows restart instead of offering another installer", async () => {
-    native.inspect.mockResolvedValue({...missing,status:"restart-required",canInstall:false,message:"Restart Windows, reopen AlphaGSM Desktop, then check support again."});
+    native.inspect.mockResolvedValue({...missing,status:"restart-required",canInstall:false,message:"Restart Windows, reopen alphagsm-desktop, then check support again."});
     const ready=vi.fn();
     render(<WindowsTerrariaSetup moduleId="terraria.vanilla" onReady={ready} />);
-    expect(await screen.findByText(/Restart Windows, reopen AlphaGSM Desktop/)).toBeInTheDocument();
+    expect(await screen.findByText(/Restart Windows, reopen alphagsm-desktop/)).toBeInTheDocument();
     expect(screen.queryByRole("button",{name:"Install Microsoft Visual C++ 2010 SP1 (x86)"})).not.toBeInTheDocument();
     expect(ready).toHaveBeenLastCalledWith(false);
   });

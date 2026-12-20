@@ -23,21 +23,21 @@ CHECKSUMS = "SHA256SUMS.txt"
 def packages(target, version):
     """Yield format, Tauri bundle path and public download filename."""
     system, cpu = TARGETS[target]
-    public = f"AlphaGSM-Ops-{version}-{system}-{cpu}"
+    public = f"alphagsm-desktop-{version}-{system}-{cpu}"
     arch = target.split("-")[1]
     machine = "x64" if arch == "x86_64" else "arm64"
     if system == "Windows":
-        yield "nsis", f"nsis/AlphaGSM Ops_{version}_{machine}-setup.exe", public + "-Setup.exe"
-        yield "msi", f"msi/AlphaGSM Ops_{version}_{machine}_en-US.msi", public + ".msi"
+        yield "nsis", f"nsis/alphagsm-desktop_{version}_{machine}-setup.exe", public + "-Setup.exe"
+        yield "msi", f"msi/alphagsm-desktop_{version}_{machine}_en-US.msi", public + ".msi"
     elif system == "macOS":
         dmg_arch = "x64" if arch == "x86_64" else "aarch64"
-        yield "dmg", f"dmg/AlphaGSM Ops_{version}_{dmg_arch}.dmg", public + ".dmg"
+        yield "dmg", f"dmg/alphagsm-desktop_{version}_{dmg_arch}.dmg", public + ".dmg"
     else:
         deb_arch = "amd64" if arch == "x86_64" else "arm64"
         image_arch = "amd64" if arch == "x86_64" else "aarch64"
-        yield "deb", f"deb/AlphaGSM Ops_{version}_{deb_arch}.deb", public + ".deb"
-        yield "rpm", f"rpm/AlphaGSM Ops-{version}-1.{arch}.rpm", public + ".rpm"
-        yield "appimage", f"appimage/AlphaGSM Ops_{version}_{image_arch}.AppImage", public + ".AppImage"
+        yield "deb", f"deb/alphagsm-desktop_{version}_{deb_arch}.deb", public + ".deb"
+        yield "rpm", f"rpm/alphagsm-desktop-{version}-1.{arch}.rpm", public + ".rpm"
+        yield "appimage", f"appimage/alphagsm-desktop_{version}_{image_arch}.AppImage", public + ".AppImage"
 
 
 def runtime_tag(version, ref, requested, draft, sha):
@@ -117,7 +117,7 @@ def assemble(version, inputs, output):
 
 def release_notes(version, repository):
     base = f"https://github.com/{repository}/releases/download/v{version}"
-    rows = ["## Download AlphaGSM Ops", "",
+    rows = ["## Download alphagsm-desktop", "",
             "Choose the installer for your computer. The app includes its AlphaGSM runtime.", "",
             "| Computer | Download |", "| --- | --- |"]
     titles = {"nsis": "Setup EXE", "msi": "MSI", "dmg": "DMG", "deb": "DEB", "rpm": "RPM",
@@ -125,7 +125,7 @@ def release_notes(version, repository):
     for target, (system, cpu) in TARGETS.items():
         links = [f"[{titles[fmt]}]({base}/{name})" for fmt, _, name in packages(target, version)]
         rows.append(f"| {system} ({cpu.replace('-', ' ')}) | {' · '.join(links)} |")
-    rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag AlphaGSM Ops into Applications.",
+    rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag alphagsm-desktop into Applications.",
                  "On Linux, open the DEB or RPM with your software installer. To run an AppImage, allow it to run as a program in its file properties.",
                  "", f"[Installer SHA-256 checksums]({base}/{CHECKSUMS})", ""])
     return "\n".join(rows)
@@ -163,7 +163,7 @@ def main():
         assemble(version, args.inputs, args.output)
         (args.output.parent / "release-notes.md").write_text(
             release_notes(version, os.environ["GITHUB_REPOSITORY"]), encoding="utf-8")
-        print(f"Verified 12 native installers for AlphaGSM Ops {version} across six targets.")
+        print(f"Verified 12 native installers for alphagsm-desktop {version} across six targets.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Run AlphaGSM Desktop in Docker
+# Run alphagsm-desktop in Docker
 
 The native Linux app runs inside a container with its own display and a browser viewer. Its local servers and private AlphaGSM runtime belong to the container. A named volume retains that profile across app and container restarts.
 
@@ -7,7 +7,7 @@ Use a Linux DEB for the same CPU architecture as the Docker host. Build the inst
 ```bash
 umask 077
 openssl rand -hex 4 > /tmp/alphagsm-vnc-password
-bash scripts/run-desktop-container.sh /absolute/path/AlphaGSM-Ops.deb /tmp/alphagsm-vnc-password
+bash scripts/run-desktop-container.sh /absolute/path/alphagsm-desktop.deb /tmp/alphagsm-vnc-password
 ```
 
 Open http://127.0.0.1:6080/vnc.html and enter the password from the file. VNC uses the first eight password characters. The launcher publishes the viewer on loopback. Select Computer setup in the app to prepare its bundled runtime. The app and viewer run under an ordinary container user with a private Xvfb display and D-Bus session.

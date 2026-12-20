@@ -23,11 +23,11 @@ class InstalledLaunchTests(unittest.TestCase):
     def test_selects_exactly_one_distributable_from_its_bundle_directory(self):
         directory = self.root / "nsis"
         directory.mkdir()
-        installer = directory / "AlphaGSM Ops_0.1.0_arm64-setup.exe"
+        installer = directory / "alphagsm-desktop_0.1.0_arm64-setup.exe"
         installer.touch()
         (directory / "helper.exe").touch()
         self.assertEqual(self.module.find_artifact(self.root, "nsis"), installer)
-        (directory / "AlphaGSM Ops_0.1.1_arm64-setup.exe").touch()
+        (directory / "alphagsm-desktop_0.1.1_arm64-setup.exe").touch()
         with self.assertRaisesRegex(ValueError, "exactly one"):
             self.module.find_artifact(self.root, "nsis")
 
@@ -43,7 +43,7 @@ class InstalledLaunchTests(unittest.TestCase):
                 self.module.check_target(target, kind, system, machine)
 
     def test_apple_lipo_takes_the_binary_before_the_variadic_architecture_list(self):
-        binary = self.root / "AlphaGSM Ops.app" / "Contents/MacOS/alphagsm-desktop"
+        binary = self.root / "alphagsm-desktop.app" / "Contents/MacOS/alphagsm-desktop"
         for target, architecture in (("macos-x86_64", "x86_64"), ("macos-aarch64", "arm64")):
             with self.subTest(target=target), mock.patch.object(self.module, "run") as run:
                 # Stop at lipo; reaching its invocation does not need a macOS GUI.
@@ -55,7 +55,7 @@ class InstalledLaunchTests(unittest.TestCase):
                 run.assert_called_once_with(["lipo", binary, "-verify_arch", architecture])
 
     def test_msi_launch_uses_the_owning_product_component_even_when_installdir_changes(self):
-        artifact = self.root / "AlphaGSM Ops.msi"
+        artifact = self.root / "alphagsm-desktop.msi"
         registered = self.root / "Windows Installer path" / "alphagsm-desktop.exe"
         registered.parent.mkdir()
         registered.touch()

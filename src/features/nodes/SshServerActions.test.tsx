@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
 import type { SshFleetState } from "./useSshFleet";
+import type { TelemetrySnapshot } from "../servers/serverTelemetry";
 import { SshServerActions } from "./SshServerActions";
 
 afterEach(() => { cleanup(); for (const job of streamingJobRegistry.getSnapshot().activeJobs) for (const handler of jobFinishHandlers) handler({ payload: { jobId: job.id, exitCode: 1 } }); jobFinishHandlers.clear(); streamingJobRegistry.clearHistory(); });
@@ -20,6 +21,11 @@ const closeSshServerConsoleMock = vi.hoisted(() => vi.fn());
 const sendSshServerConsoleInputMock = vi.hoisted(() => vi.fn());
 const fleetState = vi.hoisted(() => ({ current: {} as SshFleetState }));
 const setupMock = vi.hoisted(() => vi.fn());
+const telemetry = vi.hoisted(() => ({ current: null as TelemetrySnapshot | null, refresh: vi.fn(), inspect: vi.fn() }));
+vi.mock("../servers/useServerTelemetry", () => ({ useServerTelemetry: () => ({
+  byId: { [JSON.stringify(["ssh", "games-1", "cs2"])]: telemetry.current }, refresh: telemetry.refresh,
+}) }));
+vi.mock("../servers/serverTelemetry", () => ({ inspectServerTelemetry: telemetry.inspect }));
 vi.mock("./useSshFleet", () => ({ useSshFleet: () => fleetState.current }));
 const listenMock = vi.hoisted(() => vi.fn());
 const consoleListeners = vi.hoisted(() => ({
@@ -56,6 +62,9 @@ function renderActions(path = "/nodes/ssh/games-1/servers/cs2") {
 describe("SshServerActions", () => {
   beforeEach(() => {
     tauriState.enabled = true;
+    telemetry.current = { state: "offline", runtimeRunning: false, playerCount: null, maxPlayers: null, map: null, checkedAt: 1, error: null };
+    telemetry.refresh.mockReset().mockResolvedValue(undefined);
+    telemetry.inspect.mockReset().mockImplementation(async () => telemetry.current);
     streamingJobRegistry.clearHistory();
     setupMock.mockReset().mockImplementation(async (id: string) => id);
     fleetState.current = { available: true, nodes: [{ id: "games-1", name: "Games", user: "operator", host: "games.example", port: 22 }] as SshFleetState["nodes"], inventoryByNode: { "games-1": { servers: [{ nodeId: "games-1", serverId: "cs2" }], loading: false, error: null } }, loading: false, error: null, refresh: vi.fn(), retryNode: vi.fn() };
@@ -84,6 +93,26 @@ describe("SshServerActions", () => {
     renderActions(); await userEvent.click(screen.getByRole("button", { name: command[0].toUpperCase() + command.slice(1) }));
     expect(runSshServerCommandMock).toHaveBeenCalledWith("games-1", "cs2", command, null, null);
     expect(screen.getByText(/Games.*operator@games.example:22/)).toBeInTheDocument();
+  });
+
+
+  it.each([
+    ["online", true], ["unavailable", true], ["unavailable", false], ["checking", false], ["offline", true],
+  ] as const)("blocks setup for status %s with runtime running %s", (state, runtimeRunning) => {
+    telemetry.current = { ...telemetry.current!, state, runtimeRunning };
+    renderActions();
+    const setup = screen.getByRole("button", { name: "Download and set up" });
+    expect(setup).toBeDisabled();
+    fireEvent.click(setup);
+    expect(setupMock).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a stopped server before setup and rejects a newly running runtime", async () => {
+    telemetry.inspect.mockResolvedValue({ ...telemetry.current!, state: "online", runtimeRunning: true });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Download and set up" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stop the server before");
+    expect(setupMock).not.toHaveBeenCalled();
   });
 
   it("shows an explicit unavailable target rather than enabling commands for an unknown node", () => {
@@ -244,7 +273,7 @@ describe("SshServerActions", () => {
     });
   });
 
-  it("closes the previous SSH console before connecting again", async () => {
+  it("offers disconnect instead of another connection while the console is open", async () => {
     const order: string[] = [];
     connectSshServerConsoleMock.mockImplementation(async () => {
       const sessionId = connectSshServerConsoleMock.mock.calls.length === 1 ? "sess-1" : "sess-2";
@@ -265,7 +294,9 @@ describe("SshServerActions", () => {
     await waitFor(() => {
       expect(consoleListeners.output).not.toBeNull();
     });
-    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    expect(screen.queryByRole("button", { name: "Connect console" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect console" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Connect console" }));
 
     await waitFor(() => {
       expect(connectSshServerConsoleMock).toHaveBeenCalledTimes(2);
@@ -429,7 +460,8 @@ describe("SshServerActions", () => {
     expect(connectSshServerConsoleMock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Connecting console…" })).toBeDisabled();
     await act(async () => finishConnection?.({ launched: true, terminal: "ssh", commandPreview: "ssh alphagsm cs2 connect", sessionId: "sess-1" }));
-    expect(await screen.findByRole("button", { name: "Connect console" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Disconnect console" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Connect console" })).not.toBeInTheDocument();
   });
 });
 

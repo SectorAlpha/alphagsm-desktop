@@ -18,7 +18,7 @@ export function TerrariaWindowsRequirement({ moduleId }: { moduleId: string }) {
   if (!isWindowsTerrariaModule(moduleId)) return null;
   return <section className="detail-card page-stack" aria-label="Terraria Windows requirement">
     <h3>Terraria on Windows</h3>
-    <p className="panel-copy">Windows hosting needs Microsoft Visual C++ 2010 SP1 (x86), DirectX June 2010 (x86) and Microsoft XNA Framework 4.0 Refresh (x86). AlphaGSM Desktop checks these support packages and guides you through Microsoft’s installers before you create or start a world.</p>
+    <p className="panel-copy">Windows hosting needs Microsoft Visual C++ 2010 SP1 (x86), DirectX June 2010 (x86) and Microsoft XNA Framework 4.0 Refresh (x86). alphagsm-desktop checks these support packages and guides you through Microsoft’s installers before you create or start a world.</p>
   </section>;
 }
 

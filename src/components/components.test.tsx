@@ -88,6 +88,6 @@ describe("Sidebar", () => {
 
     expect(screen.getByText("Overview")).toBeInTheDocument();
     expect(screen.getByText("Servers")).toBeInTheDocument();
-    expect(screen.getByText("AlphaGSM Ops")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "alphagsm-desktop" })).toBeInTheDocument();
   });
 });

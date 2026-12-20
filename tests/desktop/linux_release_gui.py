@@ -35,7 +35,7 @@ def expected_window_executable(fmt, package, executable, env):
 
 
 def capture_window(proc, args, scratch, screenshot):
-    windows = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^AlphaGSM Ops$"],
+    windows = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^alphagsm-desktop$"],
                              text=True, capture_output=True, timeout=5)
     for window in windows.stdout.split():
         pid_result = subprocess.run(["xdotool", "getwindowpid", window], capture_output=True,
@@ -139,7 +139,7 @@ def main():
         if appimage and mode == "direct" and not proof.startswith("fuse"):
             mode = "direct-runtime-extraction"
         report = dict(target=args.target, format=args.format, sha256=digest, passed=True,
-                      installer=args.package.name, windowTitle="AlphaGSM Ops",
+                      installer=args.package.name, windowTitle="alphagsm-desktop",
                       visibleText=["Server Library", "Desktop", "Local active"], launchMode=mode,
                       filesystem=proof, screenshot=screenshot.name)
         output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

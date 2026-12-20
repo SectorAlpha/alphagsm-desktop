@@ -445,5 +445,5 @@ jobs:
             gh release upload "$TAG" verified-release/assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" verified-release/assets/* --draft --target "$GITHUB_SHA" \
-              --title "AlphaGSM Ops $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
+              --title "alphagsm-desktop $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
           fi

@@ -73,7 +73,7 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
         <div>
           <h2>Browse games</h2>
           <p>{browser
-            ? "Browse-only catalog. Open AlphaGSM Desktop to download a server to this computer or a connected machine."
+            ? "Browse-only catalog. Open alphagsm-desktop to download a server to this computer or a connected machine."
             : "Choose a game, then pick a name for your server."}</p>
         </div>
       </header>
