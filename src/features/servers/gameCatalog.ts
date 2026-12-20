@@ -31,6 +31,29 @@ for (const title of browserGames) {
   for (const key of [title.id, ...title.aliases]) knownTitles.set(key, title);
 }
 
+export type GameSort = "popular" | "name";
+
+// Curated discovery order, not a live player-count leaderboard. Keep unlisted
+// modules discoverable alphabetically and resolve machine IDs through aliases.
+const popularPicks = [
+  "minecraft.vanilla", "counterstrike2", "rust", "terraria.vanilla", "dayzserver",
+  "ark", "arksurvivalascended", "valheim", "palworld", "projectzomboid",
+  "sevendaystodie", "l4d2server", "teamfortress2", "satisfactory", "factorio",
+  "gmodserver", "arma3server", "unturned", "dstserver", "conanexiles",
+];
+const popularRanks = new Map(popularPicks.map((id, rank) => [id, rank]));
+const gameNames = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+
+export function sortGames(modules: LocalGameModule[], order: GameSort): LocalGameModule[] {
+  const rank = (game: LocalGameModule) => {
+    const id = knownTitles.get(game.id.toLowerCase())?.id ?? game.id.toLowerCase();
+    return popularRanks.get(id) ?? Number.MAX_SAFE_INTEGER;
+  };
+  return [...modules].sort((a, b) =>
+    (order === "popular" ? rank(a) - rank(b) : 0) ||
+    gameNames.compare(a.displayName, b.displayName) || gameNames.compare(a.id, b.id));
+}
+
 export function presentGame(module: LocalGameModule): LocalGameModule {
   const known = knownTitles.get(module.id.toLowerCase());
   if (!known) return module;

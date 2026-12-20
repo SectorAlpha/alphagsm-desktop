@@ -8,6 +8,11 @@ dedicated server. Guided setup prepares this computer, tracks downloads and
 helps create a first Terraria world. The finished desktop installer carries its
 own AlphaGSM runtime; players do not need to install Python or Node.js.
 
+Browse games starts with **Popular picks**, a curated discovery order rather
+than live player counts. Other games follow alphabetically. Choose **Name (A–Z)**
+to sort the entire catalog by name; search and installation destinations work
+with either ordering.
+
 ## Download and install
 
 Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop/releases) and choose your computer in the release's download table. Each installer includes the app and its private AlphaGSM runtime.
@@ -19,6 +24,10 @@ Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop
 | Linux | **DEB** for Ubuntu/Debian-family systems, **RPM** for Fedora-family systems, or **AppImage**. Choose x64 or ARM64 for your processor. | Open the DEB or RPM with your software installer. For AppImage, select **Allow executing as program** in the file properties, then open it. |
 
 Availability depends on a maintainer publishing a release. Preview installers are also available to signed-in GitHub users under **Actions → Desktop Validation and Release → Artifacts** on a successful build. Choose the `desktop-installers-` download for your system and extract the ZIP. Unsigned builds can trigger Windows SmartScreen or macOS Gatekeeper warnings.
+
+The app does not yet prompt for desktop upgrades. See the
+[desktop update plan](docs/desktop-updates.md) for the planned signed updater,
+release gates and supported installation formats.
 
 Game setup reads AlphaGSM's declared ports, runtime dependencies and publisher
 instructions, including Java, .NET, Steam account requirements and game tokens.

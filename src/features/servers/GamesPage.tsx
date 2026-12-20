@@ -6,7 +6,7 @@ import { canDownloadLocally, hasLocalCatalog, needsLocalDocker } from "../local/
 import type { LocalGameModule } from "../local/api";
 import { isTauriRuntime } from "../../platform/runtime";
 import { CatalogDestination, DestinationSelect, type CatalogPageProps } from "./CatalogDestination";
-import { browserGames, filterGames, gameCatalogHref, setupForGameHref } from "./gameCatalog";
+import { browserGames, filterGames, gameCatalogHref, setupForGameHref, sortGames, type GameSort } from "./gameCatalog";
 import { GuidedSetupSteps } from "../setup/GuidedSetupSteps";
 import { allocateInstanceId, readSetupDraft, shouldResumeSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { GameCover } from "./GameCover";
@@ -24,8 +24,9 @@ export function GamesPage() {
 function Catalog({ destination, onDestination, fleet, scenario, local }: CatalogPageProps) {
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
+  const order: GameSort = params.get("sort") === "name" ? "name" : "popular";
   const [more, setMore] = useState({ key: "", count: 24 });
-  const key = JSON.stringify([search, destination]);
+  const key = JSON.stringify([search, destination, order]);
   const limit = more.key === key ? more.count : 24;
   const native = isTauriRuntime() && !scenario;
   const browser = !native && !scenario;
@@ -41,7 +42,7 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
   const localUnavailable = !browser && !ssh && local?.status !== "loading" && !localReady;
   const browseOnly = browser || localUnavailable;
   const games = browseOnly ? browserGames : modules;
-  const matches = filterGames(games, search);
+  const matches = sortGames(filterGames(games, search), order);
   const visible = matches.slice(0, limit);
   const credited = visible.filter((game) => {
     const art = getModuleArtwork(game);
@@ -83,8 +84,20 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
           <input type="search" value={search} placeholder="Find a game by name"
             onChange={(event) => searchGames(event.target.value)} />
         </label>
+        <label className="games-sort">
+          <span>Sort games</span>
+          <select value={order} onChange={(event) => {
+            const next = new URLSearchParams(params);
+            if (event.target.value === "name") next.set("sort", "name"); else next.delete("sort");
+            setParams(next, { replace: true });
+          }}>
+            <option value="popular">Popular picks</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+        </label>
         {!browser && <DestinationSelect destination={destination} onDestination={onDestination} fleet={fleet} />}
       </div>
+      {order === "popular" && <p className="games-order-note">Popular picks are curated. Other games follow in A–Z order.</p>}
       {loading && <p role="status">Loading available games…</p>}
       {missingMachine && !fleet.loading && <p role="alert" className="status-banner status-banner-error">
         This SSH machine is unavailable. Choose another destination.

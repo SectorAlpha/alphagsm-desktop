@@ -17,6 +17,18 @@ function open(path: string) {
 }
 
 describe("Browse Games", () => {
+  it("lets operators change ordering without losing their game search or machine", async () => {
+    open("/games?scenario=ssh-fleet&target=ssh&nodeId=ssh-west&q=fortress");
+    const game = await screen.findByRole("link", { name: /Team Fortress 2/i });
+    const before = game.getAttribute("href");
+    const sort = screen.getByRole("combobox", { name: "Sort games" });
+    expect(sort).toHaveValue("popular");
+    fireEvent.change(sort, { target: { value: "name" } });
+    expect(sort).toHaveValue("name");
+    expect(screen.getByRole("searchbox", { name: "Search games" })).toHaveValue("fortress");
+    expect(screen.getByRole("link", { name: /Team Fortress 2/i })).toHaveAttribute("href", before);
+    expect(screen.getByLabelText("Where to install")).toHaveValue("ssh:ssh-west");
+  });
   it("explains Terraria’s Windows support requirement in the browse-only installation details", async () => {
     open("/servers/create?module=terraria.vanilla");
     expect(await screen.findByRole("heading",{name:"Terraria on Windows"})).toBeInTheDocument();

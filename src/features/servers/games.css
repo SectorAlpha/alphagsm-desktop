@@ -27,7 +27,9 @@
 }
 .games-tools > * { min-width: 0; }
 .games-search { flex: 2 1 15rem; display: grid; gap: .4rem; }
-.games-search span, .games-tools .config-editor-label {
+.games-sort { flex: 0 1 12rem; display: grid; gap: .4rem; }
+.games-order-note { margin: -.5rem 0 0; color: var(--text-muted); font-size: .84rem; }
+.games-search span, .games-sort span, .games-tools .config-editor-label {
   font-size: .78rem;
   line-height: 1.2;
   font-weight: 650;
