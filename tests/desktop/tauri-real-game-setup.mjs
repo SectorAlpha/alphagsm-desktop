@@ -277,6 +277,17 @@ try {
   catch { console.error("The isolated world import diagnostics could not finish."); }
   if (isVerifiedEmbeddedSession(browser)) {
     try {
+      // The acceptance profile is isolated and contains only this test server.
+      // Collapsed <details> hide job output from WebDriver's body.getText().
+      const jobs = await browser.execute(() => {
+        const records = JSON.parse(localStorage.getItem("alphagsm.jobHistory") ?? "[]");
+        return records.filter((job) => job.serverId === "lan-adventure").slice(0, 4).map((job) => ({
+          command: job.command, status: job.status, exitCode: job.exitCode,
+          error: job.error, rawLines: (job.rawLines ?? []).slice(-80).map((line) => line.slice(0, 2048)),
+        }));
+      });
+      console.error("Isolated game job diagnostics:", JSON.stringify(jobs));
+      if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.jobs.json`, `${JSON.stringify(jobs, null, 2)}\n`);
       console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));
       console.error("Setup inspection:", await invoke("inspect_local_setup", { moduleId: "terraria.vanilla" }));
       await browser.saveScreenshot(process.env.ALPHAGSM_REAL_GAME_EVIDENCE ? `${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.failure.png` : path.join(os.tmpdir(), "alphagsm-real-game-gui-failure.png"));
