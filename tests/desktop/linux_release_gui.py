@@ -127,7 +127,7 @@ def main():
             if key.startswith(("ALPHAGSM_", "APPIMAGE_", "XDG_")) or key in ("APPIMAGE", "APPDIR"):
                 del env[key]
         env.update(HOME=str(scratch), XDG_RUNTIME_DIR=str(scratch), GDK_BACKEND="x11",
-                   WEBKIT_DISABLE_DMABUF_RENDERER="1", LANG="C.UTF-8")
+                   LANG="C.UTF-8")
         proof, failure = launch([str(exe)], args, scratch, env, screenshot)
         mode = "direct"
         if appimage and not proof and fuse_unavailable(failure):

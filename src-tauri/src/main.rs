@@ -2,11 +2,15 @@
 
 mod alphagsm;
 mod commands;
+#[cfg(target_os = "linux")]
+mod linux_webview;
 #[cfg(any(windows, test))]
 mod webview_automation;
 use tauri::Manager;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    linux_webview::configure();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     #[cfg(windows)]
