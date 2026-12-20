@@ -88,6 +88,21 @@ def read_lock(path):
     return validate_lock(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
+def ci_readiness(path, event, ref, publish_draft):
+    """Review checks can run before publication; installers still require a real pin."""
+    if publish_draft not in ("", "false", "true"):
+        raise ValueError("Publication input must be true or false")
+    if event not in ("push", "pull_request", "workflow_dispatch"):
+        raise ValueError("Unsupported release readiness event")
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        pinned = read_lock(path)
+        return {"core_available": "true", "core_revision": pinned["revision"], "core_version": pinned["version"]}
+    if ref.startswith("refs/tags/") or publish_draft == "true":
+        raise ValueError("Publication requires a genuine published six-target core release pin; run pin-alphagsm-release.py after the core release is published")
+    return {"core_available": "false", "core_revision": "", "core_version": ""}
+
+
 def validate_machine(binary, target):
     system, arch = target.split("-")
     expected = {"x86_64": 62, "aarch64": 183}[arch]
@@ -214,9 +229,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Validate the published core lock before dispatching installer builds")
     parser.add_argument("--release-lock", required=True, type=Path)
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--ci-readiness", action="store_true",
+                        help="Report missing publication for review builds; still reject release requests")
     args = parser.parse_args()
-    pinned = read_lock(args.release_lock)
-    values = {"core_revision": pinned["revision"], "core_version": pinned["version"]}
+    try:
+        if args.ci_readiness:
+            values = ci_readiness(args.release_lock, os.environ.get("GITHUB_EVENT_NAME", ""),
+                                  os.environ.get("GITHUB_REF", ""), os.environ.get("PUBLISH_DRAFT", "false"))
+        else:
+            pinned = read_lock(args.release_lock)
+            values = {"core_revision": pinned["revision"], "core_version": pinned["version"]}
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    if values.get("core_available") == "false":
+        print("::notice title=Published core release pending::Installer packaging is blocked until a genuine published six-target core release is pinned. Consumer tests still run; no installer or release will be produced.")
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
             for key, value in values.items():

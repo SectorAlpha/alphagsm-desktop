@@ -50,16 +50,19 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       core_revision: ${{ steps.core.outputs.core_revision }}
       core_version: ${{ steps.core.outputs.core_version }}
+      core_available: ${{ steps.core.outputs.core_available }}
     steps:
       - name: Check out CI configuration
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Require the published six-target core release pin
+      - name: Check published core readiness before dispatching installers
         id: core
+        env:
+          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: >-
           python3 scripts/binary_release.py
-          --release-lock scripts/alphagsm-release-lock.v1.json --github-output "$GITHUB_OUTPUT"
+          --release-lock scripts/alphagsm-release-lock.v1.json --github-output "$GITHUB_OUTPUT" --ci-readiness
       - name: Validate the requested target and release options
         id: targets
         env:
@@ -76,6 +79,7 @@ jobs:
 
   build-desktop-bundles:
     needs: select-targets
+    if: needs.select-targets.outputs.core_available == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
@@ -435,7 +439,7 @@ jobs:
   assemble-downloads:
     name: Verify all 12 desktop downloads
     needs: [select-targets, build-desktop-bundles]
-    if: github.event_name != 'workflow_dispatch' || inputs.validation_target == 'all'
+    if: needs.select-targets.outputs.core_available == 'true' && (github.event_name != 'workflow_dispatch' || inputs.validation_target == 'all')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

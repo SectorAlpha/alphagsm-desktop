@@ -22,3 +22,18 @@ ALPHAGSM_TEST_RUNTIME_PACK_DIR="$PWD/runtime-pack" cargo test --manifest-path sr
 ```
 
 Run native installer acceptance on every target and format after pinning the published core. CI artifacts and locally produced candidates remain explicitly unpublished evidence until those public assets exist.
+
+## Review checks while the published core pin is pending
+
+Pull requests and non-publishing branch/manual validation report an explicit
+packaging-readiness notice when `scripts/alphagsm-release-lock.v1.json` is absent.
+Consumer/archive contract tests and the separate source-compatibility desktop
+bridge checks still run. Installer and download-assembly jobs do not run without
+the genuine pin; their absence is not six-platform binary acceptance.
+
+A malformed existing pin always fails. Tag builds and explicit draft-publication
+requests also fail before dispatch if the pin is missing. No placeholder release
+lock is generated. After the upstream release is published, use
+`pin-alphagsm-release.py` to validate all six original archives and sidecars, commit
+the resulting lock, and rerun the full native package/backup acceptance matrix.
+Core and Desktop release versions remain independent.
