@@ -187,8 +187,9 @@ try {
   }, { timeout: 300000, timeoutMsg: "The real game installation did not finish" });
   assert(!installationFailed, "The real game installation failed. See GUI diagnostics below.");
   const definition = JSON.parse(readFileSync(path.join(conf, "lan-adventure.json"), "utf8"));
-  // Python resolves Windows 8.3 aliases such as RUNNER~1 to their long names.
-  assert.equal(realpathSync(definition.dir), realpathSync(gameDir), "Game setup escaped the selected installation folder");
+  // Use native resolution to expand Windows 8.3 aliases such as RUNNER~1,
+  // matching Python's Path.resolve(); Node's JS realpath preserves the alias.
+  assert.equal(realpathSync.native(definition.dir), realpathSync.native(gameDir), "Game setup escaped the selected installation folder");
   assert.equal(Number(definition.port), port);
   assert(existsSync(path.join(gameDir, definition.exe_name)), "Real executable was not installed");
   console.log("GUI downloaded and installed the real dedicated server.");
