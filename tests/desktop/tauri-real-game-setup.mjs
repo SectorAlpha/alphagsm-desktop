@@ -2,7 +2,7 @@
 // directory and starts it on an ephemeral port. It never changes HOME.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -187,7 +187,8 @@ try {
   }, { timeout: 300000, timeoutMsg: "The real game installation did not finish" });
   assert(!installationFailed, "The real game installation failed. See GUI diagnostics below.");
   const definition = JSON.parse(readFileSync(path.join(conf, "lan-adventure.json"), "utf8"));
-  assert.equal(definition.dir, gameDir, "Game setup escaped the selected installation folder");
+  // Python resolves Windows 8.3 aliases such as RUNNER~1 to their long names.
+  assert.equal(realpathSync(definition.dir), realpathSync(gameDir), "Game setup escaped the selected installation folder");
   assert.equal(Number(definition.port), port);
   assert(existsSync(path.join(gameDir, definition.exe_name)), "Real executable was not installed");
   console.log("GUI downloaded and installed the real dedicated server.");
