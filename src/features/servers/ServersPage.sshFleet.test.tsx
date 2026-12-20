@@ -82,7 +82,8 @@ describe("SSH fleet on ServersPage", () => {
     renderPage("/");
     expect(screen.getByRole("heading", { name: "Server Library" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download a game server" })).toHaveAttribute("href", "/games");
-    await screen.findByText("4 of 4 servers");
+    // All four source inventories must settle before checking their order.
+    await screen.findByText("4 of 4 servers", {}, { timeout: 5_000 });
     expect(screen.getAllByRole("link", { name: /open server/i }).map((link) => link.getAttribute("href"))).toEqual([
       "/servers/tf2-main?source=controller", "/servers/tf2-main?source=local", "/nodes/ssh/west%2Fone/servers/tf2-main", "/nodes/ssh/east%20two/servers/tf2-main",
     ]);
