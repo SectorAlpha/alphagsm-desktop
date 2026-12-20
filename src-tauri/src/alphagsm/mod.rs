@@ -5,6 +5,7 @@ pub mod config;
 pub mod console;
 pub mod console_session;
 pub mod create;
+pub(crate) mod desktop_cli;
 pub mod discovery;
 pub mod install;
 pub mod installation_folders;

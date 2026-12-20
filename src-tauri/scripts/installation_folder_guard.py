@@ -94,11 +94,20 @@ def run_guarded_setup(root, src, binary, server_id, folder, setup_args):
         original_configure = server.module.configure
 
         def configure_with_directory_guard(instance, *configure_args, **configure_kwargs):
-            result = original_configure(instance, *configure_args, **configure_kwargs)
-            effective = instance.data.get("dir")
-            if not effective or Path(effective).resolve() != Path(folder).resolve():
-                raise server_module.ServerError("The game changed the chosen installation folder. Setup stopped before installing files.")
-            return result
+            try:
+                return original_configure(instance, *configure_args, **configure_kwargs)
+            finally:
+                effective = instance.data.get("dir")
+                try:
+                    same = bool(effective) and Path(effective).resolve() == Path(folder).resolve()
+                except (OSError, RuntimeError, TypeError, ValueError):
+                    same = False
+                if not same:
+                    # Configure hooks can save before returning or raising. Keep
+                    # their other settings, but never leave a rejected folder.
+                    instance.data["dir"] = folder
+                    instance.data.save()
+                    raise server_module.ServerError("The game changed the chosen installation folder. Setup stopped before installing files.")
 
         server.module.configure = configure_with_directory_guard
         try:

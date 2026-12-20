@@ -50,22 +50,11 @@ try {
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
     $manifests = @($manifests)
     if ($manifests.Count -ne 1) { throw 'The installed app does not contain exactly one bundled runtime-pack manifest at its resource location.' }
-    $manifest = Get-Content -LiteralPath $manifests[0] -Raw | ConvertFrom-Json
-    $packs = @($manifest.packs)
-    if ($manifest.schemaVersion -ne 1 -or $packs.Count -ne 1 -or $packs[0].target -ne 'windows-x86_64') {
-        throw 'The installed runtime manifest does not describe this Windows x64 build.'
-    }
-    $pack = $packs[0]
-    if ([IO.Path]::GetFileName([string]$pack.archive) -ne $pack.archive -or $pack.archive -match '[\\/:]') {
-        throw 'The installed runtime manifest contains an unsafe archive name.'
-    }
-    $archive = Join-Path (Split-Path -Parent $manifests[0]) $pack.archive
-    if (!(Test-Path -LiteralPath $archive -PathType Leaf) -or (Get-Item -LiteralPath $archive).Length -ne $pack.archiveBytes) {
-        throw 'The installed runtime archive is missing or truncated.'
-    }
-    $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($archiveHash -ne $pack.sha256) { throw 'The installed runtime archive does not match its bundled manifest.' }
-    $evidence.runtimePack = [ordered]@{ manifest = $manifests[0]; archive = $archive; version = $pack.version; sha256 = $archiveHash }
+    # Preserve legacy schema-one verification; schema two additionally verifies
+    # the exact original ZIP, executable and identity against the published pin.
+    $verifiedPack = & python (Join-Path $PSScriptRoot 'installed_runtime_pack.py') --manifest $manifests[0] --expected-target windows-x86_64 --release-lock (Join-Path $Repository 'scripts/alphagsm-release-lock.v1.json')
+    if ($LASTEXITCODE -ne 0) { throw 'The installed runtime archive failed identity verification.' }
+    $evidence.runtimePack = $verifiedPack | ConvertFrom-Json
     foreach ($helper in @('game_requirements_helper.py', 'first_start_helper.py', 'server_connection_helper.py')) {
         if (!(Test-Path -LiteralPath (Join-Path $destination "resources/scripts/$helper")) -and
             !(Test-Path -LiteralPath (Join-Path $destination "scripts/$helper"))) {
@@ -75,7 +64,7 @@ try {
     "ALPHAGSM_DESKTOP_BINARY=$installedBinary" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     $evidence.result = 'installed-and-verified'
     Write-Host "Installed candidate executable: $installedBinary"
-    Write-Host "Verified installed runtime archive: $archiveHash"
+    Write-Host "Verified installed runtime archive: $($evidence.runtimePack.sha256)"
 } catch {
     $evidence.result = 'failed'
     $evidence.error = [string]$_

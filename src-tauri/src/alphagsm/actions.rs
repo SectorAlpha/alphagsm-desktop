@@ -105,8 +105,7 @@ fn run_server_command_with_context(
     }
 
     let mut process = Command::new(&alphagsm_executable);
-    super::runtime_paths::configure_background_command(&mut process);
-    super::windows_docker::configure_docker_path(&mut process, context);
+    super::runtime_paths::configure_local_cli_command(&mut process, context);
     let output = process.args(&args)
         .output()
         .map_err(|error| error.to_string())?;

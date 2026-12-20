@@ -46,7 +46,11 @@ pub fn inspect_local_with_context(
         } else {
             Command::new(&program)
         };
-        super::windows_docker::configure_docker_path(&mut command, context);
+        if operation == "docker-health" {
+            super::windows_docker::configure_docker_path(&mut command, context);
+        } else {
+            super::runtime_paths::configure_local_cli_command(&mut command, context);
+        }
         match operation {
             "status" => {
                 command.args([server_id, "status"]);
@@ -447,6 +451,19 @@ mod tests {
         assert_eq!(report.state, "online");
         assert_eq!(report.player_count, Some(2));
         assert_eq!(report.map.as_deref(), Some("c1m1_hotel"));
+        // A managed native runtime reads the stable configuration, even when
+        // the CLI lives in an immutable version directory.
+        std::fs::write(root.join("release.json"), "{}").unwrap();
+        std::fs::write(root.join(".desktop-runtime.json"), "{}").unwrap();
+        let config = root.join("alphagsm.conf");
+        std::fs::write(&config, "[runtime]\nbackend=process\n").unwrap();
+        let original = std::fs::read_to_string(&program).unwrap();
+        std::fs::write(&program, original.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n[ \"$ALPHAGSM_CONFIG_LOCATION\" = '{}' ] || exit 8\n", config.display()), 1)).unwrap();
+        let mut managed = context;
+        managed.env_system_config = Some(config.display().to_string());
+        let report = inspect_local_with_context(&managed, "l4d2");
+        assert_eq!(report.state, "online");
+        assert_eq!(report.player_count, Some(2));
         let _ = std::fs::remove_dir_all(root);
     }
 

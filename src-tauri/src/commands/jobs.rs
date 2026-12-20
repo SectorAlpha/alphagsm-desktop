@@ -50,22 +50,20 @@ pub(crate) fn spawn_streaming_process(
     held_lock: Option<std::fs::File>,
 ) -> Result<(), String> {
     let server_id = args.first().cloned().unwrap_or_default();
-    spawn_streaming_process_for_target(app, job_id, executable, args, held_lock, &server_id)
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let mut command = Command::new(executable);
+    crate::alphagsm::runtime_paths::configure_local_cli_command(&mut command, &context);
+    command.args(args);
+    spawn_streaming_process_for_target(app, job_id, command, held_lock, &server_id)
 }
 
 pub(crate) fn spawn_streaming_process_for_target(
     app: tauri::AppHandle,
     job_id: String,
-    executable: PathBuf,
-    args: Vec<String>,
+    command: Command,
     held_lock: Option<std::fs::File>,
     server_id: &str,
 ) -> Result<(), String> {
-    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
-    let mut command = Command::new(&executable);
-    crate::alphagsm::runtime_paths::configure_background_command(&mut command);
-    crate::alphagsm::windows_docker::configure_docker_path(&mut command, &context);
-    command.args(&args);
     spawn_streaming_prepared_command(app, job_id, command, held_lock, server_id)
 }
 

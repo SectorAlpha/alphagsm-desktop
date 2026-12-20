@@ -14,6 +14,8 @@ pub struct LocalGameModule {
     pub aliases: Vec<String>,
     pub supported: bool,
     pub disabled_reason: Option<String>,
+    #[serde(skip)]
+    pub(crate) install_platforms: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -43,6 +45,13 @@ pub(crate) fn list_local_game_modules_with_context(context: &DiscoveryContext) -
         .ok_or_else(|| {
             "AlphaGSM root could not be resolved for module catalog discovery.".to_string()
         })?;
+    if super::desktop_cli::uses_binary_api(&alphagsm_root) {
+        let mut command = super::desktop_cli::command(context, &alphagsm_root, "catalog")?;
+        let bytes = super::windows_docker::bounded_output_with_limit(&mut command, std::time::Duration::from_secs(30), 1024 * 1024)
+            .ok_or("The released AlphaGSM executable could not read its game catalog.")?;
+        let catalog: BinaryCatalog = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        return Ok(module_rows(catalog.modules, &catalog.aliases, &catalog.disabled, &catalog.install_platforms));
+    }
     let gamemodule_dir = alphagsm_root.join("src").join("gamemodules");
     let alias_path = alphagsm_root
         .join("src")
@@ -55,9 +64,26 @@ pub(crate) fn list_local_game_modules_with_context(context: &DiscoveryContext) -
         discover_canonical_modules(&gamemodule_dir, &alias_payload.namespace_defaults)
             .map_err(|error| error.to_string())?;
     let disabled = load_disabled_modules(&disabled_path).map_err(|error| error.to_string())?;
-    let reverse_aliases = build_reverse_aliases(&alias_payload.aliases);
+    Ok(module_rows(canonical_modules, &alias_payload.aliases, &disabled, &HashMap::new()))
+}
 
-    Ok(canonical_modules
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BinaryCatalog {
+    modules: Vec<String>,
+    aliases: HashMap<String, String>,
+    disabled: HashMap<String, String>,
+    install_platforms: HashMap<String, Vec<String>>,
+}
+
+fn module_rows(
+    canonical_modules: Vec<String>,
+    aliases: &HashMap<String, String>,
+    disabled: &HashMap<String, String>,
+    platforms: &HashMap<String, Vec<String>>,
+) -> Vec<LocalGameModule> {
+    let reverse_aliases = build_reverse_aliases(aliases);
+    canonical_modules
         .into_iter()
         .map(|module_id| LocalGameModule {
             display_name: format_display_name(&module_id),
@@ -67,9 +93,10 @@ pub(crate) fn list_local_game_modules_with_context(context: &DiscoveryContext) -
             aliases: reverse_aliases.get(&module_id).cloned().unwrap_or_default(),
             supported: !disabled.contains_key(&module_id),
             disabled_reason: disabled.get(&module_id).cloned(),
+            install_platforms: platforms.get(&module_id).cloned(),
             id: module_id,
         })
-        .collect())
+        .collect()
 }
 
 /// Read a known installer constraint from this installation's source without importing

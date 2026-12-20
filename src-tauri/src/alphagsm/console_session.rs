@@ -168,6 +168,17 @@ fn spawn_console_process_with_context(
 
     let mut command = CommandBuilder::new(alphagsm_executable.to_string_lossy().into_owned());
     if let Some(path) = super::windows_docker::docker_child_path(context) { command.env("PATH", path); }
+    let paths = super::discovery::resolve_config_paths(context);
+    if paths.alphagsm_root.is_some_and(|root| root.join(".desktop-runtime.json").is_file()) {
+        if let Some(config) = paths.system_config_path {
+            command.env("ALPHAGSM_CONFIG_LOCATION", config);
+        }
+        command.env("ALPHAGSM_USERCONFIG_LOCATION", paths.user_config_path);
+        command.env_remove("ALPHAGSM_VERSION");
+        command.env_remove("PYTHONHOME");
+        command.env_remove("PYTHONPATH");
+        command.env("PYTHONNOUSERSITE", "1");
+    }
     command.arg(server_id);
     command.arg("connect");
 

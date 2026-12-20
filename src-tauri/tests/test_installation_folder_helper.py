@@ -30,7 +30,11 @@ class ServerError(RuntimeError): pass
 class Data(dict):
  def save(self): Path(DATAPATH, 'Friday.json').write_text(json.dumps(self))
 def configure(server, *args, **kwargs):
- if os.environ.get('CHANGE_DIR'): server.data['dir'] = os.environ['CHANGE_DIR']
+ if os.environ.get('CHANGE_DIR'):
+  server.data['dir'] = os.environ['CHANGE_DIR']
+  server.data['keep'] = 'configured'
+  server.data.save()
+ if os.environ.get('CHANGE_RAISE'): raise RuntimeError('private-configure-failure')
  return (), {}
 def install(server): Path(os.environ['INSTALLED']).write_text(server.data['dir'])
 module = SimpleNamespace(configure=configure, install=install)
@@ -104,6 +108,18 @@ Path(os.environ['FIXTURE_DATA'],sys.argv[1]+'.json').write_text(json.dumps({'mod
         result = self.run_helper()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.installed.exists())
+        definition = json.loads((self.data / 'Friday.json').read_text())
+        self.assertEqual(definition['dir'], str(self.folder))
+        self.assertEqual(definition['keep'], 'configured')
+
+    def test_configure_exception_restores_the_selected_persisted_folder(self):
+        self.env['CHANGE_DIR'] = str(self.root / 'wrong')
+        self.env['CHANGE_RAISE'] = 'yes'
+        result = self.run_helper()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.installed.exists())
+        self.assertEqual(json.loads((self.data / 'Friday.json').read_text())['dir'], str(self.folder))
+        self.assertNotIn('private-configure-failure', result.stdout + result.stderr)
 
 
 if __name__ == '__main__': unittest.main()

@@ -62,3 +62,7 @@ Windows native ARM process/package checks do not establish ARM Terraria hosting.
 Game-client joining, firewall behavior, interactive installer/UAC prompts,
 Docker/WSL and signing remain separate hardware/release checks. See
 [Windows validation](windows-validation.md) and [game support](game-support.md).
+
+## Published core prerequisite
+
+Desktop packaging now validates `scripts/alphagsm-release-lock.v1.json` before dispatching native jobs. Generate it only from a published AlphaGSM release using `scripts/pin-alphagsm-release.py`; release packaging waits for the published pin. The six-target lock chooses both the exact source revision used for compatibility tests and the original native ZIP consumed by each collector. Desktop's installer version remains independent. See [the runtime pack contract](runtime-packs.md) for generation and validation commands.

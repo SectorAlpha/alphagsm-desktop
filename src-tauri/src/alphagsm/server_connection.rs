@@ -1,5 +1,4 @@
 use super::discovery::{discover_local_environment, resolve_config_paths, DiscoveryContext};
-use super::runtime_paths::{configure_managed_command, resolve_support_script, resolve_venv_python};
 use super::server_details::{read_server_details, LocalServerDetails};
 use serde::Serialize;
 use serde_json::Value;
@@ -64,17 +63,12 @@ fn inspect_process_connection(details: &LocalServerDetails) -> Result<ServerConn
     let Some(root) = resolve_config_paths(&context).alphagsm_root else {
         return Ok(unknown(&details.id, "AlphaGSM runtime location is unavailable. Check computer setup."));
     };
-    let Some(python) = resolve_venv_python(&context, &root) else {
-        return Ok(unknown(&details.id, "The private game runtime is unavailable. Check computer setup."));
+    let Ok(mut command) = super::desktop_cli::command(&context, &root, "connection") else {
+        return Ok(unknown(&details.id, "The game runtime connection check is unavailable. Check computer setup."));
     };
-    let Some(helper) = resolve_support_script(&context, "server_connection_helper.py") else {
-        return Ok(unknown(&details.id, "The connection helper is unavailable. Check the desktop installation."));
-    };
-    let mut command = Command::new(python);
-    configure_managed_command(&mut command, &context, &root);
-    let mut child = command.env("ALPHAGSM_ROOT", root).arg(helper).arg(&details.id)
+    let mut child = command.arg(&details.id)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "The runtime connection check could not start.".to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + super::desktop_cli::probe_timeout(&root);
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,

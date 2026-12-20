@@ -5,8 +5,7 @@ on:
     branches: [main, "codex/**"]
     paths:
       - ".github/workflows/unit-tests.yml"
-      - "scripts/ci-desktop-targets.py"
-      - "scripts/desktop-release-assets.py"
+      - "scripts/**"
       - "tests/ci/**"
       - "package.json"
       - "package-lock.json"
@@ -19,8 +18,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/unit-tests.yml"
-      - "scripts/ci-desktop-targets.py"
-      - "scripts/desktop-release-assets.py"
+      - "scripts/**"
       - "tests/ci/**"
       - "package.json"
       - "package-lock.json"
@@ -70,6 +68,13 @@ jobs:
 
       - name: Install frontend dependencies from the lockfile
         run: npm ci
+
+      - name: Verify published-core, archive, resource staging, and process probe contracts
+        run: |
+          python -m unittest discover -s tests/desktop -p test_binary_release_runtime.py
+          python -m unittest discover -s tests/desktop -p test_windows_archive_runtime.py
+          python -m unittest discover -s tests/desktop -p test_runtime_resource_staging.py
+          python -m unittest discover -s tests/desktop -p test_windows_signature_probe.py
 
       - name: Test Windows retained-profile readiness policy
         run: node tests/desktop/windows-profile-readiness.test.mjs

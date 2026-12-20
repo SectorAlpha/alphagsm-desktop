@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
+import * as runtimeSafety from "./tf2-acceptance-safety.mjs";
+import dgram from "node:dgram";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import http from "node:http";
 import net from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -74,6 +77,30 @@ test("resume requires a safely activated runtime with both SDK patches", () => p
   writeFileSync(path.join(managed, ".runtime-current"), "abc123");
   writeFileSync(path.join(active, ".desktop-runtime.json"), JSON.stringify({ desktopPatches: [] }));
   assert.throws(() => readTf2Activation(profile, managed), /SDK patches/i);
+}));
+
+test("released core activation validates native identity instead of legacy private patches", () => profileFixture(({ profile }) => {
+  const managed = path.join(profile, "managed");
+  const active = path.join(managed, "runtimes/abc123");
+  mkdirSync(path.join(active, "bin"), { recursive: true });
+  writeFileSync(path.join(managed, ".runtime-current"), "abc123");
+  const digest = createHash("sha256").update("fixture executable").digest("hex");
+  const target = `${{linux:"linux",darwin:"macos",win32:"windows"}[process.platform]}-${{x64:"x86_64",arm64:"aarch64"}[process.arch]}`;
+  const executable = `bin/alphagsm${process.platform === "win32" ? ".exe" : ""}`;
+  writeFileSync(path.join(active, executable), "fixture executable");
+  const release = {schemaVersion:1,version:"1.2.3",revision:"a".repeat(40),target,repository:"SectorAlpha/AlphaGSM",protocolVersion:1,sourceUrl:`https://github.com/SectorAlpha/AlphaGSM/tree/${"a".repeat(40)}`,binary:{path:executable,sha256:digest}};
+  const marker = {schemaVersion:2,target,version:release.version,sha256:"b".repeat(64),desktopPatches:[],alphaGsm:{version:release.version,revision:release.revision,asset:`alphagsm-1.2.3-${target}.zip`,sha256:"b".repeat(64),protocolVersion:1}};
+  writeFileSync(path.join(active,"release.json"),JSON.stringify(release));
+  const activate = (value) => writeFileSync(path.join(active,".desktop-runtime.json"),JSON.stringify(value));
+  activate(marker);
+  assert.equal(readTf2Activation(profile,managed).active,active);
+  assert.doesNotThrow(() => requireTf2ProcessPatches(marker,{profile,active}));
+  assert.throws(() => requireTf2ProcessPatches(marker), /identity|owned/i);
+  for(const changed of [{...marker,target:"foreign"},{...marker,sha256:"c".repeat(64)},{...marker,alphaGsm:{...marker.alphaGsm,revision:"d".repeat(40)}},{...marker,alphaGsm:{...marker.alphaGsm,protocolVersion:2}}]) {
+    activate(changed);assert.throws(() => readTf2Activation(profile,managed), /identity|release|target|checksum/i);
+  }
+  activate(marker);writeFileSync(path.join(active,executable),"changed executable");
+  assert.throws(() => readTf2Activation(profile,managed), /checksum/i);
 }));
 
 test("resume uses the original local installation job and requires native completion", () => {
@@ -204,3 +231,76 @@ test("journey and cleanup failures are both retained", async () => {
     report: () => assert.fail("Failed acceptance must not report PASS"),
   }), (error) => error instanceof AggregateError && error.errors.includes(journey) && error.errors.includes(cleanup));
 });
+
+test("binary TF2 query accepts only parsed A2S identity, never TCP or console fallback", () => {
+  assert.equal(typeof runtimeSafety.binaryTf2QueryResult, "function");
+  const payload = {protocol:"a2s",port:27015,name:"Owned TF2",map:"cp_dustbowl",folder:"tf",appid:440};
+  assert.equal(runtimeSafety.binaryTf2QueryResult(payload,27015).info.name,"Owned TF2");
+  for(const protocol of ["console","tcp"]) assert.equal(runtimeSafety.binaryTf2QueryResult({...payload,protocol},27015).info,null);
+  assert.throws(() => runtimeSafety.binaryTf2QueryResult({...payload,port:27016},27015),/port/i);
+  assert.throws(() => runtimeSafety.binaryTf2QueryResult({...payload,appid:730},27015),/identity/i);
+});
+test("fresh Source console status needs complete live identity fields", () => {
+  assert.equal(typeof runtimeSafety.parseFreshSourceConsoleStatus,"function");
+  const text = "status\nhostname: Owned TF2\nversion : 123\nmap     : cp_dustbowl at: 0\nplayers : 0 humans, 1 bots (24 max)\n";
+  assert.deepEqual(runtimeSafety.parseFreshSourceConsoleStatus(text),{name:"Owned TF2",map:"cp_dustbowl",players:0,bots:1,max_players:24});
+  assert.equal(runtimeSafety.parseFreshSourceConsoleStatus("status\nhostname: Wrong partial\n"),null);
+});
+
+test("native binary query proves a challenged UDP A2S response and detects no reply", async () => {
+  assert.equal(typeof runtimeSafety.queryOwnedTf2A2s,"function");
+  const server = dgram.createSocket("udp4");
+  await new Promise(resolve => server.bind(0,"127.0.0.1",resolve));
+  const port = server.address().port;
+  let challenged = false;
+  server.on("message",(message,peer) => {
+    if(message.length === 25) { challenged = true; server.send(Buffer.from("ffffffff4178563412","hex"),peer.port,peer.address); }
+    else {
+      assert.equal(message.subarray(-4).toString("hex"),"78563412");
+      const fields = Buffer.from("Owned TF2\0cp_dustbowl\0tf\0Team Fortress\0");
+      server.send(Buffer.concat([Buffer.from("ffffffff4911","hex"),fields,Buffer.from([0xb8,0x01,0,24,0])]),peer.port,peer.address);
+    }
+  });
+  try {
+    const result = await runtimeSafety.queryOwnedTf2A2s("127.0.0.1",port,500);
+    assert.equal(challenged,true);assert.equal(result.info.name,"Owned TF2");assert.equal(result.info.appid,440);
+    server.removeAllListeners("message");
+    assert.equal((await runtimeSafety.queryOwnedTf2A2s("127.0.0.1",port,50)).info,null);
+    server.on("message",(_message,peer) => server.send(Buffer.from("ffffffff49","hex"),peer.port,peer.address));
+    await assert.rejects(runtimeSafety.queryOwnedTf2A2s("127.0.0.1",port,500),/Unexpected A2S response/);
+  } finally { server.close(); }
+});
+
+test("real CI core artifact drives native acceptance APIs with an empty PATH", {skip:process.platform !== "linux" || !process.env.ALPHAGSM_TEST_BINARY_PACK}, () => profileFixture(({profile}) => {
+  const input = process.env.ALPHAGSM_TEST_BINARY_PACK;
+  const pack = JSON.parse(readFileSync(path.join(input,"manifest.json"),"utf8")).packs[0];
+  const managed = path.join(profile,"managed");
+  const active = path.join(managed,"runtimes/abc123");
+  mkdirSync(active,{recursive:true});
+  const extracted = spawnSync("/usr/bin/unzip",["-q",path.join(input,pack.archive),"-d",active],{encoding:"utf8"});
+  assert.equal(extracted.status,0,"The owned CI fixture archive could not be extracted");
+  writeFileSync(path.join(managed,".runtime-current"),"abc123");
+  const marker = {schemaVersion:2,target:pack.target,version:pack.version,sha256:pack.sha256,alphaGsm:pack.alphaGsm,desktopPatches:[]};
+  writeFileSync(path.join(active,".desktop-runtime.json"),JSON.stringify(marker));
+  readTf2Activation(profile,managed);
+  const data = path.join(profile,"data");
+  mkdirSync(path.join(data,"conf"),{recursive:true});
+  const config = path.join(profile,"system.conf");
+  const user = path.join(profile,"user.conf");
+  writeFileSync(config,`[core]\nalphagsm_path=${data}\n[server]\ndatapath=${path.join(data,"conf")}\n[runtime]\nbackend=process\n[process]\nbackend=subprocess\n`);
+  writeFileSync(user,"");
+  const env={...process.env,PATH:"",HOME:profile,ALPHAGSM_CONFIG_LOCATION:config,ALPHAGSM_USERCONFIG_LOCATION:user};
+  for(const key of ["PYTHONPATH","PYTHONHOME","ALPHAGSM_VERSION"])delete env[key];
+  const command = (args) => { const result = runtimeSafety.runReleasedCore(profile,active,marker,args,env,30000); assert.equal(result.status,0,`Released CLI ${args[0]} did not complete`);return result.stdout; };
+  assert.equal(command(["--version"]).trim(),`AlphaGSM ${pack.version}`);
+  const capabilities = JSON.parse(command(["desktop","capabilities"]));
+  assert.equal(capabilities.protocolVersion,1);
+  assert.equal(capabilities.alphaGsmVersion,pack.version);
+  for(const operation of ["catalog","mod-state","module-commands","settings","connection","game-requirements","first-start"])assert(capabilities.operations.includes(operation));
+  for(const [server,module] of [["tf2-acceptance","teamfortress2"],["lan-adventure","terraria.vanilla"]]) {
+    command([server,"create",module]);
+    assert.equal(JSON.parse(command(["desktop","connection",server])).running,false);
+    assert.equal(JSON.parse(command(["desktop","first-start","inspect",server])).moduleId,module);
+    assert.equal(JSON.parse(command(["desktop","game-requirements",module])).moduleId,module);
+  }
+}));

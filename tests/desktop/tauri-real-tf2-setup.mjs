@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, rmdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync, appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, rmdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { remote } from "webdriverio";
 import { prepareLinuxDesktopApplication } from "./linux-package-fixture.mjs";
 import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
 import { assertOwnedDesktopProfile, assertRuntimeStopped, monitorDriver, reserveTcpPorts, waitForDriverReady, withVerifiedCleanup } from "./tf2-acceptance-safety.mjs";
+import { runReleasedCore, queryOwnedTf2A2s, parseFreshSourceConsoleStatus } from "./tf2-acceptance-safety.mjs";
 import { TF2_PROFILE_MARKER, validateTf2ResumeProfile, assertOwnedProfilePath, readTf2Activation, findTf2InstallOperation, assertTf2Installed, isTestOwnedSdkLink, requireTf2ProcessPatches } from "./tf2-acceptance-safety.mjs";
 
 assert.equal(process.env.ALPHAGSM_REAL_TF2_TEST, "1", "Set ALPHAGSM_REAL_TF2_TEST=1 to authorize a real TF2 dedicated-server download.");
@@ -128,7 +129,30 @@ function activeRuntime() {
   return readTf2Activation(temp, managed).active;
 }
 function runtimeProbe(command) {
-  const active = activeRuntime();
+  const { active, marker } = readTf2Activation(temp, managed);
+  if (marker.schemaVersion === 2 && command === "paths") {
+    const answer = runReleasedCore(temp, active, marker, ["desktop", "capabilities"], env, 30000);
+    assert.equal(answer.status, 0, "The owned packaged core capabilities probe failed");
+    const capabilities = JSON.parse(answer.stdout);
+    assert(capabilities.protocolVersion === 1 && capabilities.alphaGsmVersion === marker.version, "Packaged core identity differs from its activation");
+    const sections = {};
+    for (const file of [config, userConfig]) {
+      let section = "";
+      for (const raw of (existsSync(file) ? readFileSync(file, "utf8") : "").split(/\r?\n/)) {
+        const line = raw.trim(); if (!line || /^[#;]/.test(line)) continue;
+        const heading = line.match(/^\[([^\]]+)\]$/);
+        if (heading) { section = heading[1].toLowerCase(); continue; }
+        const item = line.match(/^([^=]+)=(.*)$/);
+        if (item) sections[`${section}.${item[1].trim().toLowerCase()}`] = item[2].trim();
+      }
+    }
+    return { observer: "explicit-profile-and-native-inventory", runtimeBackend: sections["runtime.backend"], processBackend: sections["process.backend"], paths: {
+      data: sections["core.alphagsm_path"], conf: sections["server.datapath"], logs: sections["screen.screenlog_path"] ?? path.join(data, "logs"),
+      steamcmd: sections["downloader.steamcmd.steamcmd_path"], steamcmdScripts: sections["downloader.steamcmd.steamcmd_scripts"],
+      downloads: sections["downloader.target_path"], downloadDatabase: sections["downloader.db_path"],
+    } };
+  }
+  assert(marker.schemaVersion !== 2, "Packaged core probes must use its native API or the selected live endpoint");
   assertOwnedProfilePath(temp, path.join(active, "python/bin/python3"));
   const probeStarted = performance.now();
   const answer = spawnSync(path.join(active, "python/bin/python3"), ["-I", "-B", path.join(root, "tests/desktop/tf2-runtime-probe.py"), command, active, "tf2-acceptance"],
@@ -143,7 +167,8 @@ function runtimeProbe(command) {
   assert.equal(answer.status, 0, `The owned TF2 runtime probe could not run: ${JSON.stringify(failureMetadata)}`);
   return JSON.parse(answer.stdout);
 }
-function verifyRuntimePaths() {
+async function verifyRuntimePaths() {
+  if (readTf2Activation(temp, managed).marker.schemaVersion === 2) assertOwnedDesktopProfile(await invoke("discover_local_environment"), { config, userConfig, conf });
   const inspected = runtimeProbe("paths");
   const paths = inspected.paths;
   assert(["process", "subprocess"].includes(inspected.runtimeBackend) && inspected.processBackend === "subprocess", "The owned test runtime is not configured for subprocess management");
@@ -156,13 +181,47 @@ function verifyRuntimePaths() {
   }
   ownedRuntimeVerified = true;
 }
-function query() {
+async function query() {
+  if (readTf2Activation(temp, managed).marker.schemaVersion === 2) {
+    const definition = JSON.parse(readFileSync(definitionPath, "utf8"));
+    const host = !definition.bindaddress || definition.bindaddress === "0.0.0.0" ? "127.0.0.1" : definition.bindaddress;
+    return queryOwnedTf2A2s(host, Number(definition.queryport ?? definition.port));
+  }
   return runtimeProbe("query");
+}
+async function runtimeConsoleStatus() {
+  const { active, marker } = readTf2Activation(temp, managed);
+  if (marker.schemaVersion !== 2) return runtimeProbe("console");
+  const logs = path.join(data, "logs");
+  const request = readdirSync(logs).filter(name => name.startsWith(".session-") && existsSync(path.join(logs, name, "endpoint.json"))).map(name => {
+    const file = path.join(logs, name, "request.json");
+    assertOwnedProfilePath(temp, file);
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  }).find(value => value?.name === "tf2-acceptance");
+  assert(request && typeof request.log === "string", "The selected TF2 process has no owned live log");
+  assertOwnedProfilePath(temp, request.log);
+  assert(lstatSync(request.log).isFile() && !lstatSync(request.log).isSymbolicLink(), "The live console log is not an owned regular file");
+  const offset = statSync(request.log).size;
+  const answer = runReleasedCore(temp, active, marker, ["tf2-acceptance", "send", "\nstatus\n"], env, 10000);
+  assert.equal(answer.status, 0, "The packaged core could not send the live console status command");
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const length = statSync(request.log).size - offset;
+    assert(length >= 0 && length <= 65536, "The fresh console output rotated or exceeded its bound");
+    const file = openSync(request.log, "r");
+    let output;
+    try { const bytes = Buffer.alloc(length); const read = readSync(file, bytes, 0, length, offset); output = bytes.subarray(0, read).toString("utf8"); }
+    finally { closeSync(file); }
+    const parsed = parseFreshSourceConsoleStatus(output);
+    if (parsed) return parsed;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("The live TF2 console did not return a fresh complete status block");
 }
 async function ready() {
   let result;
   await browser.waitUntil(async () => {
-    result = query();
+    result = await query();
     return result?.info?.name === "AlphaGSM TF2 acceptance" && result?.info?.folder === "tf" && result?.info?.map === "cp_dustbowl";
   }, { timeout: 180000, interval: 2000, timeoutMsg: "The real TF2 server did not answer its selected game port with the configured map and name" });
   assert.equal(result.info.appid, 440);
@@ -180,6 +239,13 @@ async function verifyInstalledPayload() {
   }, { timeout: 15000, interval: 200, timeoutMsg: "The original local TF2 installation job was not persisted" });
   const report = await invoke("inspect_local_server_installation", { serverId: "tf2-acceptance", ...operation });
   assertTf2Installed(report);
+  if (readTf2Activation(temp, managed).marker.schemaVersion === 2) {
+    for (const [location, kind] of [[path.join(steamcmd, "steamcmd.sh"), "file"], [path.join(temp, "steamcmd-scripts"), "directory"], [path.join(data, "downloads"), "directory"], [path.join(data, "downloads.txt"), "file"]]) {
+      assertOwnedProfilePath(temp, location);
+      const stat = lstatSync(location);
+      assert(!stat.isSymbolicLink() && (kind === "file" ? stat.isFile() : stat.isDirectory()), "The packaged core did not create its tools and download records in the owned profile");
+    }
+  }
   return report;
 }
 async function refreshManagedTools() {
@@ -198,9 +264,9 @@ async function refreshManagedTools() {
     }, { timeout: 150000, interval: 500, timeoutMsg: "The GUI server-tools update did not activate and verify the new bundled runtime" });
   }
   const activation = readTf2Activation(temp, managed).marker;
-  requireTf2ProcessPatches(activation);
+  requireTf2ProcessPatches(activation, { profile: temp, active: activeRuntime() });
   assertToolsPreservedProfile();
-  verifyRuntimePaths();
+  await verifyRuntimePaths();
   return { activation, updated: inspected.toolsUpdateAvailable, previousSha256: before.sha256 };
 }
 function assertConsoleStatus(status) {
@@ -214,7 +280,12 @@ function hasRuntimeEndpoint() {
     entry.startsWith(".session-") && existsSync(path.join(logs, entry, "endpoint.json")));
 }
 function privateRuntimeRunning() {
-  const active = activeRuntime();
+  const { active, marker } = readTf2Activation(temp, managed);
+  if (marker.schemaVersion === 2) {
+    const result = runReleasedCore(temp, active, marker, ["desktop", "connection", "tf2-acceptance"], env, 10000);
+    if (result.status !== 0) return undefined;
+    try { const value = JSON.parse(result.stdout).running; return typeof value === "boolean" ? value : undefined; } catch { return undefined; }
+  }
   const result = spawnSync(path.join(active, "python/bin/python3"), ["-I", "-B", path.join(active, "scripts/server_connection_helper.py"), "tf2-acceptance"],
     { env: { ...env, ALPHAGSM_ROOT: active }, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] });
   if (result.status !== 0) return undefined;
@@ -277,7 +348,7 @@ async function cleanup({ journeyPassed }) {
       let lastError;
       while (Date.now() < deadline) {
         try {
-          assertRuntimeStopped({ running: privateRuntimeRunning(), endpointPresent: hasRuntimeEndpoint(), queryReply: query().info });
+          assertRuntimeStopped({ running: privateRuntimeRunning(), endpointPresent: hasRuntimeEndpoint(), queryReply: (await query()).info });
           shutdownVerified = true;
           break;
         } catch (error) { lastError = error; }
@@ -320,7 +391,7 @@ await withVerifiedCleanup({ run: async () => {
       await prepare.click();
       await browser.$("a=Continue with selected game").waitForDisplayed({ timeout: 150000 });
       activation = readTf2Activation(temp, managed).marker;
-      verifyRuntimePaths();
+      await verifyRuntimePaths();
       await browser.$("a=Continue with selected game").click();
       const name = await browser.$('//label[contains(.,"Server name")]/input');
       await name.waitForDisplayed({ timeout: 20000 });
@@ -347,11 +418,11 @@ await withVerifiedCleanup({ run: async () => {
       assert(!failed, "The real TF2 download failed; inspect the retained GUI job and provider output.");
     } else {
       activation = readTf2Activation(temp, managed).marker;
-      verifyRuntimePaths();
+      await verifyRuntimePaths();
       toolsUpdate = await refreshManagedTools();
       activation = toolsUpdate.activation;
     }
-    requireTf2ProcessPatches(activation);
+    requireTf2ProcessPatches(activation, { profile: temp, active: activeRuntime() });
     assertToolsPreservedProfile();
     const installationReport = await verifyInstalledPayload();
     if (resuming) {
@@ -390,7 +461,7 @@ await withVerifiedCleanup({ run: async () => {
     assert(typeof uiJoinCandidate === "string" && uiJoinCandidate.endsWith(`:${port}`), "The UI did not declare this server's selected game port");
     await browser.$("button=Check connection").click();
     await browser.waitUntil(async () => (await browser.$("body").getText()).includes(uiJoinCandidate), { timeout: 20000 });
-    const consoleStatus = runtimeProbe("console");
+    const consoleStatus = await runtimeConsoleStatus();
     assertConsoleStatus(consoleStatus);
     console.log("Live console status confirmed the configured map and name.");
     await browser.$("button=Stop").click();
@@ -411,7 +482,7 @@ await withVerifiedCleanup({ run: async () => {
     await server.click();
     await runtimeStatus("running");
     await ready();
-    const consoleStatusAfterReopen = runtimeProbe("console");
+    const consoleStatusAfterReopen = await runtimeConsoleStatus();
     assertConsoleStatus(consoleStatusAfterReopen);
     console.log("The reopened app found the running server, and live console status still responds.");
     const evidence = { result: "PASS", platform: `linux-${process.arch}`, game: "teamfortress2", steamAppId: 232250,
@@ -420,7 +491,7 @@ await withVerifiedCleanup({ run: async () => {
       toolsUpdatedThisRun: toolsUpdate?.updated ?? false,
       previousRuntimeSha256: toolsUpdate?.previousSha256 ?? null,
       consoleStatus, consoleStatusAfterReopen,
-      runtimeSha256: activation.sha256, desktopPatches: activation.desktopPatches,
+      runtimeSha256: activation.sha256, coreIdentity: activation.alphaGsm ?? null, desktopPatches: activation.desktopPatches,
       clientJoinVerified: false, lanOrPublicReachabilityVerified: false,
       checks: [...(resuming ? ["native verification of an existing GUI installation"] : ["GUI private runtime preparation", "real anonymous SteamCMD download"]), ...(toolsUpdate?.updated ? ["GUI bundled server-tools update"] : []), "native bridge server settings", "map loaded and local A2S_INFO response", "live console status with configured name and map", "stop and restart", "app reopen and live console status", "existing Steam SDK entries preserved", "verified terminal shutdown"] };
     return evidence;
