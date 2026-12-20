@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#030b04"/>
+      <stop offset="50%" style="stop-color:#081208"/>
+      <stop offset="100%" style="stop-color:#050f05"/>
+    </linearGradient>
+    <linearGradient id="fog" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a2a1a;stop-opacity:0.5"/>
+      <stop offset="100%" style="stop-color:#1a2a1a;stop-opacity:0"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Dense canopy background -->
+  <ellipse cx="150" cy="300" rx="180" ry="220" fill="#0a1a08" opacity="0.9"/>
+  <ellipse cx="350" cy="260" rx="200" ry="240" fill="#091508" opacity="0.85"/>
+  <ellipse cx="600" cy="280" rx="220" ry="230" fill="#0b1c09" opacity="0.8"/>
+  <ellipse cx="850" cy="270" rx="200" ry="235" fill="#091508" opacity="0.85"/>
+  <ellipse cx="1070" cy="300" rx="180" ry="220" fill="#0a1a08" opacity="0.9"/>
+  <!-- Fog layer -->
+  <rect x="0" y="200" width="1200" height="200" fill="url(#fog)"/>
+  <!-- Diamond-hex portals/creature motion -->
+  <polygon points="580,185 620,160 660,185 660,235 620,260 580,235" fill="none" stroke="#88ff44" stroke-width="1.5" opacity="0.45" filter="url(#glow)"/>
+  <polygon points="595,193 620,175 645,193 645,228 620,246 595,228" fill="#88ff44" opacity="0.04"/>
+  <!-- Grid terrain lines -->
+  <line x1="0" y1="340" x2="1200" y2="340" stroke="#204020" stroke-width="1" opacity="0.3"/>
+  <line x1="0" y1="380" x2="1200" y2="380" stroke="#204020" stroke-width="1" opacity="0.2"/>
+  <!-- Creature eye-glow pairs -->
+  <circle cx="220" cy="310" r="3" fill="#ddff00" opacity="0.65" filter="url(#glow)"/>
+  <circle cx="234" cy="310" r="3" fill="#ddff00" opacity="0.65" filter="url(#glow)"/>
+  <circle cx="910" cy="295" r="3" fill="#ffcc00" opacity="0.55" filter="url(#glow)"/>
+  <circle cx="924" cy="295" r="3" fill="#ffcc00" opacity="0.55" filter="url(#glow)"/>
+  <circle cx="480" cy="330" r="2.5" fill="#ddff00" opacity="0.5" filter="url(#glow)"/>
+  <circle cx="492" cy="330" r="2.5" fill="#ddff00" opacity="0.5" filter="url(#glow)"/>
+  <!-- Ground + undergrowth -->
+  <polygon points="0,400 1200,380 1200,500 0,500" fill="#040c04" opacity="0.97"/>
+  <polygon points="0,430 200,415 400,422 600,412 800,419 1000,410 1200,415 1200,500 0,500" fill="#030904" opacity="0.99"/>
+  <!-- Pal silhouette sketch -->
+  <ellipse cx="620" cy="340" rx="18" ry="22" fill="#204020" opacity="0.5"/>
+  <circle cx="620" cy="315" r="12" fill="#204020" opacity="0.5"/>
+  <!-- Angular light shaft -->
+  <polygon points="560,0 640,0 720,260 480,260" fill="white" opacity="0.02"/>
+</svg>

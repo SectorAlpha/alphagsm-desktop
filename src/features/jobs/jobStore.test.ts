@@ -1,0 +1,259 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  appendJobLine,
+  createJobRecord,
+  finalizeJobRecord,
+  getLatestJobProgress,
+  getOverallPercent,
+  loadJobHistory,
+  saveJobHistory,
+} from "./jobStore";
+
+describe("createJobRecord", () => {
+  it("creates a job with the given command and running status", () => {
+    const job = createJobRecord("start");
+    expect(job.command).toBe("start");
+    expect(job.status).toBe("running");
+    expect(job.exitCode).toBeNull();
+    expect(job.finishedAt).toBeNull();
+    expect(job.rawLines).toHaveLength(0);
+    expect(job.progress).toHaveLength(0);
+  });
+
+  it("accepts optional serverId and serverName", () => {
+    const job = createJobRecord("stop", { serverId: "tf2-main", serverName: "TF2 Main" });
+    expect(job.serverId).toBe("tf2-main");
+    expect(job.serverName).toBe("TF2 Main");
+  });
+
+  it("defaults serverId and serverName to null when not provided", () => {
+    const job = createJobRecord("status");
+    expect(job.serverId).toBeNull();
+    expect(job.serverName).toBeNull();
+  });
+
+  it("generates a unique id each call", () => {
+    const a = createJobRecord("start");
+    const b = createJobRecord("start");
+    expect(a.id).not.toBe(b.id);
+  });
+});
+
+describe("appendJobLine", () => {
+  it("adds the line to rawLines", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, "Preparing update...");
+    expect(job.rawLines).toEqual(["Preparing update..."]);
+  });
+
+  it("parses progress for lines that match", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, " 50.0% 50 / 100");
+    expect(job.progress).toHaveLength(1);
+    expect(job.progress[0]?.step).toBe("downloading");
+    expect(job.progress[0]?.percent).toBe(50);
+  });
+
+  it("does not add to progress for non-matching lines", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, "L 05/01/2026 - heartbeat stable");
+    expect(job.rawLines).toHaveLength(1);
+    expect(job.progress).toHaveLength(0);
+  });
+
+  it("is immutable — returns a new object each time", () => {
+    const original = createJobRecord("start");
+    const updated = appendJobLine(original, "line 1");
+    expect(updated).not.toBe(original);
+    expect(original.rawLines).toHaveLength(0);
+  });
+
+  it("accumulates multiple lines in order", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, " 25.0% 25 / 100");
+    job = appendJobLine(job, " 75.0% 75 / 100");
+    job = appendJobLine(job, "Applying files...");
+    expect(job.rawLines).toHaveLength(3);
+    expect(job.progress).toHaveLength(3);
+    expect(job.progress[2]?.step).toBe("applying");
+  });
+});
+
+describe("finalizeJobRecord", () => {
+  it("marks the job completed on exit code 0", () => {
+    const job = finalizeJobRecord(createJobRecord("start"), 0);
+    expect(job.status).toBe("completed");
+    expect(job.exitCode).toBe(0);
+    expect(job.finishedAt).not.toBeNull();
+  });
+
+  it("marks the job failed on non-zero exit code", () => {
+    const job = finalizeJobRecord(createJobRecord("start"), 1);
+    expect(job.status).toBe("failed");
+    expect(job.exitCode).toBe(1);
+  });
+
+  it("marks the job completed on null exit code", () => {
+    const job = finalizeJobRecord(createJobRecord("start"), null);
+    expect(job.status).toBe("completed");
+    expect(job.exitCode).toBeNull();
+  });
+});
+
+describe("getLatestJobProgress", () => {
+  it("returns null for a job with no progress", () => {
+    expect(getLatestJobProgress(createJobRecord("start"))).toBeNull();
+  });
+
+  it("returns the last progress entry", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, " 25.0% 25 / 100");
+    job = appendJobLine(job, "Applying files...");
+    const latest = getLatestJobProgress(job);
+    expect(latest?.step).toBe("applying");
+  });
+});
+
+describe("getOverallPercent", () => {
+  it("returns null when no progress has a percent", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, "Preparing...");
+    expect(getOverallPercent(job)).toBeNull();
+  });
+
+  it("returns the most recent percent value", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, " 25.0% 25 / 100");
+    job = appendJobLine(job, " 75.0% 75 / 100");
+    job = appendJobLine(job, "Applying files...");
+    expect(getOverallPercent(job)).toBe(75);
+  });
+
+  it("returns null for a job with no lines", () => {
+    expect(getOverallPercent(createJobRecord("update"))).toBeNull();
+  });
+});
+
+describe("loadJobHistory / saveJobHistory", () => {
+  const TEST_KEY = "alphagsm.jobHistory";
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("returns an empty array when nothing is stored", () => {
+    expect(loadJobHistory()).toEqual([]);
+  });
+
+  it("returns an empty array for malformed data", () => {
+    localStorage.setItem(TEST_KEY, "not-json");
+    expect(loadJobHistory()).toEqual([]);
+    localStorage.setItem(TEST_KEY, JSON.stringify({ notAnArray: true }));
+    expect(loadJobHistory()).toEqual([]);
+  });
+
+  it("round-trips a job record through localStorage", () => {
+    const job = finalizeJobRecord(
+      appendJobLine(createJobRecord("start", { serverId: "tf2-main", serverName: "TF2" }), "line 1"),
+      0,
+    );
+    saveJobHistory([job]);
+
+    const loaded = loadJobHistory();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.id).toBe(job.id);
+    expect(loaded[0]?.command).toBe("start");
+    expect(loaded[0]?.status).toBe("completed");
+    expect(loaded[0]?.serverId).toBe("tf2-main");
+  });
+
+  it("strips rawLines when saving to keep storage compact", () => {
+    let job = createJobRecord("update");
+    job = appendJobLine(job, "Preparing update...");
+    job = appendJobLine(job, " 50.0% 50 / 100");
+    saveJobHistory([job]);
+
+    const loaded = loadJobHistory();
+    expect(loaded[0]?.rawLines).toEqual([]);
+    // "Preparing..." → preparing step; "50%" → downloading step — both parsed
+    expect(loaded[0]?.progress).toHaveLength(2);
+  });
+
+  it("caps saved history at 50 records", () => {
+    const manyJobs = Array.from({ length: 60 }, (_, i) =>
+      finalizeJobRecord(createJobRecord(`cmd-${i}`), 0),
+    );
+    saveJobHistory(manyJobs);
+
+    const loaded = loadJobHistory();
+    expect(loaded.length).toBe(50);
+    expect(loaded[0]?.command).toBe("cmd-0");
+  });
+});
+
+describe("bounded attributed job records", () => {
+  it("copies SSH target attribution at creation", () => {
+    const target = { transport: "ssh" as const, nodeId: "west", nodeName: "West machine" };
+    const job = createJobRecord("create", { target });
+    target.nodeId = "east";
+    target.nodeName = "Renamed machine";
+    expect(job.target).toEqual({ transport: "ssh", nodeId: "west", nodeName: "West machine" });
+  });
+
+  it("retains only recent raw lines and progress for long jobs", () => {
+    let job = createJobRecord("setup");
+    for (let index = 0; index < 1100; index++) {
+      job = appendJobLine(job, `Preparing item ${index}`);
+    }
+    expect(job.rawLines).toHaveLength(1000);
+    expect(job.rawLines[0]).toBe("Preparing item 100");
+    expect(job.progress).toHaveLength(250);
+    expect(job.progress[0]?.message).toBe("Preparing item 850");
+  });
+
+  it("round-trips attribution and useful failure diagnostics with old records still supported", () => {
+    const job = {
+      ...finalizeJobRecord(createJobRecord("create", { target: { transport: "ssh" as const, nodeId: "west" } }), 1),
+      error: "SSH authentication failed",
+    };
+    saveJobHistory([job, finalizeJobRecord(createJobRecord("status"), null)]);
+    expect(loadJobHistory()[0]).toMatchObject({ target: job.target, error: job.error });
+    expect(loadJobHistory()[1]?.status).toBe("completed");
+  });
+});
+
+describe("persisted history validation", () => {
+  afterEach(() => localStorage.clear());
+
+  it("filters malformed records independently while retaining valid old and attributed neighbors", () => {
+    const old = finalizeJobRecord(createJobRecord("old-local-job"), 0);
+    const attributed = finalizeJobRecord(createJobRecord("ssh-job", { target: { transport: "ssh", nodeId: "west" } }), 1);
+    localStorage.setItem("alphagsm.jobHistory", JSON.stringify([
+      old,
+      { ...old, progress: "" },
+      { ...old, progress: {} },
+      { ...old, rawLines: "not an array" },
+      null,
+      {},
+      { ...old, progress: [null] },
+      { ...old, progress: [{ status: "running", step: "preparing", message: {} }] },
+      { ...old, rawLines: [{}] },
+      { ...old, error: {} },
+      { ...old, target: { transport: "ssh", nodeId: {} } },
+      { ...old, command: {} },
+      attributed,
+    ]));
+    expect(loadJobHistory()).toEqual([old, attributed]);
+  });
+
+  it("keeps legacy records without arrays or the new attribution fields", () => {
+    const legacy = finalizeJobRecord(createJobRecord("legacy-local-job"), null);
+    const { rawLines: _rawLines, progress: _progress, ...saved } = legacy;
+    localStorage.setItem("alphagsm.jobHistory", JSON.stringify([saved]));
+    expect(loadJobHistory()).toEqual([{ ...saved, rawLines: [], progress: [] }]);
+  });
+});

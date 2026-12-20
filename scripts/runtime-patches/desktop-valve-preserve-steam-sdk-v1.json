@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-valve-preserve-steam-sdk-v1",
+  "path": "src/utils/valve_server.py",
+  "reason": "Preserve every existing shared Valve Steam SDK destination in both sdk32 and sdk64. Create only missing steamclient.so links from available SteamCMD sources and tolerate concurrent SDK creation, matching the generic SteamCMD helper policy without overwriting user files, directories or links.",
+  "find": "        if not os.path.isfile(steamclient_src):\n            continue\n        if not os.path.isdir(steamclient_dir):\n            os.makedirs(steamclient_dir)\n        if os.path.lexists(dst_path):\n            if os.path.islink(dst_path) and os.readlink(dst_path) == steamclient_src:\n                continue\n            os.remove(dst_path)\n        os.symlink(steamclient_src, dst_path)",
+  "replace": "        if not os.path.isfile(steamclient_src) or os.path.lexists(dst_path):\n            continue\n        os.makedirs(steamclient_dir, exist_ok=True)\n        try:\n            os.symlink(steamclient_src, dst_path)\n        except FileExistsError:\n            # Another Steam client or server setup may have created it meanwhile.\n            continue"
+}

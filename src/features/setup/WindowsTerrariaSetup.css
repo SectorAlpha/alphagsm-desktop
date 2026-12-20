@@ -1,0 +1,18 @@
+.windows-terraria-setup {
+  display: grid; gap: .75rem; grid-column: 1 / -1; min-width: 0; width: 100%; padding: 1rem;
+  border: 1px solid var(--ws-line, var(--panel-border)); border-radius: 8px;
+  background: var(--ws-surface, var(--panel));
+}
+.windows-terraria-setup h3, .windows-terraria-setup p { margin: 0; overflow-wrap: anywhere; }
+.windows-terraria-setup h3 { font-size: 1rem; }
+.windows-terraria-setup .button-row { flex-wrap: wrap; }
+.windows-terraria-setup .action-button { min-height: 44px; max-width: 100%; white-space: normal; }
+.windows-terraria-setup > a { width: fit-content; color: var(--accent); font-size: .85rem; }
+.windows-terraria-checks { display: grid; gap: .6rem; padding: 0; margin: 0; list-style: none; }
+.windows-terraria-checks li { min-width: 0; padding-bottom: .6rem; border-bottom: 1px solid var(--ws-line, var(--panel-border)); }
+.windows-terraria-checks li > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; }
+.windows-terraria-checks strong { font-size: .9rem; overflow-wrap: anywhere; }
+.windows-terraria-checks span { color: var(--muted); font-size: .8rem; }
+.windows-terraria-checks p { margin-top: .3rem; font-size: .85rem; }
+.windows-terraria-next { font-size: .9rem; }
+.windows-terraria-ready { padding: .75rem 1rem; border-color: var(--accent); }

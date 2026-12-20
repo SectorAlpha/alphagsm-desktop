@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#020d18"/>
+      <stop offset="40%" style="stop-color:#061a2a"/>
+      <stop offset="100%" style="stop-color:#08263a"/>
+    </linearGradient>
+    <linearGradient id="aurora" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#00c8a0;stop-opacity:0"/>
+      <stop offset="40%" style="stop-color:#00e0c0;stop-opacity:0.18"/>
+      <stop offset="70%" style="stop-color:#3a9fff;stop-opacity:0.12"/>
+      <stop offset="100%" style="stop-color:#3a9fff;stop-opacity:0"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Aurora band -->
+  <ellipse cx="600" cy="120" rx="700" ry="80" fill="url(#aurora)"/>
+  <!-- Stars -->
+  <circle cx="100" cy="40" r="1" fill="white" opacity="0.7"/>
+  <circle cx="250" cy="20" r="1.5" fill="white" opacity="0.5"/>
+  <circle cx="450" cy="55" r="1" fill="white" opacity="0.6"/>
+  <circle cx="700" cy="30" r="1" fill="white" opacity="0.8"/>
+  <circle cx="900" cy="50" r="1.5" fill="white" opacity="0.5"/>
+  <circle cx="1100" cy="25" r="1" fill="white" opacity="0.7"/>
+  <circle cx="1050" cy="70" r="1" fill="white" opacity="0.4"/>
+  <circle cx="320" cy="80" r="1" fill="white" opacity="0.5"/>
+  <circle cx="550" cy="15" r="1" fill="white" opacity="0.6"/>
+  <!-- Norse rune-hexagon motif -->
+  <polygon points="590,155 625,133 660,155 660,199 625,221 590,199" fill="none" stroke="#00c8a0" stroke-width="2" opacity="0.6" filter="url(#glow)"/>
+  <line x1="625" y1="133" x2="625" y2="221" stroke="#00c8a0" stroke-width="1" opacity="0.3"/>
+  <line x1="590" y1="155" x2="660" y2="199" stroke="#00c8a0" stroke-width="1" opacity="0.3"/>
+  <line x1="660" y1="155" x2="590" y2="199" stroke="#00c8a0" stroke-width="1" opacity="0.3"/>
+  <!-- Mountain silhouette -->
+  <polygon points="0,500 0,350 120,250 200,310 320,180 440,290 560,200 650,280 780,160 900,260 1020,190 1120,280 1200,240 1200,500" fill="#06111c" opacity="0.95"/>
+  <polygon points="0,500 0,380 100,310 220,370 340,290 460,360 580,310 680,360 800,295 930,350 1060,300 1180,340 1200,330 1200,500" fill="#040d16" opacity="0.98"/>
+  <!-- Snow peaks -->
+  <polygon points="320,180 285,230 355,230" fill="white" opacity="0.12"/>
+  <polygon points="780,160 745,205 815,205" fill="white" opacity="0.1"/>
+  <polygon points="1020,190 990,230 1050,230" fill="white" opacity="0.1"/>
+  <!-- Frozen fjord -->
+  <polygon points="0,450 1200,430 1200,500 0,500" fill="#05151f" opacity="0.92"/>
+  <line x1="0" y1="435" x2="1200" y2="415" stroke="#00c8a0" stroke-width="0.5" opacity="0.15"/>
+  <!-- Yggdrasil silhouette (trunk + branches) -->
+  <line x1="600" y1="480" x2="600" y2="310" stroke="#1a3a20" stroke-width="6" opacity="0.45"/>
+  <line x1="600" y1="370" x2="520" y2="320" stroke="#1a3a20" stroke-width="3" opacity="0.3"/>
+  <line x1="600" y1="345" x2="680" y2="295" stroke="#1a3a20" stroke-width="3" opacity="0.3"/>
+  <line x1="600" y1="320" x2="550" y2="275" stroke="#1a3a20" stroke-width="2" opacity="0.25"/>
+</svg>

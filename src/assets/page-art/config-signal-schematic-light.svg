@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Runtime configuration schematic</title>
+  <desc id="desc">First-party config hero artwork showing configuration panes, signal routes, and system toggles in a light-mode palette.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#eef5fb" />
+      <stop offset="52%" stop-color="#e0ebf7" />
+      <stop offset="100%" stop-color="#d4e3f1" />
+    </linearGradient>
+    <linearGradient id="trace" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2a69a7" stop-opacity="0.08" />
+      <stop offset="65%" stop-color="#2a69a7" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#0e8f85" stop-opacity="0.18" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)" />
+
+  <g transform="translate(112 110)">
+    <rect x="0" y="0" width="470" height="520" rx="30" fill="#f8fbff" fill-opacity="0.92" stroke="#2a69a7" stroke-opacity="0.16" stroke-width="3" />
+    <rect x="54" y="54" width="148" height="18" rx="9" fill="#2a69a7" fill-opacity="0.18" />
+    <rect x="54" y="112" width="330" height="12" rx="6" fill="#2a69a7" fill-opacity="0.09" />
+    <rect x="54" y="154" width="278" height="12" rx="6" fill="#2a69a7" fill-opacity="0.09" />
+    <rect x="54" y="238" width="362" height="168" rx="24" fill="#ebf3fb" fill-opacity="0.96" stroke="#2a69a7" stroke-opacity="0.12" stroke-width="2" />
+    <rect x="84" y="272" width="246" height="12" rx="6" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="84" y="314" width="286" height="12" rx="6" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="84" y="356" width="198" height="12" rx="6" fill="#2a69a7" fill-opacity="0.1" />
+    <rect x="54" y="444" width="176" height="42" rx="21" fill="#dceaf7" stroke="#2a69a7" stroke-opacity="0.16" stroke-width="2" />
+    <circle cx="200" cy="465" r="14" fill="#0e8f85" />
+  </g>
+
+  <g transform="translate(676 162)">
+    <rect x="0" y="0" width="812" height="212" rx="30" fill="#f8fbff" fill-opacity="0.84" stroke="#2a69a7" stroke-opacity="0.14" stroke-width="3" />
+    <rect x="42" y="40" width="168" height="18" rx="9" fill="#2a69a7" fill-opacity="0.18" />
+    <rect x="42" y="92" width="706" height="14" rx="7" fill="#2a69a7" fill-opacity="0.08" />
+    <rect x="42" y="138" width="612" height="14" rx="7" fill="#2a69a7" fill-opacity="0.08" />
+  </g>
+
+  <g transform="translate(754 444)">
+    <rect x="0" y="0" width="286" height="204" rx="28" fill="#f8fbff" fill-opacity="0.88" stroke="#2a69a7" stroke-opacity="0.14" stroke-width="3" />
+    <circle cx="76" cy="76" r="28" fill="#dceaf7" stroke="#2a69a7" stroke-opacity="0.18" stroke-width="3" />
+    <circle cx="76" cy="76" r="12" fill="#0e8f85" />
+    <rect x="126" y="64" width="114" height="16" rx="8" fill="#2a69a7" fill-opacity="0.12" />
+    <rect x="42" y="140" width="198" height="12" rx="6" fill="#0e8f85" fill-opacity="0.14" />
+  </g>
+
+  <g transform="translate(1088 430)">
+    <path d="M0 72 H164 C216 72 246 36 292 36 H360" fill="none" stroke="url(#trace)" stroke-width="10" stroke-linecap="round" />
+    <path d="M0 146 H112 C160 146 192 192 246 192 H360" fill="none" stroke="url(#trace)" stroke-width="6" stroke-linecap="round" />
+    <circle cx="0" cy="72" r="16" fill="#2a69a7" />
+    <circle cx="360" cy="36" r="16" fill="#2a69a7" />
+    <circle cx="360" cy="192" r="16" fill="#0e8f85" />
+  </g>
+</svg>

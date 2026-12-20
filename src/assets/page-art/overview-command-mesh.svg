@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Operations command mesh</title>
+  <desc id="desc">First-party overview hero artwork showing a command mesh and node links.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07111a" />
+      <stop offset="52%" stop-color="#112233" />
+      <stop offset="100%" stop-color="#16374b" />
+    </linearGradient>
+    <radialGradient id="pulse" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#97fbff" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#97fbff" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="grid" width="90" height="90" patternUnits="userSpaceOnUse">
+      <path d="M90 0 L0 0 0 90" fill="none" stroke="#8fe5ff" stroke-opacity="0.08" stroke-width="2" />
+      <path d="M45 0 L45 90 M0 45 L90 45" fill="none" stroke="#8fe5ff" stroke-opacity="0.04" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)" />
+  <rect width="1600" height="900" fill="url(#grid)" />
+
+  <g opacity="0.95">
+    <path d="M290 580 C470 500 650 420 812 352 C1024 260 1210 214 1378 192" fill="none" stroke="#79e2ff" stroke-opacity="0.24" stroke-width="10" />
+    <path d="M280 650 C472 582 642 520 794 464 C968 398 1122 344 1300 296" fill="none" stroke="#79e2ff" stroke-opacity="0.16" stroke-width="4" />
+    <path d="M250 722 C392 676 522 630 650 562 C802 482 936 430 1110 380" fill="none" stroke="#61d0ff" stroke-opacity="0.1" stroke-width="2" />
+  </g>
+
+  <g transform="translate(220 198)">
+    <circle cx="0" cy="390" r="28" fill="#97fbff" />
+    <circle cx="252" cy="248" r="20" fill="#97fbff" />
+    <circle cx="544" cy="136" r="18" fill="#97fbff" />
+    <circle cx="864" cy="54" r="16" fill="#97fbff" />
+    <circle cx="1140" cy="0" r="18" fill="#97fbff" />
+
+    <circle cx="0" cy="390" r="92" fill="url(#pulse)" />
+    <circle cx="252" cy="248" r="72" fill="url(#pulse)" />
+    <circle cx="544" cy="136" r="68" fill="url(#pulse)" />
+    <circle cx="864" cy="54" r="64" fill="url(#pulse)" />
+  </g>
+
+  <g transform="translate(146 146)">
+    <rect x="0" y="0" width="380" height="220" rx="28" fill="#0c1d2b" fill-opacity="0.62" stroke="#87e9ff" stroke-opacity="0.24" stroke-width="3" />
+    <rect x="34" y="36" width="112" height="18" rx="9" fill="#8fe5ff" fill-opacity="0.25" />
+    <rect x="34" y="84" width="298" height="10" rx="5" fill="#8fe5ff" fill-opacity="0.12" />
+    <rect x="34" y="116" width="246" height="10" rx="5" fill="#8fe5ff" fill-opacity="0.12" />
+    <rect x="34" y="148" width="198" height="10" rx="5" fill="#8fe5ff" fill-opacity="0.12" />
+  </g>
+
+  <g transform="translate(1060 498)">
+    <rect x="0" y="0" width="284" height="166" rx="24" fill="#0b1f2f" fill-opacity="0.56" stroke="#87e9ff" stroke-opacity="0.18" stroke-width="3" />
+    <path d="M32 124 L108 78 L162 96 L250 38" fill="none" stroke="#9cf7ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="32" cy="124" r="10" fill="#9cf7ff" />
+    <circle cx="108" cy="78" r="10" fill="#9cf7ff" />
+    <circle cx="162" cy="96" r="10" fill="#9cf7ff" />
+    <circle cx="250" cy="38" r="10" fill="#9cf7ff" />
+  </g>
+</svg>

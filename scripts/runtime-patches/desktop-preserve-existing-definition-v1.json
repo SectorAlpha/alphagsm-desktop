@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-preserve-existing-definition-v1",
+  "path": "src/core/main.py",
+  "reason": "Refuse create when a definition already exists, inside AlphaGSM existing per-server state lock, so a separate CLI registering during GUI preflight cannot lose its definition.",
+  "find": "            try:\n                server = Server(tag, args[0])\n",
+  "replace": "            definition = os.path.join(servermodule.DATAPATH, tag + \".json\")\n            if os.path.lexists(definition):\n                print(\"Can't create server: this instance is already registered. Open it to continue setup.\", file=stderr)\n                return 1\n            try:\n                server = Server(tag, args[0])\n"
+}

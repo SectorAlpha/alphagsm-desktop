@@ -1,0 +1,50 @@
+<svg width="1600" height="900" viewBox="0 0 1600 900" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="148" y1="88" x2="1456" y2="828" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#10243A"/>
+      <stop offset="0.52" stop-color="#0A1626"/>
+      <stop offset="1" stop-color="#060B12"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="544" y1="246" x2="1062" y2="706" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#133454" stop-opacity="0.94"/>
+      <stop offset="1" stop-color="#0A1728" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="554" y1="280" x2="1028" y2="654" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#37D1C1" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#6CE6FF" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <circle cx="1346" cy="122" r="232" fill="#37D1C1" fill-opacity="0.14"/>
+  <circle cx="234" cy="710" r="286" fill="#2A69A7" fill-opacity="0.18"/>
+
+  <g opacity="0.18" stroke="#6CE6FF" stroke-width="1.5">
+    <path d="M160 198H602"/>
+    <path d="M998 198H1440"/>
+    <path d="M160 452H488"/>
+    <path d="M1112 452H1440"/>
+    <path d="M160 706H602"/>
+    <path d="M998 706H1440"/>
+  </g>
+
+  <g opacity="0.22" stroke="#37D1C1" stroke-width="2">
+    <path d="M222 130L306 178V274L222 322L138 274V178L222 130Z"/>
+    <path d="M1378 576L1462 624V720L1378 768L1294 720V624L1378 576Z"/>
+    <path d="M1224 210L1282 244V312L1224 346L1166 312V244L1224 210Z"/>
+  </g>
+
+  <path d="M454 250H1086L1148 312V650L1086 712H454L392 650V312L454 250Z" fill="url(#panel)" stroke="#6CE6FF" stroke-opacity="0.2" stroke-width="2"/>
+  <path d="M508 304H1032L1088 360V602L1032 658H508L452 602V360L508 304Z" fill="url(#accent)" stroke="#37D1C1" stroke-opacity="0.3" stroke-width="1.5"/>
+
+  <g fill="#E8F0FB">
+    <text x="522" y="398" font-family="Segoe UI, sans-serif" font-size="34" letter-spacing="8">SERVER VISUAL</text>
+    <text x="522" y="504" font-family="Segoe UI, sans-serif" font-size="128" font-weight="700" letter-spacing="18">PLACEHOLDER</text>
+    <text x="522" y="584" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="6" opacity="0.72">NO MODULE ART OR OFFICIAL LOGO WAS AVAILABLE FOR THIS ENTRY</text>
+  </g>
+
+  <g opacity="0.56">
+    <path d="M542 624H1016" stroke="#37D1C1" stroke-width="3" stroke-linecap="round"/>
+    <path d="M542 648H864" stroke="#6CE6FF" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

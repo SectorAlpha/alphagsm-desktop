@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-terraria-windows-input-encoding-v1",
+  "path": "src/gamemodules/terraria/vanilla.py",
+  "reason": "Opt only native Windows vanilla Terraria into BOM-free UTF-16LE stdin, matching its official console input initialization; retain UTF-8 on other hosts and leave Docker launch paths unchanged.",
+  "find": "def _default_executable():\n",
+  "replace": "def get_process_input_encoding(server):\n    \"\"\"Match the native game console encoding without changing output.\"\"\"\n    return \"utf-16-le\" if PLATFORM == \"windows\" else \"utf-8\"\n\n\ndef _default_executable():\n"
+}

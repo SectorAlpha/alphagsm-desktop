@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#050810"/>
+      <stop offset="50%" style="stop-color:#080c18"/>
+      <stop offset="100%" style="stop-color:#040710"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Automation node grid -->
+  <g opacity="0.18" stroke="#cc8800" stroke-width="1">
+    <line x1="120" y1="100" x2="400" y2="220"/>
+    <line x1="400" y1="220" x2="700" y2="160"/>
+    <line x1="700" y1="160" x2="950" y2="280"/>
+    <line x1="950" y1="280" x2="1100" y2="180"/>
+    <line x1="120" y1="100" x2="220" y2="320"/>
+    <line x1="220" y1="320" x2="400" y2="220"/>
+    <line x1="400" y1="220" x2="550" y2="350"/>
+    <line x1="550" y1="350" x2="700" y2="160"/>
+    <line x1="700" y1="160" x2="800" y2="320"/>
+    <line x1="800" y1="320" x2="950" y2="280"/>
+  </g>
+  <!-- Node circles -->
+  <circle cx="120" cy="100" r="6" fill="#cc8800" opacity="0.55" filter="url(#glow)"/>
+  <circle cx="400" cy="220" r="8" fill="#cc8800" opacity="0.6" filter="url(#glow)"/>
+  <circle cx="700" cy="160" r="7" fill="#cc8800" opacity="0.55" filter="url(#glow)"/>
+  <circle cx="950" cy="280" r="7" fill="#cc8800" opacity="0.55" filter="url(#glow)"/>
+  <circle cx="1100" cy="180" r="5" fill="#cc8800" opacity="0.5" filter="url(#glow)"/>
+  <circle cx="220" cy="320" r="5" fill="#cc8800" opacity="0.45" filter="url(#glow)"/>
+  <circle cx="550" cy="350" r="5" fill="#cc8800" opacity="0.45" filter="url(#glow)"/>
+  <circle cx="800" cy="320" r="5" fill="#cc8800" opacity="0.45" filter="url(#glow)"/>
+  <!-- Central automation hub hex -->
+  <polygon points="575,188 615,166 655,188 655,232 615,254 575,232" fill="none" stroke="#ffaa00" stroke-width="2" opacity="0.6" filter="url(#glow)"/>
+  <polygon points="588,196 615,180 642,196 642,224 615,240 588,224" fill="#ffaa00" opacity="0.06"/>
+  <!-- Ground surface -->
+  <polygon points="0,390 1200,370 1200,500 0,500" fill="#04080f" opacity="0.97"/>
+  <line x1="0" y1="375" x2="1200" y2="355" stroke="#1a3060" stroke-width="1" opacity="0.2"/>
+  <!-- Angular diagonal lines -->
+  <line x1="0" y1="450" x2="600" y2="0" stroke="#cc8800" stroke-width="0.5" opacity="0.06"/>
+  <line x1="600" y1="500" x2="1200" y2="50" stroke="#cc8800" stroke-width="0.5" opacity="0.06"/>
+</svg>

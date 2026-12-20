@@ -1,0 +1,23 @@
+.activity-page { display: grid; gap: 1.65rem; min-width: 0; }
+.activity-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.activity-page-heading h2 { margin: 0; font-size: clamp(1.8rem, 3.5vw, 3rem); line-height: 1.15; letter-spacing: -.035em; }
+.activity-page-heading p { margin: .5rem 0 0; }
+.activity-group h3 { display: flex; gap: .6rem; align-items: center; margin: 0 0 .8rem; }
+.activity-count, .activity-link-count { padding: .12rem .48rem; font-size: .75rem; font-weight: 650; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 3px; }
+.activity-page .job-entry { border-radius: 6px; grid-template-columns: minmax(0, 1fr); }
+.activity-page .job-entry-completed { opacity: 1; }
+.activity-page .job-entry[id] { scroll-margin-block-start: 1rem; }
+.activity-page .job-entry:target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.activity-page .job-entry-header { flex-wrap: wrap; }
+.activity-page .job-entry-command { font-family: inherit; font-size: 1rem; color: var(--text); }
+.job-entry-percent { font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--accent); }
+.activity-empty { display: grid; gap: .65rem; justify-items: start; padding: clamp(1.6rem, 5vw, 4rem); border: 1px solid var(--panel-border); border-radius: 8px; background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 7%, var(--panel)), var(--panel) 64%); }
+.activity-empty-icon { color: var(--accent); margin-bottom: .5rem; }
+.activity-empty h3 { margin: 0; font-size: 1.5rem; }
+.activity-empty p { color: var(--muted); max-width: 48ch; margin: 0 0 .5rem; }
+.activity-open { justify-self: start; margin-top: .35rem; color: var(--accent); font-weight: 600; font-size: .85rem; }
+.activity-open:hover, .activity-text-button:hover { text-decoration: underline; }
+.activity-management, .activity-recovery { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.activity-text-button { border: 0; background: none; padding: .3rem 0; color: var(--muted); font: inherit; font-size: .82rem; cursor: pointer; }
+.activity-link { display: flex; align-items: center; gap: .65rem; }
+.activity-link-count { margin-left: auto; white-space: nowrap; }

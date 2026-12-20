@@ -1,28 +1,145 @@
-name: Desktop Integration Tests Bootstrap
+name: Desktop Integration Tests
 
 on:
   push:
     branches: [main, "codex/**"]
     paths:
       - ".github/workflows/desktop-tests.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/**"
+      - "src/**"
+      - "src-tauri/**"
+      - "tests/desktop/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
   pull_request:
     paths:
       - ".github/workflows/desktop-tests.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/**"
+      - "src/**"
+      - "src-tauri/**"
+      - "tests/desktop/**"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.*"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  register-linux-integration-runner:
-    name: Register Linux runner only (bootstrap; no build or app tests)
+  linux-desktop-console:
+    name: Linux Rust bridge and Tauri console integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
+
     steps:
-      - name: Register the future desktop integration entrypoint
+      - name: Checkout repository without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned AlphaGSM runtime source
+        uses: actions/checkout@v4
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+
+      - name: Set up supported Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache native build dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: linux-console
+          cache-on-failure: true
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            pkg-config \
+            libgtk-3-dev \
+            libglib2.0-dev \
+            libpango1.0-dev \
+            webkit2gtk-driver \
+            xvfb
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.0.6 --locked
+
+      - name: Stage explicit console-test resources
+        run: npm run desktop:stage-resources -- --source-only
+
+      - name: Install build-only AlphaGSM test dependencies
+        run: python -m pip install -r AlphaGSM/requirements-runtime.txt
+
+      - name: Verify owned test-driver cleanup and embedded session identity
+        run: |
+          node --test tests/desktop/console-harness-cleanup.test.mjs
+          node --test tests/desktop/embedded-session-guard.test.mjs
+
+      - name: Run the serial native unit suite
         shell: bash
         run: |
-          printf '%s\n' \
-            'Linux desktop integration runner registered.' \
-            'Bootstrap only: no application source, build, Rust seam tests, or Tauri WebDriver tests run in this job.' \
-            >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1 2>&1 | tee desktop-test-logs/rust-unit.log
+
+      - name: Run Rust bridge seam tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          cargo test --manifest-path src-tauri/Cargo.toml runs_status_command_through_resolved_alphagsm_executable -- --nocapture 2>&1 | tee desktop-test-logs/rust-status.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' desktop-test-logs/rust-status.log
+          cargo test --manifest-path src-tauri/Cargo.toml spawns_console_session_against_resolved_alphagsm_executable -- --nocapture 2>&1 | tee desktop-test-logs/rust-console.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' desktop-test-logs/rust-console.log
+
+      - name: Run desktop console harness
+        shell: bash
+        env:
+          ALPHAGSM_SOURCE_ONLY_TEST_BUILD: "1"
+        run: |
+          set -o pipefail
+          mkdir -p desktop-test-logs
+          xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:console 2>&1 | tee desktop-test-logs/tauri-console.log
+
+      - name: Upload integration diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop-integration-logs
+          path: desktop-test-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7

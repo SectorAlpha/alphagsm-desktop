@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" fill="none">
+  <rect width="1200" height="480" fill="#0a0d12"/>
+  <!-- Stacked layer plates -->
+  <g opacity="0.18">
+    <rect x="60" y="60" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="100" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="140" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="180" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="220" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="260" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="300" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="340" width="1080" height="28" rx="4" fill="#37d1c1"/>
+    <rect x="60" y="380" width="1080" height="28" rx="4" fill="#37d1c1"/>
+  </g>
+  <!-- Vault door circle -->
+  <circle cx="600" cy="240" r="180" stroke="#37d1c1" stroke-width="2.5" opacity="0.35"/>
+  <circle cx="600" cy="240" r="140" stroke="#37d1c1" stroke-width="1.5" opacity="0.25"/>
+  <circle cx="600" cy="240" r="100" stroke="#37d1c1" stroke-width="1" opacity="0.18"/>
+  <!-- Vault spokes -->
+  <line x1="600" y1="60" x2="600" y2="420" stroke="#37d1c1" stroke-width="1" opacity="0.15"/>
+  <line x1="420" y1="240" x2="780" y2="240" stroke="#37d1c1" stroke-width="1" opacity="0.15"/>
+  <line x1="473" y1="113" x2="727" y2="367" stroke="#37d1c1" stroke-width="1" opacity="0.12"/>
+  <line x1="727" y1="113" x2="473" y2="367" stroke="#37d1c1" stroke-width="1" opacity="0.12"/>
+  <!-- Handle -->
+  <circle cx="600" cy="240" r="28" fill="#13191f" stroke="#37d1c1" stroke-width="1.5" opacity="0.55"/>
+  <circle cx="600" cy="240" r="12" fill="#37d1c1" opacity="0.28"/>
+  <!-- Lock bolts -->
+  <circle cx="600" cy="62" r="7" fill="#37d1c1" opacity="0.55"/>
+  <circle cx="600" cy="418" r="7" fill="#37d1c1" opacity="0.55"/>
+  <circle cx="422" cy="240" r="7" fill="#37d1c1" opacity="0.55"/>
+  <circle cx="778" cy="240" r="7" fill="#37d1c1" opacity="0.55"/>
+  <!-- Data indicators left -->
+  <rect x="80" y="90" width="120" height="6" rx="2" fill="#37d1c1" opacity="0.6"/>
+  <rect x="80" y="130" width="80" height="6" rx="2" fill="#37d1c1" opacity="0.4"/>
+  <rect x="80" y="170" width="100" height="6" rx="2" fill="#37d1c1" opacity="0.5"/>
+  <rect x="80" y="210" width="60" height="6" rx="2" fill="#37d1c1" opacity="0.35"/>
+  <rect x="80" y="250" width="110" height="6" rx="2" fill="#37d1c1" opacity="0.45"/>
+  <!-- Data indicators right -->
+  <rect x="1000" y="90" width="120" height="6" rx="2" fill="#37d1c1" opacity="0.6"/>
+  <rect x="1040" y="130" width="80" height="6" rx="2" fill="#37d1c1" opacity="0.4"/>
+  <rect x="1020" y="170" width="100" height="6" rx="2" fill="#37d1c1" opacity="0.5"/>
+  <rect x="1060" y="210" width="60" height="6" rx="2" fill="#37d1c1" opacity="0.35"/>
+  <rect x="1010" y="250" width="110" height="6" rx="2" fill="#37d1c1" opacity="0.45"/>
+  <!-- Gradient overlay -->
+  <defs>
+    <linearGradient id="bvl" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0a0d12" stop-opacity="0.85"/>
+      <stop offset="30%" stop-color="#0a0d12" stop-opacity="0"/>
+      <stop offset="70%" stop-color="#0a0d12" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0a0d12" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="bvv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a0d12" stop-opacity="0.6"/>
+      <stop offset="40%" stop-color="#0a0d12" stop-opacity="0"/>
+      <stop offset="60%" stop-color="#0a0d12" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0a0d12" stop-opacity="0.7"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#bvl)"/>
+  <rect width="1200" height="480" fill="url(#bvv)"/>
+</svg>

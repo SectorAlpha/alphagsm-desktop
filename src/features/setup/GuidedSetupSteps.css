@@ -1,0 +1,6 @@
+
+.guided-setup-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; padding: 0; margin: 0 0 1.5rem; list-style: none; }
+.guided-setup-steps li { display: flex; align-items: center; gap: .5rem; color: var(--muted); border-bottom: 2px solid var(--border, #29404e); padding: .75rem 0; font-size: .85rem; }
+.guided-setup-steps li[aria-current="step"] { color: var(--accent); border-color: var(--accent); }
+.guided-setup-steps li > span { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border: 1px solid currentColor; flex-shrink: 0; }
+@media (max-width: 680px) { .guided-setup-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .75rem; } }

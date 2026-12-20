@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#050708"/>
+      <stop offset="55%" style="stop-color:#080c0a"/>
+      <stop offset="100%" style="stop-color:#060d09"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="bigGlow">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- Background -->
+  <rect width="1200" height="500" fill="url(#bg)"/>
+  <!-- Tactical amber grid (horizontal) -->
+  <g stroke="#c87f00" stroke-width="0.8" opacity="0.07">
+    <line x1="0" y1="62" x2="1200" y2="62"/>
+    <line x1="0" y1="124" x2="1200" y2="124"/>
+    <line x1="0" y1="186" x2="1200" y2="186"/>
+    <line x1="0" y1="248" x2="1200" y2="248"/>
+    <line x1="0" y1="310" x2="1200" y2="310"/>
+    <line x1="0" y1="372" x2="1200" y2="372"/>
+    <line x1="0" y1="434" x2="1200" y2="434"/>
+  </g>
+  <!-- Tactical amber grid (vertical) -->
+  <g stroke="#c87f00" stroke-width="0.8" opacity="0.07">
+    <line x1="150" y1="0" x2="150" y2="500"/>
+    <line x1="300" y1="0" x2="300" y2="500"/>
+    <line x1="450" y1="0" x2="450" y2="500"/>
+    <line x1="600" y1="0" x2="600" y2="500"/>
+    <line x1="750" y1="0" x2="750" y2="500"/>
+    <line x1="900" y1="0" x2="900" y2="500"/>
+    <line x1="1050" y1="0" x2="1050" y2="500"/>
+  </g>
+  <!-- Flat geometric terrain -->
+  <polygon points="0,500 0,310 150,310 150,288 380,288 380,310 820,310 820,295 1050,295 1050,310 1200,310 1200,500" fill="#060d09" opacity="0.90"/>
+  <!-- Left military compound -->
+  <rect x="80" y="208" width="88" height="80" fill="#07100a" opacity="0.92"/>
+  <rect x="82" y="206" width="84" height="6" fill="#080f09" opacity="0.85"/>
+  <!-- Compound building windows -->
+  <rect x="95" y="225" width="14" height="10" fill="#c87f00" opacity="0.09"/>
+  <rect x="118" y="225" width="14" height="10" fill="#c87f00" opacity="0.07"/>
+  <rect x="141" y="225" width="14" height="10" fill="#c87f00" opacity="0.09"/>
+  <!-- Compound secondary structure -->
+  <rect x="168" y="228" width="45" height="60" fill="#07100a" opacity="0.85"/>
+  <!-- Right military compound -->
+  <rect x="1040" y="205" width="88" height="90" fill="#07100a" opacity="0.92"/>
+  <rect x="1042" y="203" width="84" height="6" fill="#080f09" opacity="0.85"/>
+  <rect x="1052" y="222" width="14" height="10" fill="#c87f00" opacity="0.09"/>
+  <rect x="1076" y="222" width="14" height="10" fill="#c87f00" opacity="0.07"/>
+  <rect x="1100" y="222" width="14" height="10" fill="#c87f00" opacity="0.09"/>
+  <!-- Sandbag barriers (centre-left) -->
+  <rect x="360" y="302" width="36" height="10" rx="3" ry="3" fill="#060d09" opacity="0.88"/>
+  <rect x="404" y="300" width="42" height="10" rx="3" ry="3" fill="#060d09" opacity="0.85"/>
+  <!-- Central tank silhouette -->
+  <!-- Hull -->
+  <rect x="520" y="285" width="160" height="60" fill="#08120b" opacity="0.92"/>
+  <!-- Turret -->
+  <rect x="552" y="256" width="90" height="38" rx="3" ry="3" fill="#08100a" opacity="0.92"/>
+  <!-- Gun barrel -->
+  <rect x="618" y="265" width="72" height="8" fill="#070d09" opacity="0.88"/>
+  <!-- Tracks (visual suggestion) -->
+  <rect x="518" y="338" width="162" height="9" rx="2" ry="2" fill="#07100a" opacity="0.85"/>
+  <!-- Low-poly trees (left) -->
+  <polygon points="290,290 308,238 326,290" fill="#06100a" opacity="0.88"/>
+  <rect x="304" y="288" width="9" height="18" fill="#060d08" opacity="0.88"/>
+  <polygon points="332,292 348,244 364,292" fill="#06100a" opacity="0.85"/>
+  <rect x="345" y="290" width="8" height="18" fill="#060d08" opacity="0.85"/>
+  <!-- Low-poly trees (right) -->
+  <polygon points="838,294 854,245 870,294" fill="#06100a" opacity="0.88"/>
+  <rect x="851" y="292" width="9" height="18" fill="#060d08" opacity="0.88"/>
+  <polygon points="876,292 892,246 908,292" fill="#06100a" opacity="0.85"/>
+  <rect x="889" y="290" width="8" height="18" fill="#060d08" opacity="0.85"/>
+  <!-- Smoke plumes (from structures) -->
+  <ellipse cx="145" cy="195" rx="24" ry="14" fill="#090f0a" opacity="0.42"/>
+  <ellipse cx="162" cy="175" rx="20" ry="12" fill="#090f0a" opacity="0.30"/>
+  <ellipse cx="600" cy="265" rx="22" ry="12" fill="#090f0a" opacity="0.35"/>
+  <ellipse cx="614" cy="248" rx="18" ry="10" fill="#090f0a" opacity="0.25"/>
+  <!-- Blocky soldier silhouettes (foreground) -->
+  <!-- Soldier 1 -->
+  <rect x="442" y="298" width="10" height="28" fill="#06100a" opacity="0.78"/>
+  <rect x="442" y="286" width="10" height="14" fill="#06100a" opacity="0.78"/>
+  <!-- Rifle held out right -->
+  <rect x="452" y="302" width="18" height="4" fill="#06100a" opacity="0.72"/>
+  <!-- Soldier 2 -->
+  <rect x="742" y="300" width="10" height="26" fill="#06100a" opacity="0.78"/>
+  <rect x="742" y="288" width="10" height="14" fill="#06100a" opacity="0.78"/>
+  <!-- Muzzle flash glow hints -->
+  <circle cx="470" cy="304" r="3" fill="#c87f00" opacity="0.18" filter="url(#glow)"/>
+  <!-- Amber hex mark -->
+  <polygon points="48,400 82,380 116,400 116,440 82,460 48,440" fill="none" stroke="#c87f00" stroke-width="1.5" opacity="0.44" filter="url(#glow)"/>
+  <text x="82" y="424" text-anchor="middle" dominant-baseline="middle" font-family="monospace" font-size="8" fill="#c87f00" opacity="0.52" letter-spacing="1">BB</text>
+</svg>
