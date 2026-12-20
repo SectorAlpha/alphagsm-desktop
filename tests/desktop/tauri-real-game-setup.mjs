@@ -172,7 +172,11 @@ try {
   const portInput = await browser.$('//label[contains(.,"Game port")]/input');
   await portInput.waitForDisplayed({ timeout: 15000 });
   await portInput.setValue(String(port));
-  const directoryInput = await browser.$('//label[contains(.,"Installation folder")]/input');
+  const folderOverride = await browser.$('//label[contains(.,"Use a different folder for this server")]/input[@type="checkbox"]');
+  await folderOverride.waitForDisplayed({ timeout: 15000 });
+  await folderOverride.click();
+  const directoryInput = await browser.$('//label[span[normalize-space()="Server installation folder"]]/input');
+  await directoryInput.waitForDisplayed({ timeout: 15000 });
   await directoryInput.setValue(gameDir);
   await browser.$("button=Download & set up").waitForEnabled({ timeout: 15000 });
   await browser.$("button=Download & set up").click();

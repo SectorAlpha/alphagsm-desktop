@@ -327,7 +327,12 @@ await withVerifiedCleanup({ run: async () => {
       await name.setValue("TF2 acceptance");
       await browser.$("summary=Game setup options").click();
       await browser.$('//label[contains(.,"Game port")]/input').setValue(String(port));
-      await browser.$('//label[contains(.,"Installation folder")]/input').setValue(gameDir);
+      const folderOverride = await browser.$('//label[contains(.,"Use a different folder for this server")]/input[@type="checkbox"]');
+      await folderOverride.waitForDisplayed({ timeout: 15000 });
+      await folderOverride.click();
+      const directoryInput = await browser.$('//label[span[normalize-space()="Server installation folder"]]/input');
+      await directoryInput.waitForDisplayed({ timeout: 15000 });
+      await directoryInput.setValue(gameDir);
       await browser.$("button=Download & set up").waitForEnabled({ timeout: 20000 });
       await browser.$("button=Download & set up").click();
       console.log("GUI started the real anonymous SteamCMD TF2 download.");
