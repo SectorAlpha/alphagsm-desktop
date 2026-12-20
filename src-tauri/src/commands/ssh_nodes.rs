@@ -82,6 +82,7 @@ pub fn save_ssh_node(
     remote_data_path: Option<String>,
     remote_api_port: Option<u16>,
 ) -> Result<SshNodeRecord, String> {
+    let _activity = super::update_activity::begin_job()?;
     save_ssh_node_in(
         &node_config_dir(&app)?,
         SshNodeWrite {
@@ -101,6 +102,7 @@ pub fn save_ssh_node(
 
 #[tauri::command]
 pub fn delete_ssh_node(app: tauri::AppHandle, node_id: String) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     delete_ssh_node_in(&node_config_dir(&app)?, &node_id)
 }
 
@@ -110,6 +112,7 @@ pub fn trust_ssh_host_key(
     node_id: String,
     key_line: String,
 ) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     trust_ssh_host_key_in(&node_config_dir(&app)?, &node_id, &key_line)
 }
 
@@ -331,6 +334,7 @@ pub fn start_ssh_node_forward(
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
 ) -> Result<u16, String> {
+    let _activity = super::update_activity::begin_job()?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -342,6 +346,7 @@ pub fn stop_ssh_node_forward(
     node_id: String,
     sessions: tauri::State<SshConsoleSession>,
 ) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     stop_ssh_node_forward_with(sessions.inner(), &node_id)
 }
 

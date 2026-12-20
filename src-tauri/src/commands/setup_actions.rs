@@ -48,7 +48,7 @@ fn official_docker_page() -> Command {
     open_page(url)
 }
 
-fn open_page(url: &str) -> Command {
+pub(super) fn open_page(url: &str) -> Command {
     #[cfg(target_os = "windows")]
     {
         let mut cmd = Command::new(

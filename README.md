@@ -25,9 +25,11 @@ Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop
 
 Availability depends on a maintainer publishing a release. Preview installers are also available to signed-in GitHub users under **Actions → Desktop Validation and Release → Artifacts** on a successful build. Choose the `desktop-installers-` download for your system and extract the ZIP. Unsigned builds can trigger Windows SmartScreen or macOS Gatekeeper warnings.
 
-The app does not yet prompt for desktop upgrades. See the
-[desktop update plan](docs/desktop-updates.md) for the planned signed updater,
-release gates and supported installation formats.
+The desktop checks published GitHub Releases and prompts when a signed update
+is available. You can also choose **Check for updates** in the sidebar. Downloads
+and restarts require your choice; package-managed installations receive manual
+upgrade guidance. See [desktop updates](docs/desktop-updates.md) for supported
+formats and release-signing requirements.
 
 Game setup reads AlphaGSM's declared ports, runtime dependencies and publisher
 instructions, including Java, .NET, Steam account requirements and game tokens.

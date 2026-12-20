@@ -30,6 +30,7 @@ pub struct SshExecRequest<'a> {
 }
 
 pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerCommandResult, String> {
+    let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(request.command)?;
     validate_server_id(request.server_id)?;
     let remote_argv = remote_argv(
@@ -240,6 +241,7 @@ pub(super) fn spawn_streaming_ssh<F>(
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
+    let activity = crate::commands::update_activity::begin_job()?;
     let mut child = Command::new(&executable)
         .args(&args)
         .stdin(Stdio::null())
@@ -252,6 +254,7 @@ where
     let stderr_pipe = child.stderr.take();
 
     std::thread::spawn(move || {
+        let _activity = activity;
         let emit_stdout = emit.clone();
         let stdout_job_id = job_id.clone();
         let stdout_thread = stdout_pipe.map(|pipe| {
@@ -349,6 +352,7 @@ struct SshConsoleStore {
 }
 
 struct SshConsoleHandle {
+    _activity: crate::commands::update_activity::ActivityGuard,
     input: std::sync::mpsc::Sender<ConsoleInput>,
     pid: u32,
     reaped: Arc<AtomicBool>,
@@ -392,6 +396,7 @@ impl SshConsoleSession {
         validate_server_id(server_id)?;
         // A leading-hyphen user or jump is an ssh option. Reject it before the process exists.
         let args = ssh_console_args(target, known_hosts, server_id)?;
+        let activity = crate::commands::update_activity::begin_console()?;
         let mut child = spawn_ssh_console(program, &args)?;
         let stdin = match child.stdin.take() {
             Some(stdin) => stdin,
@@ -412,6 +417,7 @@ impl SshConsoleSession {
         if let Err(error) = self.insert(
             session_id.clone(),
             SshConsoleHandle {
+                _activity: activity,
                 input: input_tx,
                 pid,
                 reaped: Arc::clone(&reaped),

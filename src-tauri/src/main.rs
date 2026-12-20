@@ -16,6 +16,8 @@ fn main() {
     #[cfg(windows)]
     webview_automation::apply(context.config_mut());
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::desktop_updates::DesktopUpdater::default())
         .setup(|app| {
             alphagsm::runtime_paths::set_app_resource_dir(app.path().resource_dir()?);
             Ok(())
@@ -23,6 +25,11 @@ fn main() {
         .manage(alphagsm::console_session::ConsoleSessionManager::default())
         .manage(alphagsm::ssh_session::SshConsoleSession::default())
         .invoke_handler(tauri::generate_handler![
+            commands::desktop_updates::desktop_update_status,
+            commands::desktop_updates::open_desktop_release_page,
+            commands::desktop_updates::check_desktop_update,
+            commands::desktop_updates::download_desktop_update,
+            commands::desktop_updates::install_desktop_update,
             commands::auth::read_remote_auth_session,
             commands::auth::write_remote_auth_session,
             commands::auth::login_sector_alpha,

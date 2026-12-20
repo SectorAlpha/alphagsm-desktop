@@ -10,6 +10,7 @@ pub fn read_local_config(scope: String) -> Result<LocalConfigFile, String> {
 
 #[tauri::command]
 pub fn write_local_config(scope: String, contents: String) -> Result<LocalConfigFile, String> {
+    let _activity = super::update_activity::begin_job()?;
     let scope = ConfigScope::parse(&scope)?;
     let path = resolve_scope_path(scope)?;
     write_config_file(&path, scope, &contents).map_err(|error| error.to_string())

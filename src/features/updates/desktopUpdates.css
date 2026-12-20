@@ -1,0 +1,15 @@
+.desktop-updates-version { display: block; padding: 0 13px 5px; color: var(--ws-muted); font-size: .68rem; }
+.desktop-update-dot { height: .45rem; width: .45rem; border-radius: 50%; background: var(--accent); flex: none; }
+.desktop-update-panel { position: fixed; z-index: 30; bottom: 1.5rem; left: 250px; box-sizing: border-box; width: min(540px, calc(100vw - 280px)); max-height: calc(100vh - 3rem); overflow-y: auto; padding: 1.5rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--text); box-shadow: 0 14px 60px #0007; }
+.desktop-update-panel h2 { margin: .5rem 0 1rem; font-size: 1.35rem; }
+.desktop-update-panel > p { line-height: 1.5; }
+.desktop-update-panel [role="alert"] { color: var(--warn); overflow-wrap: anywhere; }
+.desktop-update-panel progress { width: 100%; accent-color: var(--accent); }
+.desktop-update-notes { margin-block: 1rem; }
+.desktop-update-notes summary { cursor: pointer; color: var(--accent); }
+.desktop-update-notes p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow-y: auto; line-height: 1.5; }
+.desktop-update-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+@media (max-width: 880px) { .desktop-update-panel { left: 1rem; right: 1rem; bottom: 1rem; width: auto; max-height: calc(100vh - 2rem); } }
+.desktop-update-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.desktop-update-release-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-size: .85rem; }

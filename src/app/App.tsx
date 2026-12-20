@@ -10,6 +10,8 @@ import { isTauriRuntime } from "../platform/runtime";
 import { AppThemeContext, type AppTheme } from "./theme";
 import { appRoutes } from "./router";
 
+import { DesktopUpdates } from "../features/updates/DesktopUpdates";
+
 const THEME_STORAGE_KEY = "alphagsm.theme";
 
 function readStoredTheme(): AppTheme {
@@ -122,6 +124,7 @@ export default function App() {
               {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
               {theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
+            <DesktopUpdates enabled={desktopRuntime && !screenshotScenario} />
             <section className="workspace-scope" aria-label="Operating scope">
               {screenshotScenario ? <Monitor size={19} aria-hidden="true" /> : desktopRuntime
                 ? <HardDrive size={19} aria-hidden="true" /> : <Globe2 size={19} aria-hidden="true" />}

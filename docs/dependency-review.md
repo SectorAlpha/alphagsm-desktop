@@ -67,3 +67,18 @@ been established. The Windows dependency tree does not contain `glib`.
 Addressing the Linux copy requires a compatible GTK/WebKitGTK/Tauri stack
 update; adding a newer direct dependency would retain the affected transitive
 copy. This advisory is not suppressed or counted as resolved.
+
+## Desktop updater dependency alignment (2026-12-20)
+
+The signed desktop updater uses `tauri-plugin-updater` 2.14.1 and locked native
+Tauri 2.12.7. The frontend SDK is 2.12.5 and the build CLI is 2.12.6, keeping the
+required Tauri minor versions aligned without disabling the build's version
+check. The updater is called through narrow native commands rather than broad
+webview permissions.
+
+The updated frontend passes 553 tests and its production build. The native suite
+passes 308 tests; its isolated mutation-blocking child probe runs through a
+parent test. Production npm dependencies still report zero advisories. The full
+development tree reports 33 entries (20 high, 12 moderate, 1 low); these remain
+separate from the shipped frontend dependency set. This update does not claim
+to resolve the existing Linux renderer advisory described above.

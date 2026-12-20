@@ -63,6 +63,7 @@ pub fn create_local_server_directory(
     parent_path: Option<String>,
     name: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     create_server_directory(
         std::path::Path::new(&root_path),
         parent_path.as_deref(),
@@ -77,6 +78,7 @@ pub fn create_local_server_file(
     relative_path: String,
     content: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     create_server_file(std::path::Path::new(&root_path), &relative_path, &content)
         .map_err(|error| error.to_string())
 }
@@ -87,6 +89,7 @@ pub fn update_local_server_file(
     relative_path: String,
     content: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     update_server_file(std::path::Path::new(&root_path), &relative_path, &content)
         .map_err(|error| error.to_string())
 }
@@ -98,6 +101,7 @@ pub fn upload_local_server_file(
     file_name: String,
     content: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     upload_server_file(
         std::path::Path::new(&root_path),
         target_path.as_deref(),
@@ -112,6 +116,7 @@ pub fn delete_local_server_path(
     root_path: String,
     relative_path: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     delete_server_path(std::path::Path::new(&root_path), &relative_path)
         .map_err(|error| error.to_string())
 }
@@ -122,6 +127,7 @@ pub fn move_local_server_path(
     source_path: String,
     destination_path: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     move_server_path(
         std::path::Path::new(&root_path),
         &source_path,
@@ -136,6 +142,7 @@ pub fn archive_local_server_path(
     source_path: String,
     destination_path: String,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     archive_server_path(
         std::path::Path::new(&root_path),
         &source_path,
@@ -150,6 +157,7 @@ pub fn extract_local_server_archive(
     archive_path: String,
     destination_path: Option<String>,
 ) -> Result<LocalServerFileOperationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     extract_server_archive(
         std::path::Path::new(&root_path),
         &archive_path,
@@ -228,6 +236,7 @@ pub fn write_local_server_setting_command(
     key: String,
     value: String,
 ) -> Result<LocalServerSettingUpdateResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     write_local_server_setting(&server_id, &key, &value)
 }
 
@@ -276,6 +285,7 @@ pub fn create_local_server_schedule(
     cadence: String,
     command: Option<String>,
 ) -> Result<LocalServerScheduleRecord, String> {
+    let _activity = super::update_activity::begin_job()?;
     create_local_schedule_record(&server_id, &name, &action, &cadence, command.as_deref())
 }
 
@@ -285,6 +295,7 @@ pub fn set_local_server_schedule_enabled(
     schedule_id: String,
     enabled: bool,
 ) -> Result<LocalServerScheduleRecord, String> {
+    let _activity = super::update_activity::begin_job()?;
     set_local_schedule_enabled_state(&server_id, &schedule_id, enabled)
 }
 
@@ -293,6 +304,7 @@ pub fn delete_local_server_schedule(
     server_id: String,
     schedule_id: String,
 ) -> Result<LocalServerScheduleMutationResult, String> {
+    let _activity = super::update_activity::begin_job()?;
     delete_local_schedule_record(&server_id, &schedule_id)
 }
 
@@ -302,6 +314,7 @@ pub fn remove_local_server_desired_mod_command(
     source: String,
     index: usize,
 ) -> Result<LocalServerModState, String> {
+    let _activity = super::update_activity::begin_job()?;
     remove_local_server_desired_mod(&server_id, &source, index)
 }
 

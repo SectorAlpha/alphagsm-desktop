@@ -18,3 +18,7 @@ pub mod server_installation;
 pub mod first_start;
 
 pub mod folder_picker;
+
+pub mod desktop_updates;
+pub(crate) mod desktop_update_policy;
+pub(crate) mod update_activity;

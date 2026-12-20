@@ -60,6 +60,7 @@ pub async fn save_installation_folder(
     folder: String,
 ) -> Result<InstallationFolder, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _activity = super::update_activity::begin_job()?;
         let dir = app
             .path()
             .app_config_dir()

@@ -22,6 +22,7 @@ pub fn create_local_server(
     run_setup: bool,
     install_directory: &str,
 ) -> Result<CreateLocalServerResult, String> {
+    let _activity = crate::commands::update_activity::begin_job()?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let operation_lock = super::operation_lock::lock_server_operation(&context, server_id)?;
     super::setup_checks::validate_local_create_target(&context, server_id, module_id, run_setup)?;

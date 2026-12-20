@@ -78,6 +78,7 @@ fn run_server_command_with_context(
     lines: Option<u32>,
     context: &DiscoveryContext,
 ) -> Result<LocalServerCommandResult, String> {
+    let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(command_name)?;
     if matches!(command, MirroredServerCommand::Start | MirroredServerCommand::Restart) {
         super::windows_terraria::assert_server_ready(context, server_id)?;

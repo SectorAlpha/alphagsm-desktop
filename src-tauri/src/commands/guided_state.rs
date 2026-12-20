@@ -20,6 +20,7 @@ pub fn load_guided_state(app: tauri::AppHandle) -> Result<BTreeMap<String, Strin
 
 #[tauri::command]
 pub fn save_guided_state(app: tauri::AppHandle, values: BTreeMap<String, String>) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     use std::io::Write;
     validate_values(&values)?;
     let _guard = WRITER.lock().map_err(|_| "Setup storage is unavailable.")?;

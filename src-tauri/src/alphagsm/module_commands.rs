@@ -53,6 +53,7 @@ pub fn run_local_server_module_command(
     command_name: &str,
     args: &[String],
 ) -> Result<LocalServerModuleCommandResult, String> {
+    let _activity = crate::commands::update_activity::begin_job()?;
     let args_json = serde_json::to_string(args).map_err(|error| error.to_string())?;
     let stdout = run_helper_command(&["run", server_id, command_name, &args_json])?;
     serde_json::from_str(&stdout).map_err(|error| error.to_string())
