@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CHECK_DESKTOP_UPDATES, readDesktopPreferences } from "../settings/desktopPreferences";
 import { useSharedJobs } from "../jobs/useJobStream";
 import { persistDeviceState } from "../setup/deviceState";
 import {
@@ -43,7 +44,7 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
       const found = await checkDesktopUpdate();
       if (!alive.current) return;
       setStatus(current); setUpdate(found); setPhase(found ? "available" : "current");
-      if (manual || (found && dismissedVersion() !== found.version)) setOpen(true);
+      if (manual || (readDesktopPreferences().automaticUpdates && found && dismissedVersion() !== found.version)) setOpen(true);
     } catch (cause) {
       if (alive.current) { setError(message(cause)); setPhase("error"); }
     } finally { operating.current = false; }
@@ -53,7 +54,7 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
     if (!enabled) return;
     alive.current = true;
     void getDesktopUpdateStatus().then(value => { if (alive.current) setStatus(value); }).catch(() => undefined);
-    const startup = window.setTimeout(() => { if (!checked.current) void check(false); }, 5000);
+    const startup = window.setTimeout(() => { if (!checked.current && readDesktopPreferences().automaticUpdates) void check(false); }, 5000);
     return () => {
       alive.current = false; window.clearTimeout(startup);
       disposeProgress.current?.(); disposeProgress.current = null;
@@ -69,6 +70,16 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
     const timer = window.setInterval(refresh, 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [enabled, open, phase]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const requested = () => {
+      setOpen(true);
+      if (!["available", "ready", "downloading", "checking", "installing"].includes(phase)) void check(true);
+    };
+    window.addEventListener(CHECK_DESKTOP_UPDATES, requested);
+    return () => window.removeEventListener(CHECK_DESKTOP_UPDATES, requested);
+  }, [enabled, phase, check]);
 
   async function download() {
     if (operating.current || status?.installationMode !== "automatic") return;

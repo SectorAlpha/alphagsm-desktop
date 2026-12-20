@@ -6,6 +6,7 @@ vi.mock("./updateApi", () => ({ getDesktopUpdateStatus: api.status, checkDesktop
 vi.mock("../setup/deviceState", () => ({ persistDeviceState: api.persist }));
 vi.mock("../jobs/useJobStream", () => ({ useSharedJobs: () => ({ activeJobs: api.jobs }) }));
 import { DesktopUpdates } from "./DesktopUpdates";
+import { CHECK_DESKTOP_UPDATES } from "../settings/desktopPreferences";
 const dispose = vi.fn();
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); api.jobs = [];
@@ -25,6 +26,24 @@ describe("desktop updates", () => {
     render(<DesktopUpdates enabled={false} />);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(api.status).not.toHaveBeenCalled(); expect(api.check).not.toHaveBeenCalled();
+  });
+  it("respects disabled automatic checks while allowing a manual request from Settings", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem("alphagsm.desktopPreferences", JSON.stringify({ automaticUpdates: false }));
+    render(<DesktopUpdates enabled />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(api.check).not.toHaveBeenCalled();
+    await act(async () => { window.dispatchEvent(new CustomEvent(CHECK_DESKTOP_UPDATES)); });
+    expect(api.check).toHaveBeenCalledOnce();
+    expect(screen.getByRole("heading", { name: "Update available: 0.2.0" })).toBeVisible();
+  });
+  it("reopens a verified update from Settings without discarding its download", async () => {
+    await openUpdate(); fireEvent.click(screen.getByRole("button", { name: "Download update" }));
+    await screen.findByRole("button", { name: "Restart to update" });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    await act(async () => { window.dispatchEvent(new CustomEvent(CHECK_DESKTOP_UPDATES)); });
+    expect(screen.getByRole("button", { name: "Restart to update" })).toBeVisible();
+    expect(api.check).toHaveBeenCalledOnce();
   });
   it("checks automatically without downloading or blocking server operations", async () => {
     vi.useFakeTimers(); render(<DesktopUpdates enabled />);

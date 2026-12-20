@@ -13,6 +13,11 @@ than live player counts. Other games follow alphabetically. Choose **Name (A–Z
 to sort the entire catalog by name; search and installation destinations work
 with either ordering.
 
+Native desktop installers are recommended for everyday use. An optional
+[Docker desktop deployment](docs/docker-review.md) runs the same Linux app with
+a browser viewer and a persistent profile. General settings exposes installation
+folders, appearance, update preferences and Docker engine checks.
+
 ## Download and install
 
 Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop/releases) and choose your computer in the release's download table. Each installer includes the app and its private AlphaGSM runtime.

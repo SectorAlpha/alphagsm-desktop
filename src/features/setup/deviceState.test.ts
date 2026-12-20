@@ -11,6 +11,18 @@ describe("durable desktop checkpoints", () => {
     expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).toBe('{"version":1}');
     expect(localStorage.getItem("auth-token")).toBeNull();
   });
+  it("hydrates and persists nonsecret desktop preferences and appearance", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ "alphagsm.desktopPreferences": '{"automaticUpdates":false}', "alphagsm.theme": "light", "controller-token": "excluded" });
+    await hydrateDeviceState();
+    expect(localStorage.getItem("alphagsm.desktopPreferences")).toBe('{"automaticUpdates":false}');
+    expect(localStorage.getItem("alphagsm.theme")).toBe("light");
+    expect(localStorage.getItem("controller-token")).toBeNull();
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await persistDeviceState();
+    expect(invoke).toHaveBeenLastCalledWith("save_guided_state", { values: {
+      "alphagsm.desktopPreferences": '{"automaticUpdates":false}', "alphagsm.theme": "light",
+    } });
+  });
   it("keeps credentials out of the native checkpoint and reports storage errors", async () => {
     localStorage.setItem("auth-token", "excluded");
     localStorage.setItem("alphagsm.guidedSetupDrafts", '{"name":"Friday"}');

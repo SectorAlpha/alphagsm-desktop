@@ -3,6 +3,7 @@ use std::process::Command;
 #[tauri::command]
 pub async fn open_local_setup_action(action: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _activity = super::update_activity::begin_job()?;
         let mut command = if action == "dockerInstaller" {
             official_docker_page()
         } else if action == "wslGuide" {
@@ -13,18 +14,8 @@ pub async fn open_local_setup_action(action: String) -> Result<String, String> {
             }
             open_page(crate::alphagsm::windows_docker::WSL_GUIDE)
         } else if action == "startDocker" {
-            // Windows exposes this as an explicit optional preparation step,
-            // before the user selects Docker as their AlphaGSM backend.
-            if !cfg!(windows) {
-                let context = crate::alphagsm::discovery::DiscoveryContext::from_system()
-                    .map_err(|e| e.to_string())?;
-                let env =
-                    crate::alphagsm::discovery::discover_local_environment_with_context(&context)
-                        .map_err(|e| e.to_string())?;
-                if env.runtime_backend != "docker" {
-                    return Err("This computer is configured to use a different runtime.".into());
-                }
-            }
+            // An explicit optional preparation step on every desktop platform.
+            // Starting Docker never changes the user's AlphaGSM runtime backend.
             docker_start()?
         } else {
             return Err("Unknown setup action.".into());

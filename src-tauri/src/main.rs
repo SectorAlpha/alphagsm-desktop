@@ -39,6 +39,7 @@ fn main() {
             commands::remote_http::read_controller_base_url,
             commands::remote_http::write_controller_base_url,
             commands::local_env::discover_local_environment,
+            commands::docker_status::inspect_docker_status,
             commands::installation_folders::get_installation_folder,
             commands::installation_folders::save_installation_folder,
             commands::local_env::inspect_local_setup,

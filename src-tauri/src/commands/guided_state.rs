@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 static WRITER: Mutex<()> = Mutex::new(());
-const KEYS: &[&str] = &["alphagsm.guidedSetupDrafts", "alphagsm.serverDisplayNames", "alphagsm.pendingJobs.v1", "alphagsm.jobHistory"];
+const KEYS: &[&str] = &["alphagsm.guidedSetupDrafts", "alphagsm.serverDisplayNames", "alphagsm.pendingJobs.v1", "alphagsm.jobHistory", "alphagsm.desktopPreferences", "alphagsm.theme"];
 
 #[tauri::command]
 pub fn load_guided_state(app: tauri::AppHandle) -> Result<BTreeMap<String, String>, String> {
@@ -72,5 +72,9 @@ mod tests {
     fn guided_state_excludes_authentication_and_arbitrary_storage_keys() {
         assert!(validate_values(&BTreeMap::from([("auth-token".into(), "example".into())])).is_err());
         assert!(validate_values(&BTreeMap::from([("alphagsm.guidedSetupDrafts".into(), "{}".into())])).is_ok());
+        assert!(validate_values(&BTreeMap::from([
+            ("alphagsm.desktopPreferences".into(), r#"{"automaticUpdates":false}"#.into()),
+            ("alphagsm.theme".into(), "light".into()),
+        ])).is_ok());
     }
 }

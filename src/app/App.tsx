@@ -1,13 +1,13 @@
 import { Activity, Archive, BookOpen, Boxes, Compass, Globe2, HardDrive, Menu, Monitor, MonitorCog, Moon, Network, Settings2, ShieldCheck, Sun, X } from "lucide-react";
 import sectorAlphaMark from "../assets/brand/sector-alpha-mark.png";
 import { ActivityLink } from "../features/jobs/ActivityLink";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useRoutes } from "react-router-dom";
 import { useScreenshotScenario } from "../features/demo/scenarios";
 import { useServerFleetScope } from "../platform/serverFleetScope";
 import { useRemoteAccessState } from "../platform/useRemoteAccessState";
 import { isTauriRuntime } from "../platform/runtime";
-import { AppThemeContext, type AppTheme } from "./theme";
+import { AppThemeContext, ThemeActionsContext, saveThemePreference, type AppTheme } from "./theme";
 import { appRoutes } from "./router";
 
 import { DesktopUpdates } from "../features/updates/DesktopUpdates";
@@ -30,6 +30,7 @@ function applyTheme(theme: AppTheme) {
 }
 
 const management = [
+  { path: "/settings", label: "General settings", icon: Settings2 },
   { path: "/setup", label: "Computer setup", icon: MonitorCog },
   { path: "/nodes", label: "Machines", icon: Network },
   { path: "/overview", label: "Overview", icon: Activity },
@@ -61,6 +62,19 @@ export default function App() {
     : effectiveFleetScope === "remote" ? "Remote active" : "Local active";
 
   const [theme, setTheme] = useState<AppTheme>(readStoredTheme);
+  const [themeError, setThemeError] = useState<string | null>(null);
+  const themeSaving = useRef(false);
+  async function changeTheme(value: AppTheme) {
+    if (themeSaving.current) return;
+    themeSaving.current = true; setThemeError(null);
+    try {
+      await saveThemePreference(value, desktopRuntime && !screenshotScenario);
+      setTheme(value);
+    } catch (failure) {
+      setThemeError(failure instanceof Error ? failure.message : String(failure));
+      throw failure;
+    } finally { themeSaving.current = false; }
+  }
 
   useLayoutEffect(() => {
     applyTheme(theme);
@@ -85,6 +99,7 @@ export default function App() {
 
   return (
     <AppThemeContext.Provider value={theme}>
+      <ThemeActionsContext.Provider value={{ setTheme: changeTheme }}>
       <div className="app-shell workspace-shell">
         <a className="skip-to-content" href="#workspace-main">Skip to content</a>
         <aside className="workspace-sidebar">
@@ -120,10 +135,11 @@ export default function App() {
           </nav>
           <div className={`workspace-footer${menuOpen ? " workspace-footer-open" : ""}`}>
             <button aria-label="Toggle colour theme" aria-pressed={theme === "light"} className="workspace-theme"
-              onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")} type="button">
+              onClick={() => { void changeTheme(theme === "dark" ? "light" : "dark").catch(() => undefined); }} type="button">
               {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
               {theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
+            {themeError && <p role="alert" className="install-hint">{themeError}</p>}
             <DesktopUpdates enabled={desktopRuntime && !screenshotScenario} />
             <section className="workspace-scope" aria-label="Operating scope">
               {screenshotScenario ? <Monitor size={19} aria-hidden="true" /> : desktopRuntime
@@ -149,6 +165,7 @@ export default function App() {
           </div>
         </main>
       </div>
+      </ThemeActionsContext.Provider>
     </AppThemeContext.Provider>
   );
 }

@@ -4,6 +4,7 @@ export type InstallationFolderChoice = { ready: boolean; installDirectory?: stri
 type Props = {
   nodeId: string | null;
   serverId: string;
+  libraryOnly?: boolean;
   enabled: boolean;
   disabled: boolean;
   explicitDirectory?: string;
@@ -14,7 +15,7 @@ export function InstallationFolderSettings(props: Props) {
   return <MachineInstallationFolder key={JSON.stringify([props.nodeId, props.enabled])} {...props} />;
 }
 
-function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explicitDirectory, onChange }: Props) {
+function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explicitDirectory, onChange, libraryOnly = false }: Props) {
   const [root, setRoot] = useState<string | null>(null);
   const [draftRoot, setDraftRoot] = useState("");
   const [override, setOverride] = useState(false);
@@ -88,16 +89,18 @@ function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explic
         {!remote && <button className="action-button action-button-secondary" type="button" aria-label="Browse default folder" disabled={locked} onClick={() => void browse(false)}>Browse...</button>}
         <button className="action-button action-button-secondary" type="button" disabled={locked || !validRoot || draftRoot === root} onClick={() => void save()}>{saving ? "Saving folder..." : "Save default folder"}</button>
       </div>
-      {draftRoot !== root && <p className="install-hint">Save the default folder before installing.</p>}
-      {!explicitDirectory && <label className="checkbox-row"><input type="checkbox" checked={override} disabled={locked} onChange={(event) => setOverride(event.target.checked)} /><span>Use a different folder for this server</span></label>}
+      {draftRoot !== root && <p className="install-hint">{libraryOnly ? "Save to use this folder for future installations." : "Save the default folder before installing."}</p>}
+      {!libraryOnly && !explicitDirectory && <label className="checkbox-row"><input type="checkbox" checked={override} disabled={locked} onChange={(event) => setOverride(event.target.checked)} /><span>Use a different folder for this server</span></label>}
       {override && !explicitDirectory && <>
         <label className="form-field"><span>Server installation folder</span><input className="command-input" value={folder} disabled={locked} onChange={(event) => setFolder(event.target.value)} /></label>
         {!remote && <button className="action-button action-button-secondary" aria-label="Browse server installation folder" type="button" disabled={locked} onClick={() => void browse(true)}>Browse...</button>}
       </>}
       {(!validRoot || !validCustom) && <p role="alert" className="status-banner status-banner-error">Enter a full folder path for this server on the selected machine.</p>}
       {explicitDirectory && <p className="install-hint">This game's folder choice will be used.</p>}
-      <p className="install-hint">Server installation path</p>
-      <output aria-label="Selected installation folder" className="command-preview">{selected || "Choose a folder"}</output>
+      {!libraryOnly && <>
+        <p className="install-hint">Server installation path</p>
+        <output aria-label="Selected installation folder" className="command-preview">{selected || "Choose a folder"}</output>
+      </>}
     </>}
     {error && <p role="alert" className="status-banner status-banner-error">{error}</p>}
     {!loading && root === null && <button className="action-button action-button-secondary" type="button" disabled={locked} onClick={() => setRevision((value) => value + 1)}>Retry folder settings</button>}

@@ -1,3 +1,4 @@
+import { GeneralSettingsPage } from "../features/settings/GeneralSettingsPage";
 import type { RouteObject } from "react-router-dom";
 import jobsProgressLanes from "../assets/page-art/jobs-progress-lanes.svg";
 import { BackupsPage } from "../features/backups/BackupsPage";
@@ -72,6 +73,7 @@ function PlaceholderPage({
 }
 
 export const appSections: AppSection[] = [
+  { path: "/settings", navLabel: "General settings", pageTitle: "General settings", summary: "Choose installation folders, appearance and app update preferences." },
   {
     path: "/",
     navLabel: "Library",
@@ -169,6 +171,8 @@ export const appRoutes: RouteObject[] = [
 
 function resolveRouteElement(section: AppSection) {
   switch (section.path) {
+    case "/settings":
+      return <GeneralSettingsPage />;
     case "/overview":
       return <OverviewPage />;
     case "/setup":

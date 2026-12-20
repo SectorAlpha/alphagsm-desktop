@@ -24,6 +24,8 @@ vi.mock("../platform/useRemoteAccessState", () => ({
   }),
 }));
 
+vi.mock("../features/setup/deviceState", () => ({ persistDeviceState: vi.fn(async () => undefined) }));
+
 import App from "./App";
 import { saveSetupDraft } from "../features/setup/setupDraft";
 

@@ -22,3 +22,5 @@ pub mod folder_picker;
 pub mod desktop_updates;
 pub(crate) mod desktop_update_policy;
 pub(crate) mod update_activity;
+
+pub mod docker_status;
