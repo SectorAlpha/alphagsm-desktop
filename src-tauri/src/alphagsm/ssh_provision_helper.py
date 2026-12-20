@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 
@@ -68,6 +69,53 @@ def source_root(binary):
             "are not supported for provisioning; existing server management remains available."
         )
     return root, src
+
+
+def use_cli_python(binary):
+    """Run the fixed guard under the saved source CLI's Python environment."""
+    if globals().get("_ALPHAGSM_CLI_PYTHON_READY", False):
+        return
+    executable = shutil.which(binary)
+    try:
+        with open(executable, "rb") as source:
+            line = source.readline(4097).decode("utf-8").strip()
+        if not line.startswith("#!") or len(line) > 4096:
+            raise ValueError("unsupported shebang")
+        words = shlex.split(line[2:].strip())
+        interpreter, *flags = words
+        if Path(interpreter).name == "env":
+            if flags[:1] == ["-S"]:
+                flags = flags[1:]
+            command, *flags = flags
+            if "/" in command or not re.fullmatch(r"python(?:3(?:\.\d+)?)?", command):
+                raise ValueError("unsupported Python selector")
+            interpreter = shutil.which(command)
+        if not interpreter or not Path(interpreter).is_absolute() or not re.fullmatch(r"python(?:3(?:\.\d+)?)?", Path(interpreter).name):
+            raise ValueError("unsupported Python interpreter")
+        if any(flag not in ("-I", "-B", "-u", "-E", "-s", "-S") for flag in flags):
+            raise ValueError("unsupported Python flag")
+        # Keep the lexical .venv/bin/python spelling: resolving this symlink to
+        # /usr/bin/python would discard the environment's dependency search path.
+        interpreter = os.path.abspath(interpreter)
+        required_flags = {"-I": sys.flags.isolated, "-E": sys.flags.ignore_environment,
+                          "-s": sys.flags.no_user_site, "-S": sys.flags.no_site}
+        if interpreter == os.path.abspath(sys.executable) and all(required_flags.get(flag, True) for flag in flags):
+            return
+        invocation = getattr(sys, "orig_argv", ())
+        if "-c" in invocation:
+            code = invocation[invocation.index("-c") + 1]
+        else:
+            code = Path(sys.argv[0]).read_text(encoding="utf-8")
+        # env may select a pyenv shim which launches a differently named Python.
+        # Mark only this fixed program's reexec to prevent cycling through that
+        # shim while still preserving the interpreter's chosen environment.
+        code = "_ALPHAGSM_CLI_PYTHON_READY = True\n" + code
+        # Keep the CLI's user-site visibility. Isolation belongs to its own
+        # shebang flags; forcing -I would hide dependencies available to the CLI.
+        arguments = [interpreter, "-B", "-u", *flags, "-c", code, *sys.argv[1:]]
+        os.execv(interpreter, arguments)
+    except Exception:
+        raise ProvisionError("The saved AlphaGSM CLI needs an available Python interpreter for guarded installation.") from None
 
 
 def catalog_entries(root, src):
@@ -181,9 +229,17 @@ def server_lock(data_path, server_id):
         os.close(descriptor)
 
 
-def run(mode, binary, configured_path, server_id, module_id, run_setup):
-    if mode not in ("catalog", "create", "setup") or run_setup not in ("true", "false"):
+def run_cli(args):
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, check=False)
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+
+
+def run(mode, binary, configured_path, server_id, module_id, run_setup, install_directory=""):
+    if mode not in ("catalog", "create", "setup", "installation-folder") or run_setup not in ("true", "false"):
         raise ProvisionError("Unsupported provisioning request.")
+    if mode == "installation-folder":
+        print(json.dumps({"folder": str(Path.home() / "AlphaGSM" / "servers")}))
+        return 0
     if mode != "catalog":
         validate_id(server_id, "Server id")
         if server_id.lower().endswith(".secrets"):
@@ -197,12 +253,16 @@ def run(mode, binary, configured_path, server_id, module_id, run_setup):
     if mode == "catalog":
         print(json.dumps(catalog_entries(root, src)))
         return 0
+    if install_directory:
+        use_cli_python(binary)
     if mode == "create" and not any(
         entry["id"] == module_id and entry["supported"]
         for entry in catalog_entries(root, src)
     ):
         raise ProvisionError("Choose a supported canonical module from this node's catalog.")
     data_path = verified_data_path(src, configured_path)
+    if mode == "create" and install_directory:
+        install_directory = preflight_install_directory(src, install_directory, new=True)
     with server_lock(data_path, server_id):
         definition = data_path / (server_id + ".json")
         if mode == "create":
@@ -214,7 +274,7 @@ def run(mode, binary, configured_path, server_id, module_id, run_setup):
                     "Use setup for an existing server."
                 )
             args = [binary, server_id, "create", module_id]
-            if run_setup == "true":
+            if run_setup == "true" and not install_directory:
                 args += ["setup", "--noask"]
         else:
             if not definition.is_file():
@@ -223,17 +283,25 @@ def run(mode, binary, configured_path, server_id, module_id, run_setup):
                 )
             args = [binary, server_id, "setup", "--noask"]
         print("Preparing remote server " + server_id + " (" + mode + ").", flush=True)
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, check=False)
-        # subprocess uses negative codes for signals. Provisioning never succeeds on one.
-        return result.returncode if result.returncode >= 0 else 128 - result.returncode
+        if mode == "create":
+            code = run_cli(args)
+            if code or not install_directory:
+                return code
+        if install_directory:
+            persist_install_directory(src, server_id, install_directory)
+        if mode == "setup" or run_setup == "true":
+            if install_directory:
+                return run_guarded_setup(root, src, binary, server_id, install_directory, ["--noask"])
+            return run_cli([binary, server_id, "setup", "--noask"])
+        return 0
 
 
 def main():
     try:
-        if len(sys.argv) != 7:
+        if len(sys.argv) not in (7, 8):
             raise ProvisionError("Unsupported provisioning request.")
         return run(*sys.argv[1:])
-    except ProvisionError as error:
+    except (ProvisionError, InstallationFolderError) as error:
         print(str(error), file=sys.stderr, flush=True)
         return 1
     except Exception:

@@ -248,12 +248,16 @@ fn bounded_output(command: &mut Command, limit: Duration) -> Result<ProbeOutput,
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "The telemetry check could not start.".to_string())?;
+    supervise_probe(child, limit)
+}
+
+fn supervise_probe(mut child: Child, limit: Duration) -> Result<ProbeOutput, String> {
     let stdout = child.stdout.take().expect("piped telemetry stdout");
     let (sender, receiver) = mpsc::channel();
     // Cap the bytes before parsing. A reader drains concurrently so a full pipe cannot
@@ -783,23 +787,37 @@ mod tests {
             ])
             .arg(&path)
             .arg(&descendant_path);
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let ready_deadline = Instant::now() + Duration::from_secs(3);
+        let descendant: i32 = loop {
+            if let Ok(Some(pid)) =
+                std::fs::read_to_string(&descendant_path).map(|text| text.parse().ok())
+            {
+                break pid;
+            }
+            if Instant::now() >= ready_deadline {
+                kill_and_reap(&mut child);
+                panic!("probe fixture did not become ready");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
         let start = std::time::Instant::now();
-        let result = bounded_output(&mut command, Duration::from_millis(150));
+        let result = supervise_probe(child, Duration::from_millis(150));
         assert!(result.is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
-        let pid: i32 = std::fs::read_to_string(&path)
-            .expect("probe must have started")
-            .parse()
-            .unwrap();
         assert_eq!(
             unsafe { libc::kill(pid, 0) },
             -1,
             "probe must have been reaped"
         );
-        let descendant: i32 = std::fs::read_to_string(&descendant_path)
-            .unwrap()
-            .parse()
-            .unwrap();
         #[cfg(target_os = "linux")]
         {
             // A killed grandchild can briefly await init's reaper as a zombie;

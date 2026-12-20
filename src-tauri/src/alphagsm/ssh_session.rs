@@ -174,11 +174,10 @@ pub fn list_remote_server_ids(
     ];
     // ssh_exec_args can reject the target. Do that before the process exists.
     let args = ssh_bounded_exec_args(target, known_hosts, &remote_argv)?;
-    let output = Command::new(program)
-        .args(&args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(map_spawn_error)?;
+    if program.is_absolute() && !program.is_file() {
+        return Err(map_spawn_error(std::io::Error::new(ErrorKind::NotFound, "missing SSH client")));
+    }
+    let output = super::ssh_inventory::capture(Command::new(program).args(&args), Duration::from_secs(6))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if let Some(error) = untrusted_host_key_error(output.status, &stderr, &target.host) {
         return Err(error);

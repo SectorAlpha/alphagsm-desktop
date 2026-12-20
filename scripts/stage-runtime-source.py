@@ -45,7 +45,7 @@ def stage_archive(archive_path: Path, expected_size: int, expected_digest: str,
             seen.add(key)
             if not entry.is_dir():
                 files[relative.as_posix()] = entry
-        required = REQUIRED_SOURCE_FILES | {"scripts/" + name for name in builder.HELPERS}
+        required = REQUIRED_SOURCE_FILES | {"scripts/" + name for name in builder.RUNTIME_HELPERS}
         if not required.issubset(files) or not any(name.startswith("src/") for name in files):
             raise ValueError("Runtime archive is missing fallback source or desktop helpers")
         source_output.mkdir(parents=True, exist_ok=True)
@@ -54,7 +54,7 @@ def stage_archive(archive_path: Path, expected_size: int, expected_digest: str,
             relative = Path(name)
             if selected_source(relative):
                 target = source_output / relative
-            elif name in {"scripts/" + helper for helper in builder.HELPERS}:
+            elif name in {"scripts/" + helper for helper in builder.RUNTIME_HELPERS}:
                 target = helper_output / relative.name
             else:
                 continue
@@ -63,6 +63,11 @@ def stage_archive(archive_path: Path, expected_size: int, expected_digest: str,
             mode = stat.S_IMODE(entry.external_attr >> 16)
             if mode:
                 target.chmod(mode)
+
+    # Folder guards track the app contract, so use this desktop revision's
+    # helpers even when the verified interpreter/CLI pack predates the feature.
+    for name in builder.DESKTOP_HELPERS:
+        shutil.copy2(REPO / "src-tauri/scripts" / name, helper_output / name)
 
 
 def stage_source_only(repository: Path, source_output: Path, helper_output: Path) -> None:

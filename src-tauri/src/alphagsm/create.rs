@@ -20,6 +20,7 @@ pub fn create_local_server(
     server_id: &str,
     module_id: &str,
     run_setup: bool,
+    install_directory: &str,
 ) -> Result<CreateLocalServerResult, String> {
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let operation_lock = super::operation_lock::lock_server_operation(&context, server_id)?;
@@ -28,25 +29,27 @@ pub fn create_local_server(
         "AlphaGSM executable could not be resolved for server creation.".to_string()
     })?;
 
-    let mut args = vec![
-        server_id.to_string(),
-        "create".to_string(),
-        module_id.to_string(),
-    ];
-
-    if run_setup {
-        args.push("setup".to_string());
-        args.push("--noask".to_string());
-    }
-
-    let mut process = Command::new(&alphagsm_executable);
-    super::runtime_paths::configure_background_command(&mut process);
-    super::windows_docker::configure_docker_path(&mut process, &context);
-    let output = process.args(&args)
+    super::installation_folders::validate_folder(install_directory, false)?;
+    let mut process = installation_folder_command(
+        &context,
+        &alphagsm_executable,
+        "create",
+        server_id,
+        module_id,
+        install_directory,
+        run_setup.then(|| vec!["--noask".into()]),
+    )?;
+    let output = process
         .stdin(Stdio::from(operation_lock))
         .output()
         .map_err(|error| error.to_string())?;
-    let command_preview = format!("{} {}", alphagsm_executable.display(), args.join(" "));
+    let command_preview = format!(
+        "{} {} create {} (installation folder: {})",
+        alphagsm_executable.display(),
+        server_id,
+        module_id,
+        install_directory
+    );
 
     Ok(CreateLocalServerResult {
         server_id: server_id.to_string(),
@@ -58,4 +61,41 @@ pub fn create_local_server(
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
+}
+
+pub(crate) fn installation_folder_command(
+    context: &DiscoveryContext,
+    binary: &std::path::Path,
+    mode: &str,
+    server_id: &str,
+    module_id: &str,
+    directory: &str,
+    setup_args: Option<Vec<String>>,
+) -> Result<Command, String> {
+    use crate::alphagsm::runtime_paths::{
+        configure_managed_command, resolve_support_script, resolve_venv_python,
+    };
+    let root = crate::alphagsm::discovery::resolve_config_paths(context)
+        .alphagsm_root
+        .ok_or(
+            "A source-backed AlphaGSM installation is required to honor the installation folder.",
+        )?;
+    let python =
+        resolve_venv_python(context, &root).ok_or("The AlphaGSM Python runtime is unavailable.")?;
+    let helper = resolve_support_script(context, "installation_folder_helper.py")
+        .ok_or("The installation folder helper is unavailable. Update the desktop runtime.")?;
+    let mut command = Command::new(python);
+    configure_managed_command(&mut command, context, &root);
+    command
+        .args(["-I", "-B"])
+        .arg(helper)
+        .arg(mode)
+        .arg(binary)
+        .arg(root)
+        .args([server_id, module_id, directory])
+        .arg(
+            serde_json::to_string(&setup_args)
+                .map_err(|_| "The setup request could not be prepared.")?,
+        );
+    Ok(command)
 }

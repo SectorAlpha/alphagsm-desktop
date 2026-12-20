@@ -22,9 +22,9 @@ export function getLocalJobState(jobId: string): Promise<LocalJobState> {
   return invoke("get_local_job_state", { jobId });
 }
 
-export function setupLocalServerStreaming(jobId: string, serverId: string, eulaAccepted?: boolean, setupValues?: import("./gameRequirementsApi").GameSetupValues, downloadOnly?: boolean): Promise<string> {
+export function setupLocalServerStreaming(jobId: string, serverId: string, eulaAccepted?: boolean, setupValues?: import("./gameRequirementsApi").GameSetupValues, downloadOnly?: boolean, installDirectory?: string): Promise<string> {
   desktop();
-  return invoke("setup_local_server_streaming", { jobId, serverId, ...(eulaAccepted !== undefined ? { eulaAccepted } : {}), ...(setupValues !== undefined ? { setupValues } : {}), ...(downloadOnly ? { downloadOnly: true } : {}) });
+  return invoke("setup_local_server_streaming", { jobId, serverId, ...(eulaAccepted !== undefined ? { eulaAccepted } : {}), ...(setupValues !== undefined ? { setupValues } : {}), ...(downloadOnly ? { downloadOnly: true } : {}), ...(installDirectory !== undefined ? { installDirectory } : {}) });
 }
 
 export function openLocalSetupAction(action: "dockerInstaller" | "startDocker" | "wslGuide"): Promise<string> {

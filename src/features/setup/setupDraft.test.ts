@@ -3,6 +3,10 @@ import { allocateInstanceId, readSetupDraft, resolveHostModule, saveSetupDraft }
 
 beforeEach(() => localStorage.clear());
 describe("durable setup choices", () => {
+  it("persists the intended folder with a new-create recovery identity", () => {
+    saveSetupDraft({ destination: "ssh:west", moduleId: "tf2", desiredName: "Friday", instanceId: "friday", step: "download", operationId: "failed-create", installDirectory: "/original/friday" });
+    expect(readSetupDraft("ssh:west")?.installDirectory).toBe("/original/friday");
+  });
   it("retains a friendly name and immutable target ID across reloads without persisting extra values", () => {
     saveSetupDraft({ destination: "local", moduleId: "tf2", desiredName: "Friday night", instanceId: "friday-night", step: "prepare", secret: "never-save" } as never);
     expect(readSetupDraft("local", "tf2")).toEqual({ version: 1, destination: "local", moduleId: "tf2", desiredName: "Friday night", instanceId: "friday-night", step: "prepare" });

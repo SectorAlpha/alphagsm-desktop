@@ -33,6 +33,17 @@ describe("sshNodes", () => {
     isTauriRuntimeMock.mockReset();
   });
 
+  it("passes explicit new installation paths while omitted setup paths preserve existing locations", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    const api = await import("./sshNodes");
+    await api.createSshServerStreaming("job-new", "west", "friday", "tf2", true, "/srv/friday");
+    expect(invokeMock).toHaveBeenCalledWith("create_ssh_server_streaming", {
+      jobId: "job-new", nodeId: "west", serverId: "friday", moduleId: "tf2", runSetup: true, installDirectory: "/srv/friday",
+    });
+    await api.setupSshServerStreaming("job-retry", "west", "friday");
+    expect(invokeMock).toHaveBeenLastCalledWith("setup_ssh_server_streaming", { jobId: "job-retry", nodeId: "west", serverId: "friday" });
+  });
+
   it("rejects SSH node calls outside the desktop app", async () => {
     isTauriRuntimeMock.mockReturnValue(false);
     const api = await import("./sshNodes");

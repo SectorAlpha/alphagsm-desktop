@@ -17,6 +17,8 @@ import { canDownloadLocally, hasLocalCatalog, needsLocalDocker } from "../local/
 import { CatalogDestination, DestinationSelect, type CatalogPageProps } from "./CatalogDestination";
 import { browserGames, gameCatalogHref, setupForGameHref } from "./gameCatalog";
 import { InstallGameHeading } from "./InstallGameHeading";
+import { InstallationFolderSettings, type InstallationFolderChoice } from "./InstallationFolderSettings";
+import { validInstallationFolder } from "./installationFolders";
 import "./games.css";
 import { useCreationCatalog } from "./useCreationCatalog";
 import {
@@ -76,6 +78,7 @@ function ServerCreateJourney({
   const [acceptedAgreementScope, setAcceptedAgreementScope] = useState<string | null>(null);
   const [setupValues, setSetupValues] = useState<GameSetupValues>({});
   const [requirementsReady, setRequirementsReady] = useState(false);
+  const [folderChoice, setFolderChoice] = useState<InstallationFolderChoice>({ ready: false });
   const { catalog, modules, moduleId, setModuleId, ready, retry } = useCreationCatalog(
     {
       destination,
@@ -125,6 +128,7 @@ function ServerCreateJourney({
       ? local?.environment?.servers.some((entry) => entry.id === submission.serverId)
       : submittedInventory && !submittedInventory.loading && !submittedInventory.error && submittedInventory.servers.some((entry) => entry.serverId === submission.serverId)
   ));
+  const recoveryFolderReady = Boolean(submission?.installDirectory && validInstallationFolder(submission.installDirectory, submission.target.transport === "ssh", false));
   const inventoryMessage =
     !submittedInventory || submittedInventory.loading
       ? "Refreshing machine inventory to check for a partially registered server."
@@ -159,7 +163,8 @@ function ServerCreateJourney({
       desiredName: desiredName || (sameGame ? current.desiredName : ""),
       instanceId: sameGame && current.instanceId ? current.instanceId : allocateInstanceId(desiredName || selected, registered),
       step: localReady || ssh ? "download" : "prepare",
-      ...(sameGame && current.operationId ? { operationId: current.operationId } : {}) });
+      ...(sameGame && current.operationId ? { operationId: current.operationId } : {}),
+      ...(sameGame && current.installDirectory !== undefined ? { installDirectory: current.installDirectory } : {}) });
     setDraft(next);
   }, [destination, selectedModule?.id, requestedModule, moduleId, desiredName, native, scenario, localReady, ssh, ready]);
 
@@ -168,8 +173,11 @@ function ServerCreateJourney({
     const previous = jobs.find((job) => job.id === draft.operationId);
     if (!previous || previous.serverId !== draft.instanceId || (!previous.install && previous.command !== "start") ||
       (ssh ? previous.target?.transport !== "ssh" || previous.target.nodeId !== nodeId : previous.target?.transport === "ssh")) return;
+    const jobFolder = previous.install?.installDirectory;
+    const draftFolder = draft.installDirectory;
+    const installDirectory = jobFolder && draftFolder && jobFolder !== draftFolder ? undefined : jobFolder ?? draftFolder;
     setSubmission({ target: ssh ? { transport: "ssh", nodeId } : { transport: "local" }, nodeName: node?.name,
-      serverId: draft.instanceId, moduleId: previous.install?.moduleId ?? draft.moduleId, runSetup: previous.install?.runSetup ?? true, bannerStyle: "default", displayName: draft.desiredName });
+      serverId: draft.instanceId, moduleId: previous.install?.moduleId ?? draft.moduleId, runSetup: previous.install?.runSetup ?? true, bannerStyle: "default", displayName: draft.desiredName, installDirectory });
     selectJob(previous.id);
   }, [draft?.operationId, jobs, submission, selectJob, ssh, nodeId]);
 
@@ -210,7 +218,9 @@ function ServerCreateJourney({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submittingRef.current || busy) return;
-    if (!native || !canSubmitOperation || !ready || !termsReady || !gameSetupReady) return;
+    if (!native || !canSubmitOperation || !ready || !termsReady || !gameSetupReady || !folderChoice.ready) return;
+    const installDirectory = setupValues.directory || folderChoice.effectiveDirectory;
+    if (!installDirectory || !validInstallationFolder(installDirectory, ssh, false)) return;
     if (!selectedModule) {
       setSubmissionError(
         "Choose an available game.",
@@ -260,9 +270,10 @@ function ServerCreateJourney({
       bannerStyle,
       displayName: desiredName.trim() || id,
       eulaAccepted: requiresMinecraftTerms && eulaAccepted,
+      installDirectory,
     };
     submittingRef.current = true;
-    setDraft(saveSetupDraft({ destination, moduleId: captured.moduleId, desiredName: captured.displayName ?? id, instanceId: id, step: "download" }));
+    setDraft(saveSetupDraft({ destination, moduleId: captured.moduleId, desiredName: captured.displayName ?? id, instanceId: id, step: "download", installDirectory }));
     setSubmission(captured);
     setSubmissionError(null);
     const target = captured.target;
@@ -288,19 +299,12 @@ function ServerCreateJourney({
             "create",
             id,
             id,
-            (jobId) =>
-              createSshServerStreaming(
-                jobId,
-                target.nodeId,
-                id,
-                captured.moduleId,
-                captured.runSetup,
-              ),
+            (jobId) => createSshServerStreaming(jobId, target.nodeId, id, captured.moduleId, captured.runSetup, installDirectory),
             target.transport === "ssh" ? { ...target, nodeName: captured.nodeName } : target,
-            { moduleId: captured.moduleId, runSetup: captured.runSetup },
+            { moduleId: captured.moduleId, runSetup: captured.runSetup, installDirectory },
           )
         : await startCreateJob(id, captured.moduleId, captured.runSetup, captured.displayName ?? id, captured.eulaAccepted,
-            captured.runSetup && Object.keys(setupValues).length ? setupValues : undefined);
+            captured.runSetup && Object.keys(setupValues).length ? setupValues : undefined, installDirectory);
     if (started) {
       trackCreatedServerName(started, captured.target, captured.serverId, captured.displayName ?? captured.serverId);
       trackCreatedServerBanner(
@@ -322,6 +326,7 @@ function ServerCreateJourney({
       !submission ||
       (submission.target.transport === "ssh" && !submittedNode) ||
       !partialServer ||
+      !recoveryFolderReady ||
       !termsReady ||
       !gameSetupReady ||
       submittingRef.current ||
@@ -345,10 +350,10 @@ function ServerCreateJourney({
       captured.serverId,
       captured.serverId,
       (jobId) =>
-        target.transport === "ssh" ? setupSshServerStreaming(jobId, target.nodeId, captured.serverId) : setupLocalServerStreaming(jobId, captured.serverId, requiresMinecraftTerms && eulaAccepted,
-          Object.keys(setupValues).length ? setupValues : undefined),
+        target.transport === "ssh" ? setupSshServerStreaming(jobId, target.nodeId, captured.serverId, captured.installDirectory) : setupLocalServerStreaming(jobId, captured.serverId, requiresMinecraftTerms && eulaAccepted,
+          Object.keys(setupValues).length ? { ...setupValues, ...(setupValues.directory ? { directory: captured.installDirectory } : {}) } : undefined, undefined, captured.installDirectory),
       target.transport === "ssh" ? { ...target, nodeName: captured.nodeName } : target,
-      { moduleId: captured.moduleId, runSetup: true },
+      { moduleId: captured.moduleId, runSetup: true, installDirectory: captured.installDirectory },
     );
     if (started) {
       trackCreatedServerName(started, captured.target, captured.serverId, captured.displayName ?? captured.serverId);
@@ -516,7 +521,9 @@ function ServerCreateJourney({
         </section>}
         {native && !ssh && runSetup && localReady && selectedModule && <WindowsTerrariaSetup moduleId={selectedModule.id} disabled={busy} />}
         {selectedModule && <GameSetupRequirements moduleId={selectedModule.id} enabled={native && !ssh && runSetup && Boolean(localReady)} disabled={busy}
-          onChange={setSetupValues} onReady={setRequirementsReady} />}
+          hideOptionalDirectory onChange={setSetupValues} onReady={setRequirementsReady} />}
+        {native && available && !gameChoiceLocked && <InstallationFolderSettings nodeId={ssh ? nodeId : null}
+          serverId={serverId} enabled disabled={busy} explicitDirectory={setupValues.directory} onChange={setFolderChoice} />}
         <details className="install-options">
           <summary>Advanced options</summary>
           {selectedModule && <p className="install-hint">Game module · {selectedModule.id}</p>}
@@ -539,7 +546,7 @@ function ServerCreateJourney({
             className="action-button"
             type="submit"
             disabled={
-              !native || !canSubmitOperation || !termsReady || !gameSetupReady || !ready || !selectedModule || !serverId.trim() || busy || Boolean(matchingActive)
+              !native || !canSubmitOperation || !termsReady || !gameSetupReady || !folderChoice.ready || !ready || !selectedModule || !serverId.trim() || busy || Boolean(matchingActive)
             }
           >
             {checking ? "Checking computer..." : busy ? "Creating..." : runSetup ? "Download & set up" : "Register only"}
@@ -554,15 +561,18 @@ function ServerCreateJourney({
           Start a new server
         </button>}
         {state.job && submission ? (
+          <>
+          {partialServer && !recoveryFolderReady && <p className="status-banner status-banner-error" role="alert">The original installation folder is unavailable. Open this server to check its folder before retrying.</p>}
           <ServerCreationProgress
             job={state.job}
             submission={submission}
             partialServer={partialServer}
-            canRetry={native && termsReady && gameSetupReady && (submission.target.transport === "local" || Boolean(submittedNode)) && !busy}
+            canRetry={native && termsReady && gameSetupReady && recoveryFolderReady && (submission.target.transport === "local" || Boolean(submittedNode)) && !busy}
             onRetry={retrySetup}
             scenarioName={scenario?.name}
             inventoryMessage={inventoryMessage}
           />
+          </>
         ) : null}
         {catalog.state === "loading" ? (
           <div className="status-banner">Loading available games…</div>

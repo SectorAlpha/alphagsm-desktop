@@ -201,12 +201,18 @@ pub fn list_local_game_modules_command() -> Result<Vec<LocalGameModule>, String>
 }
 
 #[tauri::command]
-pub fn create_local_server_command(
+pub async fn create_local_server_command(
+    app: tauri::AppHandle,
     server_id: String,
     module_id: String,
     run_setup: bool,
+    install_directory: Option<String>,
 ) -> Result<CreateLocalServerResult, String> {
-    create_local_server(&server_id, &module_id, run_setup)
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = if install_directory.is_none() { super::installation_folders::folder_for_target(&app, None)? } else { String::new() };
+        let directory = crate::alphagsm::installation_folders::installation_directory(&root, &server_id, install_directory.as_deref(), false)?;
+        create_local_server(&server_id, &module_id, run_setup, &directory)
+    }).await.map_err(|_| "The server creation task could not finish.".to_string())?
 }
 
 #[tauri::command]

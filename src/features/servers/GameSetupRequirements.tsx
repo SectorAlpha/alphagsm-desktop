@@ -7,9 +7,10 @@ interface Props {
   disabled: boolean;
   onChange: (values: GameSetupValues) => void;
   onReady: (ready: boolean) => void;
+  hideOptionalDirectory?: boolean;
 }
 
-export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, onReady }: Props) {
+export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, onReady, hideOptionalDirectory = false }: Props) {
   const [report, setReport] = useState<LocalGameRequirements | null>(null);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -27,7 +28,7 @@ export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, o
       onReady(!metadata.requiresManualSetup && !metadata.fields.some((field) => field.required));
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [moduleId, enabled, revision, onChange, onReady]);
+  }, [moduleId, enabled, revision, onChange, onReady, hideOptionalDirectory]);
 
   function update(key: string, value: string) {
     const next = { ...inputs, [key]: value };
@@ -60,6 +61,7 @@ export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, o
     <button type="button" className="action-button action-button-secondary" disabled={disabled} onClick={() => setRevision((value) => value + 1)}>Check game options again</button>
   </div>;
   if (!report) return <p className="install-hint" role="status">Checking this game's setup choices...</p>;
+  const fields = report.fields.filter((field) => !(hideOptionalDirectory && field.key === "directory" && !field.required));
   return <section className="page-stack" aria-label="Game setup requirements">
     {report.requiresManualSetup && <p className="status-banner status-banner-error" role="alert">Guided download is unavailable for this game's required setup inputs. Register it first, then review its supported configuration in Settings.</p>}
     {Boolean(report.declarations?.length) && <section className="detail-card page-stack" aria-label="Declared game requirements">
@@ -70,10 +72,10 @@ export function GameSetupRequirements({ moduleId, enabled, disabled, onChange, o
         {declaration.details.map((detail, index) => <p className="install-hint" key={index}>{detail}</p>)}
       </div>)}
     </section>}
-    {report.fields.length > 0 && <details className="install-options" open={report.fields.some((field) => field.required) || undefined}>
+    {fields.length > 0 && <details className="install-options" open={fields.some((field) => field.required) || undefined}>
       <summary>Game setup options</summary>
       <p className="install-hint">Leave these optional choices blank to use the game's defaults. Changes here are not saved when you leave this page.</p>
-      {report.fields.map((field) => <label className="form-field" key={field.key}>
+      {fields.map((field) => <label className="form-field" key={field.key}>
         <span>{field.label}</span>
         <input className="command-input" aria-label={field.label} disabled={disabled} type={field.valueType === "integer" ? "number" : "text"}
           min={field.valueType === "integer" ? 1 : undefined} max={field.valueType === "integer" ? 65535 : undefined}

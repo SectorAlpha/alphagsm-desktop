@@ -24,8 +24,12 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCES = REPO / "scripts/runtime-pack-sources.v1.json"
-HELPERS = ("runtime_catalog_smoke.py", "server_mod_state_helper.py",
+RUNTIME_HELPERS = ("runtime_catalog_smoke.py", "server_mod_state_helper.py",
            "server_module_commands_helper.py", "server_settings_helper.py", "server_connection_helper.py", "game_requirements_helper.py", "first_start_helper.py")
+# These helpers implement the desktop version's folder contract, independently
+# of the bundled CLI runtime version. Existing verified runtime packs stay usable.
+DESKTOP_HELPERS = ("installation_folder_guard.py", "installation_folder_helper.py")
+HELPERS = RUNTIME_HELPERS + DESKTOP_HELPERS
 CLI_SOURCE_PATHS = ("src", "docker", "scripts", "docs", "alphagsm", "alphagsm.conf-template",
                     "requirements-runtime.txt", "disabled_servers.conf", "enabled_byo_servers.conf",
                     "enabled_auth_servers.conf", "LICENSE", "CREDITS", "alphagsm-docker",

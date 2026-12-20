@@ -101,12 +101,13 @@ export async function createSshServerStreaming(
   serverId: string,
   moduleId: string,
   runSetup: boolean,
+  installDirectory?: string,
 ): Promise<string> {
-  return invokeSsh<string>("create_ssh_server_streaming", { jobId, nodeId, serverId, moduleId, runSetup });
+  return invokeSsh<string>("create_ssh_server_streaming", { jobId, nodeId, serverId, moduleId, runSetup, ...(installDirectory !== undefined ? { installDirectory } : {}) });
 }
 
-export async function setupSshServerStreaming(jobId: string, nodeId: string, serverId: string): Promise<string> {
-  return invokeSsh<string>("setup_ssh_server_streaming", { jobId, nodeId, serverId });
+export async function setupSshServerStreaming(jobId: string, nodeId: string, serverId: string, installDirectory?: string): Promise<string> {
+  return invokeSsh<string>("setup_ssh_server_streaming", { jobId, nodeId, serverId, ...(installDirectory !== undefined ? { installDirectory } : {}) });
 }
 
 export async function runSshServerCommand(

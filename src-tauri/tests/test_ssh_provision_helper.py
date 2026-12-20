@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 
 
 REPO = Path(__file__).resolve().parents[2]
 HELPER = REPO / "src-tauri/src/alphagsm/ssh_provision_helper.py"
+GUARD = REPO / "src-tauri/scripts/installation_folder_guard.py"
 RUNTIME = REPO / "src-tauri/resources/runtime/AlphaGSM"
 
 
@@ -64,8 +66,174 @@ if action == 'setup' or 'setup' in rest:
         self.env.pop("ALPHAGSM_CONFIG_LOCATION", None)
         self.env.pop("ALPHAGSM_USERCONFIG_LOCATION", None)
 
-    def argv(self, mode="catalog", sid="", module="", setup=False, data=None, binary="alphagsm"):
-        return [sys.executable, "-u", str(HELPER), mode, binary, data or ".alphagsm/conf", sid, module, "true" if setup else "false"]
+    def argv(self, mode="catalog", sid="", module="", setup=False, data=None, binary="alphagsm", install_directory=None):
+        args = [sys.executable, "-u", "-c", GUARD.read_text() + "\n" + HELPER.read_text(), mode, binary, data or ".alphagsm/conf", sid, module, "true" if setup else "false"]
+        if install_directory is not None:
+            args.append(install_directory)
+        return args
+
+    def enable_runtime_path_check(self, reject=False):
+        (self.src / "server/__init__.py").write_text("")
+        (self.src / "server/runtime.py").write_text(
+            "def validate_mount_path_identity(mounts):\n    "
+            + ("raise RuntimeError('private mapping')\n" if reject else "return mounts\n")
+        )
+        (self.src / "utils/state_io.py").write_text("from contextlib import contextmanager\n@contextmanager\ndef state_lock(path):\n    yield\n")
+        (self.src / "server/server.py").write_text('''import json, os
+from pathlib import Path
+from types import SimpleNamespace
+from utils.settings import settings
+DATAPATH = os.path.expanduser(settings.user.getsection('server').get('datapath', os.path.join(settings.user.getsection('core').get('alphagsm_path', '~/.alphagsm'), 'conf')))
+class ServerError(Exception): pass
+class Data(dict):
+    def __init__(self, path):
+        self.path = path
+        super().__init__(json.loads(path.read_text()))
+    def save(self):
+        if os.environ.get('SAVE_FAIL'): raise OSError('private save failure')
+        self.path.write_text(json.dumps(self))
+class Server:
+    def __init__(self, name):
+        self.data = Data(Path(DATAPATH) / (name + '.json'))
+        self.module = SimpleNamespace(configure=self.configure)
+    def configure(self, server, *args, **kwargs):
+        if os.environ.get('CONFIGURE_DIR'): server.data['dir'] = os.environ['CONFIGURE_DIR']
+        return (), {}
+    def setup(self, *args, **kwargs):
+        self.module.configure(self, *args, **kwargs)
+        Path(os.environ['CALLS'] + '.installed').write_text(self.data['dir'])
+''')
+        (self.src / "core/__init__.py").write_text('''import json, os
+from server.server import Server
+def main(binary, args):
+    with open(os.environ['CALLS'], 'a') as calls: calls.write(json.dumps(args) + '\\n')
+    Server(args[0]).setup(ask=False)
+    return int(os.environ.get('SETUP_EXIT', '0'))
+''')
+
+    def test_default_installation_folder_resolves_remote_home_without_cli_or_source(self):
+        self.env["HOME"] = str(self.home)
+        result = self.run_helper("installation-folder", binary="missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"folder": str(self.home / "AlphaGSM/servers")})
+        self.assertFalse(self.calls.exists())
+
+    def test_create_persists_exact_directory_between_separate_create_and_setup(self):
+        self.enable_runtime_path_check()
+        directory = self.home / "servers with 'quotes' $(literal)" / "new-01"
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(directory))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(line) for line in self.calls.read_text().splitlines()], [
+            ["new-01", "create", "tf2"], ["new-01", "setup", "--noask"]])
+        self.assertEqual(json.loads((self.data / "new-01.json").read_text())["dir"], str(directory))
+        self.assertEqual(Path(str(self.calls) + ".installed").read_text(), str(directory))
+
+    def test_guard_uses_saved_cli_virtual_environment_interpreter_without_resolving_its_symlink(self):
+        self.enable_runtime_path_check()
+        environment = self.home / "private-venv"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        python = environment / "bin/python"
+        site_packages = subprocess.check_output([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
+        Path(site_packages, "only_in_cli_environment.py").write_text("marker = True\n")
+        source = self.cli.read_text()
+        self.cli.write_text("#!" + str(python) + "\nimport only_in_cli_environment\n" + source.split("\n", 1)[1])
+        server = self.src / "server/server.py"
+        server.write_text("import only_in_cli_environment\n" + server.read_text())
+        direct = subprocess.run([str(self.cli), "new-01", "create", "tf2"], cwd=self.home, env=self.env, text=True, capture_output=True, timeout=5)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        (self.data / "new-01.json").unlink()
+        self.calls.unlink()
+        chosen = self.home / "chosen"
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(chosen))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(str(self.calls) + ".installed").read_text(), str(chosen))
+
+    def test_env_python_shim_bootstraps_only_once_when_its_executable_name_changes(self):
+        self.enable_runtime_path_check()
+        shim = self.bin / "python3"
+        shim.write_text("#!/bin/sh\nexec '" + sys.executable.replace("'", "'\\''") + "' \"$@\"\n")
+        shim.chmod(0o700)
+        chosen = self.home / "chosen-through-shim"
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(chosen))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(str(self.calls) + ".installed").read_text(), str(chosen))
+
+    def test_bootstrap_only_uses_isolation_when_the_saved_cli_declares_it(self):
+        self.enable_runtime_path_check()
+        shim = self.bin / "python3"
+        shim.write_text("#!/bin/sh\nprintf 'BEGIN\\n' >> \"$SHIM_FLAGS\"\nfor value in \"$@\"; do\n[ \"$value\" = '-c' ] && break\nprintf '%s\\n' \"$value\" >> \"$SHIM_FLAGS\"\ndone\nprintf 'END\\n' >> \"$SHIM_FLAGS\"\nexec '" + sys.executable.replace("'", "'\\''") + "' \"$@\"\n")
+        shim.chmod(0o700)
+        log = self.home / "shim-flags"
+        self.env["SHIM_FLAGS"] = str(log)
+        source = self.cli.read_text().split("\n", 1)[1]
+        for isolated, sid in [(False, "normal"), (True, "isolated")]:
+            with self.subTest(isolated=isolated):
+                self.cli.write_text(("#!/usr/bin/env -S python3 -I\n" if isolated else "#!/usr/bin/env python3\n") + source)
+                log.unlink(missing_ok=True)
+                result = self.run_helper("create", sid, "tf2", True, install_directory=str(self.home / sid))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                bootstrap_flags = log.read_text().split("END", 1)[0].splitlines()[1:]
+                self.assertEqual("-I" in bootstrap_flags, isolated)
+
+    def test_absolute_cli_shebang_isolation_is_honored_even_for_the_current_interpreter(self):
+        self.enable_runtime_path_check()
+        self.cli.write_text("#!" + sys.executable + " -I\n" + self.cli.read_text().split("\n", 1)[1])
+        source = self.src / "server/server.py"
+        source.write_text("import sys\nif not sys.flags.isolated: raise RuntimeError('isolation was lost')\n" + source.read_text())
+        result = self.run_helper("create", "isolated", "tf2", True, install_directory=str(self.home / "chosen-isolated"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_directory_persistence_failure_never_runs_setup(self):
+        self.enable_runtime_path_check()
+        self.env["SAVE_FAIL"] = "true"
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(self.home / "servers/new-01"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([json.loads(line)[1] for line in self.calls.read_text().splitlines()], ["create"])
+        self.assertFalse(Path(str(self.calls) + ".installed").exists())
+        self.assertNotIn("private", result.stderr)
+
+    def test_module_cannot_silently_change_requested_directory_before_install(self):
+        self.enable_runtime_path_check()
+        self.env["CONFIGURE_DIR"] = str(self.home / "different")
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(self.home / "servers/new-01"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(Path(str(self.calls) + ".installed").exists())
+
+    def test_invalid_nonempty_or_unmapped_directory_fails_before_create(self):
+        self.enable_runtime_path_check()
+        occupied = self.home / "occupied"
+        occupied.mkdir()
+        payload = occupied / "game.exe"
+        payload.write_text("preserve")
+        for directory in ["relative/path", str(self.home / "unsafe\nname"), str(occupied)]:
+            with self.subTest(directory=directory):
+                result = self.run_helper("create", "new-01", "tf2", True, install_directory=directory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.calls.exists())
+        self.enable_runtime_path_check(reject=True)
+        result = self.run_helper("create", "new-01", "tf2", True, install_directory=str(self.home / "unmapped"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.calls.exists())
+        self.assertNotIn("private mapping", result.stderr)
+        self.assertEqual(payload.read_text(), "preserve")
+
+    def test_setup_without_override_preserves_directory_and_relocation_is_refused(self):
+        self.enable_runtime_path_check()
+        self.data.mkdir(parents=True)
+        old = self.home / "installed"
+        old.mkdir()
+        (old / "game.exe").write_text("preserve")
+        definition = self.data / "existing.json"
+        definition.write_text(json.dumps({"module": "tf2", "dir": str(old)}))
+        result = self.run_helper("setup", "existing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.calls.read_text()), ["existing", "setup", "--noask"])
+        original = definition.read_bytes()
+        self.calls.unlink()
+        result = self.run_helper("setup", "existing", install_directory=str(self.home / "new-place"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(definition.read_bytes(), original)
 
     def run_helper(self, *args, **kwargs):
         return subprocess.run(self.argv(*args, **kwargs), cwd=self.home, env=self.env, text=True, capture_output=True, timeout=10)

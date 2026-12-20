@@ -66,6 +66,12 @@ beforeEach(() => inspectWindowsSupportMock.mockResolvedValue(windowsSupportNotRe
 vi.mock("../setup/gameRequirementsApi", () => ({ inspectLocalGameRequirements: inspectGameRequirementsMock }));
 beforeEach(() => inspectGameRequirementsMock.mockImplementation(async (moduleId: string) => ({ moduleId, requirementsKnown: false, fields: [], unsupportedInputs: [], requiresManualSetup: false, agreement: null, directoryRequiresPort: false })));
 beforeEach(() => inspectLocalSetupMock.mockImplementation(async (moduleId: string) => ({ moduleId, checks: [{ id: "host", state: "ready", message: "Ready" }] })));
+vi.mock("./installationFolders", async (original) => ({
+  ...await original<typeof import("./installationFolders")>(),
+  getInstallationFolder: vi.fn(async () => ({ folder: "/home/player/AlphaGSM/servers" })),
+  saveInstallationFolder: vi.fn(async (_node: string | null, folder: string) => ({ folder })),
+  chooseInstallationFolder: vi.fn(async () => null),
+}));
 const bridgeHandlers = vi.hoisted(() => new Map<string, (event: { payload: Record<string, unknown> }) => void>());
 vi.mock("../../platform/runtime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../nodes/useSshFleet", () => ({ useSshFleet: () => ({ nodes: [], inventoryByNode: {}, loading: false, error: null }) }));
@@ -73,8 +79,8 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, handler: 
 
 vi.mock("../local/api", () => ({
   JOB_LINE_EVENT: "job:line", JOB_FINISH_EVENT: "job:finish",
-  createLocalServerStreaming: async (jobId: string, serverId: string, moduleId: string, runSetup: boolean, eulaAccepted?: boolean, setupValues?: Record<string, unknown>) => {
-    const result = await (setupValues && Object.keys(setupValues).length ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues) : eulaAccepted ? createLocalServerMock(serverId, moduleId, runSetup, true) : createLocalServerMock(serverId, moduleId, runSetup));
+  createLocalServerStreaming: async (jobId: string, serverId: string, moduleId: string, runSetup: boolean, eulaAccepted?: boolean, setupValues?: Record<string, unknown>, installDirectory?: string) => {
+    const result = await (installDirectory !== undefined ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues, installDirectory) : setupValues && Object.keys(setupValues).length ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues) : eulaAccepted ? createLocalServerMock(serverId, moduleId, runSetup, true) : createLocalServerMock(serverId, moduleId, runSetup));
     bridgeHandlers.get("job:line")?.({ payload: { jobId, line: result.stdout, stream: "stdout" } });
     bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: result.exitCode } });
     return jobId;
@@ -119,6 +125,45 @@ describe("ServerCreatePage", () => {
     refreshMock.mockClear();
   });
 
+  it.each([true, false])("retries local failed new creates in the captured folder (override=%s)", async (override) => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", namespace: null, aliases: [], supported: true, disabledReason: null }]);
+    createLocalServerMock.mockImplementation(async () => {
+      Object.assign(environmentState, { servers: [{ id: "friday-night", path: "/test/conf/friday-night.json" }] });
+      return { stdout: "Folder configuration failed", exitCode: 1 };
+    });
+    const retrySetup = vi.spyOn(setupApi, "setupLocalServerStreaming").mockImplementation(async (jobId) => {
+      bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: 0 } });
+      return jobId;
+    });
+    try {
+      render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+      fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+      await screen.findByLabelText("Selected installation folder");
+      const expectedFolder = override ? "/chosen/local-friday" : "/home/player/AlphaGSM/servers/friday-night";
+      if (override) {
+        fireEvent.click(screen.getByRole("checkbox", { name: "Use a different folder for this server" }));
+        fireEvent.change(screen.getByLabelText("Server installation folder"), { target: { value: expectedFolder } });
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Retry setup" }));
+      await waitFor(() => expect(retrySetup).toHaveBeenCalledWith(expect.any(String), "friday-night", false, undefined, undefined, expectedFolder));
+      expect(createLocalServerMock).toHaveBeenCalledTimes(1);
+    } finally { retrySetup.mockRestore(); }
+  });
+
+  it("blocks invalid installation overrides even when the form is submitted directly", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", namespace: null, aliases: [], supported: true, disabledReason: null }]);
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Use a different folder for this server" }));
+    fireEvent.change(screen.getByLabelText("Server installation folder"), { target: { value: "relative-folder" } });
+    const install = screen.getByRole("button", { name: "Download & set up" });
+    expect(install).toBeDisabled();
+    fireEvent.submit(install.closest("form")!);
+    expect(createLocalServerMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Selected installation folder")).toHaveTextContent("relative-folder");
+  });
+
   it("offers Windows support during Terraria installation review without blocking the game download", async () => {
     listLocalGameModulesMock.mockResolvedValue([{id:"terraria.vanilla",displayName:"Terraria",namespace:"terraria",aliases:[],supported:true,disabledReason:null}]);
     inspectWindowsSupportMock.mockResolvedValue(windowsSupportMissing);
@@ -128,7 +173,7 @@ describe("ServerCreatePage", () => {
     await waitFor(()=>expect(screen.getByRole("button",{name:"Download & set up"})).toBeEnabled());
   });
 
-  it("sends module-declared port and folder choices to download without persisting them", async () => {
+  it("uses the generic installation folder without requiring a module-specific port", async () => {
     listLocalGameModulesMock.mockResolvedValue([{ id: "terraria.vanilla", displayName: "Terraria", namespace: "terraria", aliases: [], supported: true, disabledReason: null }]);
     inspectGameRequirementsMock.mockResolvedValue({ moduleId: "terraria.vanilla", requirementsKnown: false, requiresManualSetup: false, directoryRequiresPort: true, agreement: null, unsupportedInputs: ["url"], fields: [
       { key: "port", label: "Game port", description: "Game listener", valueType: "integer", required: false },
@@ -136,13 +181,30 @@ describe("ServerCreatePage", () => {
     ] });
     createLocalServerMock.mockResolvedValue({ success: true, exitCode: 0, stdout: "Installed", stderr: "" });
     render(<MemoryRouter initialEntries={["/servers/create?module=terraria.vanilla"]}><ServerCreatePage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText("Game port"), { target: { value: "7788" } });
-    fireEvent.change(screen.getByLabelText("Installation folder"), { target: { value: "/tmp/private-game-folder" } });
+    await screen.findByLabelText("Game port");
+    expect(screen.queryByRole("textbox", { name: "Installation folder" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Use a different folder for this server" }));
+    fireEvent.change(screen.getByLabelText("Server installation folder"), { target: { value: "/tmp/private-game-folder" } });
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday Terraria" } });
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-terraria", "terraria.vanilla", true, false, { port: 7788, directory: "/tmp/private-game-folder" }));
-    expect(JSON.stringify(window.localStorage)).not.toContain("/tmp/private-game-folder");
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-terraria", "terraria.vanilla", true, false, undefined, "/tmp/private-game-folder"));
+    expect(JSON.parse(localStorage.getItem("alphagsm.guidedSetupDrafts")!).drafts.local.installDirectory).toBe("/tmp/private-game-folder");
     expect(JSON.stringify(window.localStorage)).not.toContain('"port":7788');
+  });
+
+  it("uses a required game-specific folder before the generic folder choice", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", namespace: null, aliases: [], supported: true, disabledReason: null }]);
+    inspectGameRequirementsMock.mockResolvedValue({ moduleId: "tf2", requirementsKnown: true, requiresManualSetup: false, directoryRequiresPort: false, agreement: null, unsupportedInputs: [], fields: [
+      { key: "directory", label: "Required game folder", description: "Required by this game", valueType: "string", required: true },
+    ] });
+    createLocalServerMock.mockResolvedValue({ stdout: "Installed", exitCode: 0 });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Required game folder"), { target: { value: "/game/required-folder" } });
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
+    await waitFor(() => expect(screen.getByLabelText("Selected installation folder")).toHaveTextContent("/game/required-folder"));
+    expect(screen.queryByRole("checkbox", { name: /Use a different folder/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "tf2", true, false, { directory: "/game/required-folder" }, "/game/required-folder"));
   });
 
   it("loads modules and creates a server with setup enabled", async () => {
@@ -203,7 +265,7 @@ describe("ServerCreatePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
 
     await waitFor(() => {
-      expect(createLocalServerMock).toHaveBeenCalledWith("tf2-main", "tf2", true);
+      expect(createLocalServerMock).toHaveBeenCalledWith("tf2-main", "tf2", true, false, undefined, "/home/player/AlphaGSM/servers/tf2-main");
     });
 
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
@@ -291,9 +353,9 @@ describe("ServerCreatePage", () => {
     fireEvent.submit(download.closest("form")!);
     expect(createLocalServerMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Advanced options"));
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Register only/ }));
     fireEvent.click(screen.getByRole("button", { name: "Register only" }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("tf2", "tf2", false));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("tf2", "tf2", false, false, undefined, "/home/player/AlphaGSM/servers/tf2"));
   });
 
   it("blocks local create and catalog access in an unsupported environment", () => {
@@ -343,6 +405,7 @@ describe("guided setup choices", () => {
       <Link to="/servers/create?target=ssh&nodeId=deleted&module=tf2">Change computer</Link><ServerCreatePage />
     </MemoryRouter>);
     await screen.findByRole("heading", { name: "Team Fortress 2" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Download & set up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Checking computer..." })).toBeDisabled());
     fireEvent.click(screen.getByRole("link", { name: "Change computer" }));
@@ -360,7 +423,7 @@ describe("guided setup choices", () => {
     expect(screen.getByRole("button", { name: "Download & set up" })).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", moduleId, true, true));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", moduleId, true, true, undefined, "/home/player/AlphaGSM/servers/friday-night"));
     expect(localStorage.getItem("alphagsm.guidedSetupDrafts")).not.toContain("eula");
   });
   it("clears consent when choosing another canonical game and when returning to the first one", async () => {
@@ -388,7 +451,7 @@ describe("guided setup choices", () => {
     fireEvent.click(consent);
     await waitFor(() => expect(screen.getByRole("button", { name: "Download & set up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "minecraft.vanilla", true, true));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "minecraft.vanilla", true, true, undefined, "/home/player/AlphaGSM/servers/friday-night"));
   });
   it("requires fresh consent after a failed custom Minecraft download before retrying", async () => {
     localStorage.clear();
@@ -444,7 +507,7 @@ describe("guided setup choices", () => {
       fireEvent.click(screen.getByRole("checkbox", { name: "I have read and accept the Minecraft EULA." }));
       await waitFor(() => expect(retry).toBeEnabled());
       fireEvent.click(retry);
-      await waitFor(() => expect(retrySetup).toHaveBeenCalledWith(expect.any(String), "friday-night", true, { port: 25570 }));
+      await waitFor(() => expect(retrySetup).toHaveBeenCalledWith(expect.any(String), "friday-night", true, { port: 25570 }, undefined, "/home/player/AlphaGSM/servers/friday-night"));
       fireEvent.click(await screen.findByRole("button", { name: "Start a new server" }));
       await waitFor(() => expect(screen.getByRole("button", { name: /Other game/ })).toBeEnabled());
       expect(screen.getByLabelText("Server name")).toHaveValue("");
@@ -484,7 +547,7 @@ describe("guided setup choices", () => {
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Friday night" } });
     fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
     fireEvent.click(screen.getByRole("button", { name: /Download & set up|Checking computer/ }));
-    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "machine.tf2", true));
+    await waitFor(() => expect(createLocalServerMock).toHaveBeenCalledWith("friday-night", "machine.tf2", true, false, undefined, "/home/player/AlphaGSM/servers/friday-night"));
     expect(createLocalServerMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -8,6 +8,7 @@ export type SetupDraft = {
   instanceId: string;
   step: GuidedSetupStep;
   operationId?: string;
+  installDirectory?: string;
 };
 const key = "alphagsm.guidedSetupDrafts";
 type Store = { version: 1; lastDestination: string; drafts: Record<string, SetupDraft> };
@@ -25,7 +26,8 @@ function valid(draft: unknown): draft is SetupDraft {
     && typeof d.moduleId === "string" && typeof d.desiredName === "string"
     && typeof d.instanceId === "string" && /^[A-Za-z0-9._-]*$/.test(d.instanceId)
     && ["choose", "prepare", "download", "join"].includes(d.step)
-    && (d.operationId === undefined || typeof d.operationId === "string");
+    && (d.operationId === undefined || typeof d.operationId === "string")
+    && (d.installDirectory === undefined || typeof d.installDirectory === "string");
 }
 export function readSetupDraft(destination?: string, moduleId?: string | null): SetupDraft | null {
   const store = readStore();
@@ -36,7 +38,8 @@ export function saveSetupDraft(draft: Omit<SetupDraft, "version"> | SetupDraft):
   // Whitelist nonsecret fields even when a caller passes a larger object.
   const saved: SetupDraft = { version: 1, destination: draft.destination, moduleId: draft.moduleId,
     desiredName: draft.desiredName, instanceId: draft.instanceId, step: draft.step,
-    ...(draft.operationId ? { operationId: draft.operationId } : {}) };
+    ...(draft.operationId ? { operationId: draft.operationId } : {}),
+    ...(draft.installDirectory !== undefined ? { installDirectory: draft.installDirectory } : {}) };
   if (!valid(saved)) return saved;
   const store = readStore();
   try { localStorage.setItem(key, JSON.stringify({ version: 1, lastDestination: saved.destination,
