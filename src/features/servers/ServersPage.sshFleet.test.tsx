@@ -9,8 +9,9 @@ import { ServersPage } from "./ServersPage";
 import { persistServerBannerOverrides, SERVER_BANNER_OVERRIDE_STORAGE_KEY } from "./serverVisuals";
 
 const mocks = vi.hoisted(() => ({
-  local: vi.fn(), remoteAccess: vi.fn(), nodes: vi.fn(), servers: vi.fn(), remoteServers: vi.fn(), refresh: vi.fn(), desktop: vi.fn(),
+  telemetry: vi.fn(), local: vi.fn(), remoteAccess: vi.fn(), nodes: vi.fn(), servers: vi.fn(), remoteServers: vi.fn(), refresh: vi.fn(), desktop: vi.fn(),
 }));
+vi.mock("./serverTelemetry", () => ({ inspectServerTelemetry: mocks.telemetry }));
 vi.mock("../local/useLocalEnvironment", () => ({ useLocalEnvironment: mocks.local }));
 vi.mock("../../platform/useRemoteAccessState", () => ({ useRemoteAccessState: mocks.remoteAccess }));
 vi.mock("../nodes/sshNodes", () => ({ listSshNodes: mocks.nodes, listSshNodeServers: mocks.servers }));
@@ -34,8 +35,10 @@ function sshCards() { return screen.getAllByRole("heading", { name: "tf2-main" }
 
 describe("SSH fleet on ServersPage", () => {
   beforeEach(() => {
+
     window.localStorage.clear();
     Object.values(mocks).forEach((mock) => mock.mockReset());
+    mocks.telemetry.mockResolvedValue({ state: "unavailable", playerCount: null, maxPlayers: null, map: null, checkedAt: 123, error: "Could not check server" });
     mocks.desktop.mockReturnValue(true);
     mocks.local.mockReturnValue(missingInstall());
     mocks.refresh.mockResolvedValue(undefined);
@@ -81,7 +84,7 @@ describe("SSH fleet on ServersPage", () => {
     expect(screen.getByRole("link", { name: "Download a game server" })).toHaveAttribute("href", "/games");
     await screen.findByText("4 of 4 servers");
     expect(screen.getAllByRole("link", { name: /open server/i }).map((link) => link.getAttribute("href"))).toEqual([
-      "/servers/tf2-main?source=local", "/servers/tf2-main?source=controller", "/nodes/ssh/west%2Fone/servers/tf2-main", "/nodes/ssh/east%20two/servers/tf2-main",
+      "/servers/tf2-main?source=controller", "/servers/tf2-main?source=local", "/nodes/ssh/west%2Fone/servers/tf2-main", "/nodes/ssh/east%20two/servers/tf2-main",
     ]);
     const localCard = screen.getByRole("link", { name: "Open server tf2-main on This machine" }).closest("article")!;
     const controllerCard = screen.getByRole("link", { name: "Open server Friday night on Remote controller" }).closest("article")!;
@@ -106,7 +109,7 @@ describe("SSH fleet on ServersPage", () => {
     ]);
     expect(screen.getByText("2 of 2 servers")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Machine" })).toHaveValue("all");
-    expect(screen.getAllByText("Status unknown")).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByText("Unavailable", { selector: ".library-status" })).toHaveLength(2));
     expect(mocks.remoteServers).not.toHaveBeenCalled();
   });
 
@@ -249,4 +252,20 @@ describe("SSH fleet on ServersPage", () => {
       expect(screen.getByRole("link", { name: "Download a game server" })).toHaveAttribute("href", "/games?scenario=ssh-fleet&target=ssh&nodeId=ssh-west");
     }
   });
+
+ it("groups online servers first and displays zero players and the current map", async () => {
+    mocks.telemetry.mockImplementation(async ({ source }: { source: { nodeId: string } }) => ({
+      state: source.nodeId === "east two" ? "online" : "offline", playerCount: source.nodeId === "east two" ? 0 : null,
+      maxPlayers: source.nodeId === "east two" ? 8 : null, map: source.nodeId === "east two" ? "c1m1_hotel" : null,
+      checkedAt: 1234, error: null,
+    }));
+    renderPage();
+    const online = await screen.findByRole("region", { name: "Online servers" });
+    await waitFor(() => expect(within(online).getByText("0 / 8 players")).toBeInTheDocument());
+    expect(within(online).getByText("c1m1_hotel")).toBeInTheDocument();
+    const offline = screen.getByRole("region", { name: "Offline servers" });
+    expect(online.compareDocumentPosition(offline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(online).getByRole("link", { name: /open server/i })).toHaveAttribute("href", "/nodes/ssh/east%20two/servers/tf2-main");
+  });
+
 });

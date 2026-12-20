@@ -286,6 +286,117 @@ describe("SshServerActions", () => {
     expect(screen.queryByRole("button", { name: "Connect console" })).not.toBeInTheDocument();
   });
 
+  it("captures output and exit emitted before the connection response", async () => {
+    connectSshServerConsoleMock.mockImplementation(async () => {
+      consoleListeners.output?.({ payload: { sessionId: "early", chunk: "ready before launch\n" } });
+      consoleListeners.exit?.({ payload: { sessionId: "early", exitCode: 17 } });
+      return { launched: true, terminal: "ssh", commandPreview: "ssh connect", sessionId: "early" };
+    });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    expect(await screen.findByLabelText("Console output")).toHaveTextContent("ready before launch");
+    expect(await screen.findByText("Disconnected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Console line")).toBeDisabled();
+  });
+
+  it("retains the line until Enter submission is delivered to SSH stdin", async () => {
+    let deliver: (() => void) | undefined;
+    connectSshServerConsoleMock.mockResolvedValue({ launched: true, terminal: "ssh", sessionId: "sess-1" });
+    sendSshServerConsoleInputMock.mockImplementation(() => new Promise<void>((resolve) => { deliver = resolve; }));
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    const input = await screen.findByLabelText("Console line");
+    await userEvent.type(input, "say hello{Enter}");
+    expect(sendSshServerConsoleInputMock).toHaveBeenCalledWith("sess-1", "say hello");
+    expect(input).toHaveValue("say hello");
+    expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await act(async () => deliver?.());
+    expect(input).toHaveValue("");
+    expect(screen.getByText(/Command sent.*Check the console for a response/i)).toBeInTheDocument();
+  });
+
+  it("retains failed input and provides a retryable delivery error", async () => {
+    connectSshServerConsoleMock.mockResolvedValue({ launched: true, terminal: "ssh", sessionId: "sess-1" });
+    sendSshServerConsoleInputMock.mockRejectedValue(new Error("SSH console write failed: broken pipe."));
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    const input = await screen.findByLabelText("Console line");
+    await userEvent.type(input, "say retained{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("broken pipe");
+    expect(input).toHaveValue("say retained");
+    expect(screen.getByRole("button", { name: "Send line" })).toBeEnabled();
+  });
+
+  it("does not launch if exit listener registration fails and releases the output listener", async () => {
+    const release = vi.fn();
+    listenMock.mockImplementation(async (name: string) => {
+      if (name === "alphagsm-console-output") return release;
+      if (name === "alphagsm-console-exit") throw new Error("Console event listener unavailable.");
+      return () => undefined;
+    });
+    connectSshServerConsoleMock.mockResolvedValue({ launched: true, terminal: "ssh", sessionId: "sess-1" });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Console event listener unavailable.");
+    expect(connectSshServerConsoleMock).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a listener whose registration finishes after navigation", async () => {
+    let register: ((release: () => void) => void) | undefined;
+    const release = vi.fn();
+    listenMock.mockImplementation((name: string) => name === "alphagsm-console-output"
+      ? new Promise<() => void>((resolve) => { register = resolve; })
+      : Promise.resolve(() => undefined));
+    const view = renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    view.unmount();
+    await act(async () => register?.(release));
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(connectSshServerConsoleMock).not.toHaveBeenCalled();
+  });
+
+  it("closes a launch response arriving after navigation and releases both listeners", async () => {
+    let finish: ((launch: unknown) => void) | undefined;
+    const release = vi.fn();
+    listenMock.mockImplementation(async () => release);
+    connectSshServerConsoleMock.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const view = renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    view.unmount();
+    await act(async () => finish?.({ launched: true, terminal: "ssh", sessionId: "late" }));
+    expect(closeSshServerConsoleMock).toHaveBeenCalledWith("late");
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it("disconnects the console without running a stop command and retains its output", async () => {
+    connectSshServerConsoleMock.mockResolvedValue({ launched: true, terminal: "ssh", sessionId: "sess-1" });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    act(() => consoleListeners.output?.({ payload: { sessionId: "sess-1", chunk: "last output" } }));
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect console" }));
+    expect(closeSshServerConsoleMock).toHaveBeenCalledWith("sess-1");
+    expect(await screen.findByText("Disconnected")).toBeInTheDocument();
+    expect(screen.getByLabelText("Console output")).toHaveTextContent("last output");
+    expect(runSshServerCommandMock).not.toHaveBeenCalled();
+  });
+
+  it("does not surface an old disconnect failure in a replacement connection", async () => {
+    let failClose: ((error: Error) => void) | undefined;
+    connectSshServerConsoleMock
+      .mockResolvedValueOnce({ launched: true, terminal: "ssh", sessionId: "sess-1" })
+      .mockResolvedValueOnce({ launched: true, terminal: "ssh", sessionId: "sess-2" });
+    closeSshServerConsoleMock.mockImplementationOnce(() => new Promise((_, reject) => { failClose = reject; }));
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect console" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    await act(async () => failClose?.(new Error("Old disconnect failed.")));
+    expect(screen.queryByText("Old disconnect failed.")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Console line"), "say second{Enter}");
+    expect(sendSshServerConsoleInputMock).toHaveBeenCalledWith("sess-2", "say second");
+  });
+
   it("summarizes nonzero command failures and clears the old result during the next command", async () => {
     let finishStatus: ((result: unknown) => void) | undefined;
     runSshServerCommandMock.mockResolvedValueOnce({ command: "start", commandPreview: "ssh alphagsm cs2 start", success: false, exitCode: 17, stdout: "old output", stderr: "docker unavailable" })
@@ -299,20 +410,22 @@ describe("SshServerActions", () => {
     expect(screen.queryByLabelText("SSH command stdout")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await act(async () => finishStatus?.({ command: "status", commandPreview: "ssh alphagsm cs2 status", success: true, exitCode: 0, stdout: "running", stderr: "" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Status completed.");
+    expect(await screen.findByText("Status completed.")).toBeInTheDocument();
     expect(screen.getByLabelText("SSH command stdout")).toHaveTextContent("running");
   });
 
   it("shows pending console connection and guards repeated clicks before launch completes", async () => {
     let finishConnection: ((result: unknown) => void) | undefined;
+    let connectButton: HTMLElement;
     connectSshServerConsoleMock.mockImplementation(() => new Promise((resolve) => {
       finishConnection = resolve;
       if (connectSshServerConsoleMock.mock.calls.length === 1) {
-        fireEvent.click(screen.getByRole("button", { name: "Connect console" }));
+        fireEvent.click(connectButton);
       }
     }));
     renderActions();
-    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    connectButton = screen.getByRole("button", { name: "Connect console" });
+    await userEvent.click(connectButton);
     expect(connectSshServerConsoleMock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Connecting console…" })).toBeDisabled();
     await act(async () => finishConnection?.({ launched: true, terminal: "ssh", commandPreview: "ssh alphagsm cs2 connect", sessionId: "sess-1" }));

@@ -350,10 +350,18 @@ struct SshConsoleStore {
 }
 
 struct SshConsoleHandle {
-    input: std::sync::mpsc::Sender<Vec<u8>>,
+    input: std::sync::mpsc::Sender<ConsoleInput>,
     pid: u32,
     reaped: Arc<AtomicBool>,
     finished: Arc<(Mutex<bool>, Condvar)>,
+}
+
+const CONSOLE_INPUT_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct ConsoleInput {
+    payload: Vec<u8>,
+    completion: std::sync::mpsc::Sender<Result<(), String>>,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Default for SshConsoleSession {
@@ -438,22 +446,39 @@ impl SshConsoleSession {
         let mut payload = line.into_bytes();
         payload.push(b'\n');
         // Drop the session lock before the writer thread reaches write_all.
-        let input = {
+        let (input, pid, reaped) = {
             let sessions = self
                 .inner
                 .sessions
                 .lock()
                 .map_err(|_| "Console session store is poisoned.".to_string())?;
-            sessions
+            let handle = sessions
                 .get(session_id)
-                .ok_or_else(|| format!("Console session not found: {session_id}"))?
-                .input
-                .clone()
+                .ok_or_else(|| format!("Console session not found: {session_id}"))?;
+            (handle.input.clone(), handle.pid, Arc::clone(&handle.reaped))
         };
+        let (completion, delivered) = std::sync::mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
         input
-            .send(payload)
+            .send(ConsoleInput { payload, completion, cancelled: Arc::clone(&cancelled) })
             .map_err(|_| format!("Console session not found: {session_id}"))?;
-        Ok(())
+        // Queue acceptance does not prove the pipe write succeeded. This runs on
+        // a blocking task at the command boundary; close can still acquire the store.
+        match delivered.recv_timeout(CONSOLE_INPUT_TIMEOUT) {
+            Ok(result) => result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                cancelled.store(true, Ordering::Release);
+                // Closing the local SSH group also releases a writer blocked in
+                // write_all. A timed-out write may already have delivered bytes.
+                if should_signal_process(pid, reaped.load(Ordering::Acquire)) {
+                    kill_process_group(pid);
+                }
+                Err("SSH console input delivery timed out; the console was disconnected and delivery is not confirmed.".to_string())
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err("SSH console input writer disconnected before delivery was confirmed.".to_string())
+            }
+        }
     }
 
     pub fn close<F>(&self, emit: F, session_id: &str) -> Result<(), String>
@@ -621,13 +646,18 @@ impl SshConsoleSession {
     }
 }
 
-fn spawn_console_writer(mut stdin: ChildStdin, input: std::sync::mpsc::Receiver<Vec<u8>>) {
+fn spawn_console_writer(mut stdin: ChildStdin, input: std::sync::mpsc::Receiver<ConsoleInput>) {
     std::thread::spawn(move || {
-        while let Ok(payload) = input.recv() {
-            if stdin.write_all(&payload).is_err() {
-                break;
+        while let Ok(request) = input.recv() {
+            if request.cancelled.load(Ordering::Acquire) {
+                continue;
             }
-            if stdin.flush().is_err() {
+            let result = stdin.write_all(&request.payload)
+                .and_then(|_| stdin.flush())
+                .map_err(|error| format!("SSH console stdin write failed: {error}"));
+            let failed = result.is_err();
+            let _ = request.completion.send(result);
+            if failed {
                 break;
             }
         }
@@ -2330,6 +2360,55 @@ mod tests {
         assert!(!should_signal_process(1, false));
         assert!(!should_signal_process(2, true));
         assert!(should_signal_process(2, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn console_input_times_out_when_ssh_stops_reading_stdin() {
+        let root = temp_dir("ssh-console-blocked-input");
+        let program = write_fake_ssh(&root, "#!/bin/sh\nprintf 'not reading\\n'\nsleep 30\n");
+        let sessions = SshConsoleSession::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let launch = sessions.start(move |event, _| {
+            if event == CONSOLE_OUTPUT_EVENT { let _ = tx.send(()); }
+        }, &program, &sample_target(), &root.join("known_hosts"), "cs2").unwrap();
+        let _cleanup = SessionCleanup { sessions: &sessions, session_id: launch.session_id.clone() };
+        rx.recv_timeout(Duration::from_secs(2)).expect("fake ssh did not start");
+        let started = Instant::now();
+        let mut failure = None;
+        for _ in 0..16_384 {
+            if let Err(error) = sessions.send_input(&launch.session_id, &"x".repeat(200)) {
+                failure = Some(error);
+                break;
+            }
+        }
+        assert!(failure.is_some(), "console writes had no bounded delivery acknowledgment");
+        assert!(failure.unwrap().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        drop(_cleanup);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn console_input_reports_actual_broken_pipe_instead_of_queue_acceptance() {
+        let root = temp_dir("ssh-console-broken-input");
+        let program = write_fake_ssh(&root, "#!/bin/sh\nexec 0<&-\nprintf 'stdin closed\\n'\nsleep 30\n");
+        let sessions = SshConsoleSession::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let launch = sessions.start(move |event, _| {
+            if event == CONSOLE_OUTPUT_EVENT { let _ = tx.send(()); }
+        }, &program, &sample_target(), &root.join("known_hosts"), "cs2").unwrap();
+        let _cleanup = SessionCleanup { sessions: &sessions, session_id: launch.session_id.clone() };
+        rx.recv_timeout(Duration::from_secs(2)).expect("fake ssh did not close stdin");
+        let result = sessions.send_input(&launch.session_id, "say secret");
+        assert!(result.is_err(), "queue acceptance hid the failed stdin write");
+        let error = result.unwrap_err();
+        assert!(error.contains("write"), "{error}");
+        assert!(!error.contains("say secret"));
+        assert!(!error.contains('\n'));
+        drop(_cleanup);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

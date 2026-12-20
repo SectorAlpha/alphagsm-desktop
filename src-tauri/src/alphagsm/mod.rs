@@ -16,6 +16,7 @@ pub mod schedules;
 pub mod server_details;
 pub mod server_files;
 pub mod server_index;
+pub mod server_telemetry;
 pub mod settings;
 pub mod setup_checks;
 pub mod ssh_nodes;

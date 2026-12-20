@@ -1,3 +1,4 @@
+import { ServerTelemetryPanel } from "./ServerTelemetryPanel";
 import { RegisteredServerDownload } from "../jobs/ActivityRecovery";
 import { GameArtworkCredit, GameLogoCredit } from "./GameArtworkCredit";
 import { useGameArtwork } from "./gamePictures";
@@ -2559,6 +2560,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           </Link>
         </div>
       </div>
+
+      {!isRemoteDetail && !screenshotScenario && localServer && <ServerTelemetryPanel target={{ id: serverId, source: { transport: "local" } }} />}
 
       {status === "loading" && !isRemoteDetail ? (
         <div className="status-banner">Loading local server details...</div>

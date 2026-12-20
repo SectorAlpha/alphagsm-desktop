@@ -1,3 +1,4 @@
+import { useServerTelemetry } from "./useServerTelemetry";
 import { MinecraftNotice } from "./MinecraftNotice";
 import { Download, Link2, Server } from "lucide-react";
 import { startTransition, useEffect, useState } from "react";
@@ -140,9 +141,12 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server) =>
     instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
       ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null));
-  const controllerInstances = controllerServers.map((server) =>
-    instance(server.id, server.name, { transport: "controller" }, "Remote controller", server.status,
-      [server.location, server.map], isRemoteScenario ? screenshotScenario?.serverDetails[server.id]?.module : null));
+  const controllerInstances = controllerServers.map((server) => ({
+    ...instance(server.id, server.name, { transport: "controller" }, "Remote controller",
+      remoteLoadState === "error" ? "Unavailable" : server.status === "running" ? "Online" : server.status === "stopped" ? "Offline" : "Unavailable",
+      [server.location, server.map], isRemoteScenario ? screenshotScenario?.serverDetails[server.id]?.module : null),
+    playerCount: server.playerCount, map: server.map,
+  }));
   const sshInstances = sshFleet.nodes.flatMap((node) =>
     (sshFleet.inventoryByNode[node.id]?.servers ?? []).map(({ serverId, moduleId }) =>
       instance(serverId, serverId, { transport: "ssh", nodeId: node.id }, node.name, "Status unknown", ["ssh", node.host], moduleId ?? null)));
@@ -150,7 +154,22 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
     ? [...controllerInstances, ...localInstances, ...sshInstances]
     : [...localInstances, ...controllerInstances, ...sshInstances];
   const query = searchQuery.trim().toLocaleLowerCase();
-  const visible = instances.filter((entry) => (machine === "all" || entry.machineKey === machine) && entry.search.includes(query));
+  const visibleInventory = instances.filter((entry) => (machine === "all" || entry.machineKey === machine) && entry.search.includes(query));
+  const telemetry = useServerTelemetry(visibleInventory.flatMap((entry) => entry.source.transport === "controller"
+    ? [] : [{ id: entry.id, source: entry.source }]), !screenshotScenario);
+  const visible = visibleInventory.map((entry): LibraryInstance => {
+    if (entry.source.transport === "controller" || screenshotScenario) return entry;
+    const current = telemetry.byId[serverIdentity(entry.source, entry.id)];
+    return { ...entry, status: !current || current.state === "checking" ? "Checking status…"
+      : current.state === "online" ? "Online" : current.state === "offline" ? "Offline" : "Unavailable",
+      runtimeRunning: current?.runtimeRunning, playerCount: current?.playerCount, maxPlayers: current?.maxPlayers, map: current?.map,
+      statusError: current?.error, checkedAt: current?.checkedAt };
+  });
+  const groups = [
+    { label: "Online", entries: visible.filter((entry) => entry.status === "Online") },
+    { label: "Offline", entries: visible.filter((entry) => entry.status === "Offline") },
+    { label: "Unavailable or checking", entries: visible.filter((entry) => entry.status !== "Online" && entry.status !== "Offline") },
+  ];
   const loading = status === "loading" || remoteLoadState === "loading" || sshFleet.loading
     || (controllerConfigured && !sessionReady) || (liveRemoteEnabled && remoteLoadState === "idle")
     || Object.values(sshFleet.inventoryByNode).some((entry) => entry.loading);
@@ -226,8 +245,16 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
     return () => { active = false; };
   }, [liveRemoteEnabled, scenarioRemoteServers, remoteRefresh]);
 
+  useEffect(() => {
+    if (!liveRemoteEnabled) return;
+    const refreshVisible = () => { if (!document.hidden) setRemoteRefresh((value) => value + 1); };
+    const timer = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshVisible); };
+  }, [liveRemoteEnabled]);
+
   function refreshFleet() {
-    void Promise.allSettled([refresh(), sshFleet.refresh()]);
+    void Promise.allSettled([refresh(), sshFleet.refresh(), telemetry.refresh()]);
     if (liveRemoteEnabled) setRemoteRefresh((current) => current + 1);
   }
 
@@ -282,9 +309,15 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         </>}
 
         {visible.length > 0 ? (
-          <div className={`library-grid${view === "list" ? " library-grid-list" : ""}`}>
-            {visible.map((entry) => <LibraryServerCard key={serverIdentity(entry.source, entry.id)} instance={entry}
-              overrides={bannerOverrides} onNotice={showNotice} />)}
+          <div className="library-status-groups">
+            {groups.filter((group) => group.entries.length > 0).map((group) => <section key={group.label}
+              className="library-status-group" aria-label={`${group.label} servers`}>
+              <h3 className="library-group-heading">{group.label} <span>{group.entries.length}</span></h3>
+              <div className={`library-grid${view === "list" ? " library-grid-list" : ""}`}>
+                {group.entries.map((entry) => <LibraryServerCard key={serverIdentity(entry.source, entry.id)} instance={entry}
+                  overrides={bannerOverrides} onNotice={showNotice} />)}
+              </div>
+            </section>)}
           </div>
         ) : instances.length > 0 ? (
           <div className="library-empty">

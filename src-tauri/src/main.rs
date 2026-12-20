@@ -50,6 +50,7 @@ fn main() {
             commands::config::write_local_config,
             commands::server::read_local_server_details,
             commands::server::inspect_local_server_connection,
+            commands::server_telemetry::inspect_server_telemetry,
             commands::server::read_local_server_files,
             commands::server::read_local_server_file_content,
             commands::server::create_local_server_directory,

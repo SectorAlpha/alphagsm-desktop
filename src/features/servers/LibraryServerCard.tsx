@@ -19,6 +19,12 @@ export type LibraryInstance = {
   machine: string;
   machineKey: string;
   status: string;
+  runtimeRunning?: boolean;
+  playerCount?: number | null;
+  maxPlayers?: number | null;
+  map?: string | null;
+  checkedAt?: number;
+  statusError?: string | null;
   moduleId: string | null;
   game: string | null;
   search: string;
@@ -74,7 +80,10 @@ export function LibraryServerCard({ instance, overrides, onNotice }: {
         <span className="library-card-machine">{instance.machine}</span>
         <h3 className="library-card-title">{name}</h3>
         <div className="library-card-meta">{instance.game && <span>{instance.game}</span>}
-          <span className={`library-status library-status-${instance.status.toLowerCase().replace(/ /g, "-")}`}>{instance.status}</span>
+          <span title={instance.statusError ?? (instance.checkedAt ? `Checked ${new Date(instance.checkedAt).toLocaleTimeString()}` : undefined)} className={`library-status library-status-${instance.status.toLowerCase().replace(/ /g, "-")}`}>{instance.status}</span>
+          {instance.status === "Unavailable" && instance.runtimeRunning && <span>Runtime running</span>}
+          {instance.status === "Online" && instance.playerCount != null && <span>{instance.playerCount}{instance.maxPlayers != null ? ` / ${instance.maxPlayers}` : ""} players</span>}
+          {instance.status === "Online" && instance.map && <span>{instance.map}</span>}
         </div>
       </div>
     </Link>

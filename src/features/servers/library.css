@@ -140,3 +140,10 @@
   object-fit: contain;
   z-index: 0;
 }
+
+.library-status-group + .library-status-group { margin-top: 1.75rem; }
+.library-group-heading { display: flex; align-items: center; gap: .6rem; margin: 0 0 .8rem; font-size: 1rem; }
+.library-group-heading span { color: var(--muted); font-size: .8rem; font-weight: 400; }
+.library-status-online { color: var(--accent); }
+.library-status-offline { color: var(--muted); }
+.library-status-unavailable { color: var(--warn); }

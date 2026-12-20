@@ -277,12 +277,15 @@ pub fn connect_ssh_server_console(
 }
 
 #[tauri::command]
-pub fn send_ssh_server_console_input(
+pub async fn send_ssh_server_console_input(
     session_id: String,
     input: String,
-    sessions: tauri::State<SshConsoleSession>,
+    sessions: tauri::State<'_, SshConsoleSession>,
 ) -> Result<(), String> {
-    sessions.send_input(&session_id, &input)
+    let sessions = sessions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.send_input(&session_id, &input))
+        .await
+        .map_err(|_| "SSH console input delivery task failed.".to_string())?
 }
 
 #[tauri::command]

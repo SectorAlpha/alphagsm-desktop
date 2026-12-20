@@ -141,7 +141,7 @@ describe("ServersPage", () => {
     const card = screen.getByRole("heading", { name: "tf2-main" }).closest("article")!;
     expect(card.querySelector(".library-card-cover > img")).toHaveAttribute("src", tf2Cover);
     expect(card.querySelector(".library-card-logo")).toHaveAttribute("src", expect.stringContaining("tf2-logo"));
-    expect(within(card).getByText("Status unknown")).toBeInTheDocument();
+    expect(within(card).getByText(/Checking status…|Unavailable/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search servers" }), { target: { value: "teamfortress2" } });
     expect(screen.getByRole("heading", { name: "tf2-main" })).toBeInTheDocument();
     expect(screen.getByText("1 of 3 servers")).toBeInTheDocument();

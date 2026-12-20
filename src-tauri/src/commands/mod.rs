@@ -4,6 +4,7 @@ pub mod jobs;
 pub mod local_env;
 pub mod remote_http;
 pub mod server;
+pub mod server_telemetry;
 pub mod ssh_nodes;
 
 pub mod job_state;
