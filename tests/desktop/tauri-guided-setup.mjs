@@ -106,6 +106,9 @@ create)
   /bin/mkdir -p "$FIXTURE_DATA/conf" "$FIXTURE_DATA/servers/$id"
   printf '{"module":"teamfortress2","runtime":"docker","container_name":"fixture-game","port":27015,"queryport":27020,"exe_name":"server.bin","dir":"%s/servers/%s"}' "$FIXTURE_DATA" "$id" > "$FIXTURE_DATA/conf/$id.json"
   ;;
+setup)
+  exec /usr/bin/python3 -c 'import os,sys;sys.path.insert(0,os.environ["FIXTURE_SOURCE"]);from core import main;sys.exit(main(sys.argv[0],sys.argv[1:]))' "$id" setup
+  ;;
 start) /usr/bin/touch "$FIXTURE_DATA/running"; echo "Started server." ;;
 status) echo "Use the runtime connection check." ;;
 *) echo "Fixture operation completed." ;;
@@ -123,7 +126,7 @@ chmodSync(path.join(bin, "docker"), 0o755);
 const env = { ...process.env, PATH: `${bin}${path.delimiter}/usr/bin:/bin`,
   ALPHAGSM_CONFIG_LOCATION: path.join(runtime, "alphagsm.conf"),
   ALPHAGSM_USERCONFIG_LOCATION: path.join(temp, "user.conf"),
-  FIXTURE_DATA: path.join(temp, "data"), XDG_CONFIG_HOME: path.join(temp,"config"),
+  FIXTURE_DATA: path.join(temp, "data"), FIXTURE_SOURCE: path.join(runtime, "src"), XDG_CONFIG_HOME: path.join(temp,"config"),
   XDG_DATA_HOME: path.join(temp,"app-data"), XDG_CACHE_HOME: path.join(temp,"cache") };
 if (process.env.ALPHAGSM_GUI_FAIL_DOWNLOAD === "1") env.FIXTURE_FAIL_CREATE = "1";
 for (const key of Object.keys(env)) if (key.startsWith("SNAP") || ["LD_LIBRARY_PATH","GIO_MODULE_DIR"].includes(key)) delete env[key];

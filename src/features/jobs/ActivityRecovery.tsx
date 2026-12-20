@@ -24,6 +24,7 @@ export function ActivityRecovery({ job, target, serverId, downloadOnly = false }
   const [retrying, setRetrying] = useState(false);
   const retryPending = useRef(false);
   const moduleId = installation?.moduleId ?? job.install?.moduleId;
+  const installDirectory = job.install?.installDirectory;
   const needsAgreement = target.transport === "local" && ["minecraft.vanilla", "minecraft.paper", "minecraft.custom"].includes(moduleId ?? "");
   const { startJob } = useJobStream();
 
@@ -75,10 +76,21 @@ export function ActivityRecovery({ job, target, serverId, downloadOnly = false }
     setRetrying(true);
     setError("");
     try {
+      const values = Object.keys(setupValues).length
+        ? { ...setupValues, ...(installDirectory && setupValues.directory ? { directory: installDirectory } : {}) }
+        : undefined;
       const operationId = await startJob("setup", serverId, job.serverName ?? serverId,
-        (id) => target.transport === "local" ? (downloadOnly ? setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined, true) : setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, Object.keys(setupValues).length ? setupValues : undefined))
-          : setupSshServerStreaming(id, target.nodeId, serverId), target,
-        moduleId ? { moduleId, runSetup: true } : job.install ? { ...job.install, runSetup: true } : undefined);
+        (id) => {
+          if (target.transport === "ssh") return installDirectory !== undefined
+            ? setupSshServerStreaming(id, target.nodeId, serverId, installDirectory)
+            : setupSshServerStreaming(id, target.nodeId, serverId);
+          if (installDirectory !== undefined) return setupLocalServerStreaming(id, serverId,
+            needsAgreement ? accepted : undefined, values, downloadOnly || undefined, installDirectory);
+          return downloadOnly ? setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, values, true)
+            : setupLocalServerStreaming(id, serverId, needsAgreement ? accepted : undefined, values);
+        }, target,
+        moduleId ? { moduleId, runSetup: true, ...(installDirectory !== undefined ? { installDirectory } : {}) }
+          : job.install ? { ...job.install, runSetup: true } : undefined);
       if (!operationId || draft?.instanceId !== serverId || draft.moduleId !== moduleId) return;
       // Associate recovery with the new operation without replacing choices
       // made for another instance or a newer operation during acceptance.
@@ -102,7 +114,7 @@ export function ActivityRecovery({ job, target, serverId, downloadOnly = false }
 
   const controls = (
     <div className="activity-recovery">
-      {canRetry && target.transport === "local" && moduleId && <GameSetupRequirements moduleId={moduleId} enabled disabled={retrying} onChange={setSetupValues} onReady={setRequirementsReady} />}
+      {canRetry && target.transport === "local" && moduleId && <GameSetupRequirements moduleId={moduleId} enabled disabled={retrying} hideOptionalDirectory={installDirectory !== undefined} onChange={setSetupValues} onReady={setRequirementsReady} />}
       {canRetry && needsAgreement && <label><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
         I have read and accept the <a href="https://www.minecraft.net/eula" target="_blank" rel="noreferrer">Minecraft EULA</a>.</label>}
       {canOpen && <Link className="activity-open" to={serverHref(target, serverId)}>{installation.runtimeStatus === "unknown" ? "Check connection" : "Open server"}</Link>}
