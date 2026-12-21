@@ -69,6 +69,27 @@ class PinTrustTests(unittest.TestCase):
                     pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
                 self.assertEqual(output.read_bytes(), b'previous authenticated lock')
 
+    def test_older_authenticated_release_cannot_replace_newer_valid_pin(self):
+        import json
+        self.add_provenance()
+        pin = load('pin-alphagsm-release')
+        output = self.root / 'release-lock.json'
+        with patch.object(pin, 'verify_subject'):
+            pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
+        newer = json.loads(output.read_bytes())
+        newer_version = '9.9.9'
+        newer['version'], newer['tag'] = newer_version, 'v' + newer_version
+        newer['releaseUrl'] = 'https://github.com/SectorAlpha/AlphaGSM/releases/tag/v' + newer_version
+        for target, asset in newer['assets'].items():
+            asset['name'] = f'alphagsm-{newer_version}-{target}.zip'
+            asset['url'] = f'https://github.com/SectorAlpha/AlphaGSM/releases/download/v{newer_version}/' + asset['name']
+        previous = json.dumps(newer, indent=3).encode()
+        output.write_bytes(previous)
+        with patch.object(pin, 'verify_subject'):
+            with self.assertRaisesRegex(ValueError, 'older|rollback'):
+                pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
+        self.assertEqual(output.read_bytes(), previous)
+
 class VerifierContractTests(unittest.TestCase):
     def module(self):
         self.assertTrue((ROOT / 'scripts/core_provenance.py').is_file(), 'Maintained GitHub provenance adapter is required')
