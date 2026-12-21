@@ -43,3 +43,9 @@ application and select the correct MSI/NSIS updater entry. Only then activate
 signed-required policy in a separately reviewed change. Native signing precedes
 Tauri signatures, final hashes, launch receipts and provenance. Re-download the
 draft and verify final bytes before publication. No automatic paid fallback.
+
+
+The executable [Windows lifecycle](windows-signing-lifecycle.md) now prepares
+separate format lanes, explicit application/uninstaller/installer configurations
+and hosted native test-certificate experiments. These are preparatory code;
+production vendor validation and trusted-provider acceptance remain mandatory.

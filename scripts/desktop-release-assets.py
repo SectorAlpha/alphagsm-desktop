@@ -53,6 +53,8 @@ def policy_for(target, *, release=True):
 
 
 def require_native_signing(policy):
+    if policy.mode not in ("signpath-required", "unsigned-bootstrap", "unsigned-disclosed", "not-applicable"):
+        raise ValueError("Unsupported native signing mode")
     if policy.mode != "signpath-required":
         return
     if (not policy.publisher or any(c in policy.publisher for c in "\r\n\x00")
@@ -490,7 +492,8 @@ def release_notes(version, repository):
     rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag alphagsm-desktop into Applications.",
                  "On Linux, open the DEB or RPM with your software installer. To run an AppImage, allow it to run as a program in its file properties.",
                  "", "macOS: Not signed with Apple Developer ID or notarized. Release provenance and update signatures are verified.",
-                 "Windows: Unsigned bootstrap; free native publisher signing approval is pending.",
+                 ("Windows: Native publisher signatures verified through SignPath." if policy_for("windows-x86_64").mode == "signpath-required" else
+                  "Windows: Unsigned bootstrap; free native publisher signing approval is pending."),
                  "", f"[Release provenance inventory]({base}/{PUBLIC_MANIFEST}) · [Sigstore proof]({base}/{PUBLIC_PROOF})",
                  "", f"[Installer SHA-256 checksums]({base}/{CHECKSUMS})", ""])
     return "\n".join(rows)
@@ -529,6 +532,8 @@ def main():
     if args.command == "native-policy":
         policy = policy_for("windows-x86_64", release=os.environ.get("SIGNED_UPDATERS") == "true")
         if args.require_provider:
+            if policy.mode != "signpath-required":
+                raise SigningUnavailable("Reviewed source has not activated required native signing")
             require_native_signing(policy)
         if os.environ.get("GITHUB_OUTPUT"):
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:

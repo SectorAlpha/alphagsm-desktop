@@ -35,6 +35,15 @@ with tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.env
         if native.digest(binary) != state['applicationSha256']:
             raise ValueError('Installed application differs from accepted stamped/signed bytes')
         native.verify(binary, state, 'application')
+        if state['testCertificate']:
+            production = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File',
+                str(ROOT / 'scripts/verify-windows-release.ps1'), '-ArtifactPath', str(binary),
+                '-ExpectedPublisher', 'CN=AlphaGSM CI TEST CERTIFICATE - NOT A RELEASE PUBLISHER',
+                '-ExpectedVersion', state['version'], '-Role', 'application', '-Target', state['target']],
+                capture_output=True, timeout=180)
+            if production.returncode == 0:
+                raise ValueError('A fixture certificate was accepted by production trust policy')
+            report['productionRejectedTestCertificate'] = True
         observation = json.loads(native.run([binary, '--release-format-receipt'], timeout=30).stdout)
         target = state['target'] + ('-msi' if state['format'] == 'msi' else '')
         if observation != {'bundleType': state['format'], 'updaterTarget': target}:

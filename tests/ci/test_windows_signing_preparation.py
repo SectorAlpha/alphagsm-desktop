@@ -38,3 +38,26 @@ class NativePolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ExactProviderInventoryTests(unittest.TestCase):
+    def test_provider_templates_enumerate_owned_files_without_wildcards(self):
+        import xml.etree.ElementTree as ET
+        expected = {'desktop-application.xml', 'desktop-msi.xml', 'desktop-nsis.xml', 'desktop-uninstaller.xml'}
+        for name in expected:
+            document = ET.parse(ROOT / 'release/signpath' / name)
+            for entry in document.iter():
+                self.assertNotIn('*', entry.attrib.get('path', ''))
+                self.assertNotIn('max-matches', entry.attrib)
+        owned = json.loads((ROOT / 'release/windows-owned-binaries.json').read_text())
+        self.assertEqual(owned['application'], 'alphagsm-desktop.exe')
+        self.assertEqual(owned['helpers'], [])
+        self.assertEqual(owned['generatedUninstaller'], 'uninstall.exe')
+
+    def test_provider_rejection_and_missing_approval_cannot_be_bootstrap_success(self):
+        self.assertTrue(hasattr(release, 'ReleasePolicy'))
+        with patch.dict(os.environ, {'SIGNPATH_API_TOKEN': 'private-token'}, clear=True):
+            with self.assertRaises(release.SigningUnavailable) as error:
+                release.require_native_signing(release.ReleasePolicy('signpath-required', 'CN=Publisher'))
+            self.assertNotIn('private-token', str(error.exception))
+        with self.assertRaises(ValueError):
+            release.require_native_signing(release.ReleasePolicy('unexpected'))
