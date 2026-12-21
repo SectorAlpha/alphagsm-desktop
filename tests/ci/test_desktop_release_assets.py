@@ -307,6 +307,10 @@ class DesktopReleaseTests(unittest.TestCase):
         subprocess.run([cli, 'signer', 'generate', '--ci', '-p', '', '-w', str(key)],
                        env=clean_env, capture_output=True, check=True, timeout=60)
         public_key = Path(str(key) + '.pub').read_text().strip()
+        from unittest.mock import patch
+        with patch.dict(os.environ, {'TAURI_SIGNING_PRIVATE_KEY': key.read_text(), 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD': ''}):
+            self.assertTrue(hasattr(release, 'verify_signing_key'), 'Protected key-pair challenge is required')
+            release.verify_signing_key(public_key, self.version)
         for target in release.TARGETS:
             bundle, receipts = self.make_signed_target(target)
             for _, source, _ in release.updater_packages(target, self.version):

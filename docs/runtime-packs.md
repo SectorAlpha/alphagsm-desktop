@@ -42,3 +42,19 @@ lock is generated. After the upstream release is published, use
 `pin-alphagsm-release.py` to validate all six original archives and sidecars, commit
 the resulting lock, and rerun the full native package/backup acceptance matrix.
 Core and Desktop release versions remain independent.
+
+
+Core pin creation authenticates `release-manifest.json` and each of the six ZIPs
+against `release-manifest.sigstore.json` before writing any lock. Install the
+reviewed GitHub CLI 2.83.2 (maintainer tooling only), then supply the full reviewed
+core revision and its trusted source ref explicitly:
+
+```sh
+python scripts/pin-alphagsm-release.py --tag v1.2.3 --revision REVIEWED_FULL_SHA --source-ref refs/tags/v1.2.3 --output scripts/alphagsm-release-lock.v1.json
+```
+
+Only `refs/heads/master` or the matching version tag can pass. The lock records
+manifest/proof SHA-256 values and signer workflow alongside the existing exact
+ZIP URLs, hashes and architecture data. Existing unauthenticated locks must be
+regenerated from a genuinely published release, never filled in by hand. See the
+[release authentication policy](releases/code-signing-policy.md).
