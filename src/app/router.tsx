@@ -1,4 +1,5 @@
 import { GeneralSettingsPage } from "../features/settings/GeneralSettingsPage";
+import { ServerAccessPage } from "../features/access/ServerAccessPage";
 import type { RouteObject } from "react-router-dom";
 import jobsProgressLanes from "../assets/page-art/jobs-progress-lanes.svg";
 import { BackupsPage } from "../features/backups/BackupsPage";
@@ -151,6 +152,7 @@ export const appSections: AppSection[] = [
 ];
 
 export const appRoutes: RouteObject[] = [
+  { path: "/settings/server-access", element: <ServerAccessPage /> },
   ...appSections.map((section) => ({
     path: section.path,
     element: resolveRouteElement(section),

@@ -25,6 +25,10 @@ fn main() {
         .manage(alphagsm::console_session::ConsoleSessionManager::default())
         .manage(alphagsm::ssh_session::SshConsoleSession::default())
         .invoke_handler(tauri::generate_handler![
+            commands::control_access::list_control_profiles,
+            commands::control_access::import_control_profile,
+            commands::control_access::remove_control_profile,
+            commands::control_access::request_control_access,
             commands::desktop_updates::desktop_update_status,
             commands::desktop_updates::open_desktop_release_page,
             commands::desktop_updates::check_desktop_update,

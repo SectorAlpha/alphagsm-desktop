@@ -66,10 +66,25 @@ fn denial_and_unsupported_operations_never_fall_back_to_owner_or_ssh_admin() {
 fn requests_reject_extra_parameters_and_unbounded_logs_before_transport() {
     let store = MemoryStore::default(); let profile = imported(&store);
     let bridge = transport(serde_json::json!({"ok":true,"result":{}}));
-    for params in [serde_json::json!({"resourceId":"server","grantId":"grant","credential":"override"}), serde_json::json!({"resourceId":"server","grantId":"grant","lines":501})] {
+    for params in [serde_json::json!({"resourceId":"server","grantId":"grant","credential":"override"}), serde_json::json!({"resourceId":"server","grantId":"grant","lines":201})] {
         assert!(request_with(&store, &bridge, &profile.id, "server.logs", params).is_err());
     }
     assert!(bridge.calls.borrow().is_empty());
+}
+#[test]
+fn malformed_success_responses_fail_closed_without_returning_partial_inventory() {
+    let store = MemoryStore::default(); let profile = imported(&store);
+    let bridge = transport(serde_json::json!({"ok":true,"result":{"resources":[{"id":"server","name":"Server","kind":"managed"}],"grants":[]}}));
+    assert_eq!(request_with(&store, &bridge, &profile.id, "access.list", serde_json::json!({})).unwrap_err(), UNAVAILABLE);
+}
+#[test]
+fn native_response_preserves_incarnation_and_issued_grants_but_removes_runtime_profiles() {
+    let store = MemoryStore::default(); let profile = imported(&store);
+    let bridge = transport(serde_json::json!({"ok":true,"result":{"resources":[{"id":"server","name":"Server","kind":"managed","containerId":null,"incarnation":2,"actions":["status"],"grants":["parent"],"profile":{"secret":"private"}}],"grants":[],"issuedGrants":[{"id":"child","issuer":"operator","recipient":"friend","parentId":"parent","resources":["server"],"actions":["status"],"expiresAt":4102444800u64,"canDelegate":false,"depth":1,"revoked":false}]}}));
+    let result = request_with(&store, &bridge, &profile.id, "access.list", serde_json::json!({})).unwrap();
+    assert_eq!(result["resources"][0]["incarnation"], 2);
+    assert_eq!(result["issuedGrants"][0]["id"], "child");
+    assert!(!result.to_string().contains("private"));
 }
 #[test]
 fn response_whitelist_and_redaction_apply_to_access_and_logs() {
@@ -85,7 +100,7 @@ fn response_whitelist_and_redaction_apply_to_access_and_logs() {
 #[test]
 fn sharing_accepts_only_supported_actions_and_requires_parent_for_delegation() {
     let store = MemoryStore::default(); let profile = imported(&store);
-    let bridge = transport(serde_json::json!({"ok":true,"result":{"id":"child","resources":["server"],"actions":["status"],"recipient":"other","issuer":"operator","expiresAt":1,"canDelegate":false,"depth":0,"parentId":"grant"}}));
+    let bridge = transport(serde_json::json!({"ok":true,"result":{"id":"child","resources":["server"],"actions":["status"],"recipient":"other","issuer":"operator","expiresAt":1,"canDelegate":false,"depth":1,"parentId":"grant"}}));
     for params in [serde_json::json!({"recipient":"other","resources":["server"],"actions":["exec"],"expiresAt":1,"parentId":"grant"}), serde_json::json!({"recipient":"other","resources":["server"],"actions":["status"],"expiresAt":1})] {
         assert!(request_with(&store, &bridge, &profile.id, "grant.issue", params).is_err());
     }

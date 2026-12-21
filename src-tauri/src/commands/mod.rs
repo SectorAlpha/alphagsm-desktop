@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+pub mod control_access;
 pub mod jobs;
 pub mod installation_folders;
 pub mod local_env;

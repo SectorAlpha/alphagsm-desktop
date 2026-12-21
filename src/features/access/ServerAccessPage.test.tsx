@@ -8,7 +8,7 @@ vi.mock("../demo/scenarios", () => ({ useScreenshotScenario: () => mock.preview 
 vi.mock("./controlAccess", async original => ({ ...await original<typeof import("./controlAccess")>(), listControlProfiles: mock.list, importControlProfile: mock.add, removeControlProfile: mock.remove, requestControl: mock.request }));
 import { ServerAccessPage } from "./ServerAccessPage";
 const profile = { id: "profile-one", name: "Community", clientId: "me", socketPath: "/run/control.sock", nodeId: null };
-const grant = { id: "grant-one", issuer: "owner", recipient: "me", parentId: null, resources: ["resource-one"], actions: ["status", "logs", "start"], expiresAt: 4102444800, canDelegate: true, depth: 1 };
+const grant = { id: "grant-one", issuer: "owner", recipient: "me", parentId: null, resources: ["resource-one"], actions: ["status", "logs", "start"], expiresAt: 4102444800, canDelegate: true, depth: 2 };
 const access = { resources: [{ id: "resource-one", name: "Valheim", kind: "container", actions: ["status", "logs", "start"], grants: ["grant-one"] }], grants: [grant] };
 beforeEach(() => {
   vi.clearAllMocks(); mock.native = true; mock.preview = false;
@@ -54,8 +54,25 @@ describe("Server access", () => {
     fireEvent.change(screen.getByLabelText("Recipient client ID"), { target: { value: "friend" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "View status" }));
     fireEvent.click(screen.getByRole("button", { name: "Share selected access" }));
-    await waitFor(() => expect(mock.request).toHaveBeenCalledWith("profile-one", "grant.issue", expect.objectContaining({ recipient: "friend", resources: ["resource-one"], actions: ["status"], parentId: "grant-one", canDelegate: false, depth: 0 })));
+    await waitFor(() => expect(mock.request).toHaveBeenCalledWith("profile-one", "grant.issue", expect.objectContaining({ recipient: "friend", resources: ["resource-one"], actions: ["status"], parentId: "grant-one", canDelegate: false, depth: 1 })));
     expect(screen.queryByRole("checkbox", { name: "Stop server" })).not.toBeInTheDocument();
+  });
+  it("expires visible data within four seconds when the access refresh stalls", async () => {
+    vi.useFakeTimers();
+    await act(async () => { view(); });
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "View logs" })); });
+    expect(screen.getByText("server ready")).toBeVisible();
+    mock.request.mockImplementation(() => new Promise(() => undefined));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+    expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
+    expect(screen.queryByText("server ready")).not.toBeInTheDocument();
+  });
+  it("can revoke an issued child grant without treating it as a grant to operate servers", async () => {
+    mock.request.mockImplementation(async (_id: string, operation: string) => operation === "access.list" ? { ...access, issuedGrants: [{ ...grant, id: "child", issuer: "me", recipient: "friend", parentId: "grant-one", canDelegate: false, depth: 1 }] } : { revoked: true });
+    view(); await screen.findByRole("heading", { name: "Valheim" });
+    fireEvent.click(screen.getByRole("button", { name: "Revoke child" }));
+    await waitFor(() => expect(mock.request).toHaveBeenCalledWith("profile-one", "grant.revoke", { grantId: "child" }));
   });
   it.each(["browser", "preview"])("makes no native requests in %s", mode => {
     mock.native = mode !== "browser"; mock.preview = mode === "preview"; view();
