@@ -1,7 +1,5 @@
 name: Delegated Desktop access
 on:
-  push:
-    branches: [codex/delegated-control-followup]
   pull_request:
     paths: ['src-tauri/src/alphagsm/control*', 'src-tauri/src/commands/control*', 'src/features/access/**', '.github/workflows/delegated-access.yml']
   workflow_dispatch:
