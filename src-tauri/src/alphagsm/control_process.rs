@@ -77,6 +77,23 @@ fn terminate(child: &mut Child) {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(windows)]
+    fn windows_stdin_is_delivered_with_eof_and_errors_are_not_returned() {
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::Out.Write([Console]::In.ReadToEnd()); [Console]::Error.Write('private error')"]);
+        assert_eq!(capture(&mut command, b"{\"ok\":true}\n", Duration::from_secs(15)).unwrap(), b"{\"ok\":true}\n");
+    }
+    #[test]
+    #[cfg(windows)]
+    fn windows_hung_child_is_deadline_bounded() {
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 60"]);
+        let start = Instant::now();
+        assert_eq!(capture(&mut command, b"{}\n", Duration::from_millis(250)).unwrap_err(), UNAVAILABLE);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    #[test]
     #[cfg(unix)]
     fn stdin_is_delivered_then_closed_and_stderr_is_never_returned() {
         let mut command = Command::new("sh");
