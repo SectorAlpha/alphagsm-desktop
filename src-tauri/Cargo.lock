@@ -60,6 +60,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "urlencoding",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

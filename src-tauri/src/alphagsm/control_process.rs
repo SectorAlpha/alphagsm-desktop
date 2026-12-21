@@ -139,25 +139,22 @@ mod tests {
     #[cfg(windows)]
     fn windows_parent_exit_does_not_leave_pipe_holding_descendant_or_io_workers() {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use std::ffi::c_void;
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-            fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
-            fn TerminateProcess(handle: *mut c_void, exit_code: u32) -> i32;
-        }
+        use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
         struct FixtureChild(OwnedHandle);
         impl Drop for FixtureChild {
             fn drop(&mut self) { unsafe { TerminateProcess(self.0.as_raw_handle(), 1); } }
         }
         fn parent_exited(pid: u32) -> bool {
-            let raw = unsafe { OpenProcess(0x0010_0000, 0, pid) }; // SYNCHRONIZE
+            let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
             if raw.is_null() {
-                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(87));
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(ERROR_INVALID_PARAMETER as i32));
                 return true;
             }
             let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-            unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == 0 }
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_OBJECT_0 }
         }
         fn read_pid(path: &std::path::Path, deadline: Instant) -> u32 {
             loop {
@@ -201,7 +198,7 @@ exit 0
             std::thread::sleep(Duration::from_millis(20));
         }
         let child_pid = read_pid(&root.join("child-pid"), ready_deadline);
-        let raw = unsafe { OpenProcess(0x0010_0001, 0, child_pid) }; // SYNCHRONIZE | PROCESS_TERMINATE
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, child_pid) };
         assert!(!raw.is_null());
         let descendant = FixtureChild(unsafe { OwnedHandle::from_raw_handle(raw) });
         let parent_pid = read_pid(&root.join("parent-pid"), ready_deadline);
@@ -209,11 +206,11 @@ exit 0
             assert!(Instant::now() < ready_deadline, "fixture parent did not exit before capture timed out");
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(unsafe { WaitForSingleObject(descendant.0.as_raw_handle(), 0) }, 258, "descendant must still hold inherited pipes after parent exit");
+        assert_eq!(unsafe { WaitForSingleObject(descendant.0.as_raw_handle(), 0) }, WAIT_TIMEOUT, "descendant must still hold inherited pipes after parent exit");
         assert!(matches!(receiver.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)), "inherited pipes must keep capture pending after its direct child exits");
         // Request failure (rather than incomplete cleanup) proves every owned I/O worker joined.
         assert_eq!(receiver.recv_timeout(Duration::from_secs(25)).unwrap(), Err(CaptureFailure::Request));
-        assert_eq!(unsafe { WaitForSingleObject(descendant.0.as_raw_handle(), 2000) }, 0, "owned job must terminate the descendant even after its parent exits");
+        assert_eq!(unsafe { WaitForSingleObject(descendant.0.as_raw_handle(), 2000) }, WAIT_OBJECT_0, "owned job must terminate the descendant even after its parent exits");
         capture_thread.join().unwrap();
         drop(descendant);
         let _ = std::fs::remove_dir_all(root);
