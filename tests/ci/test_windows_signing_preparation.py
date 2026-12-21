@@ -75,3 +75,14 @@ class SigningCredentialIsolationTests(unittest.TestCase):
                 environment = runner.call_args.kwargs['env']
                 self.assertNotIn('SIGNPATH_API_TOKEN', environment)
                 self.assertNotIn('TAURI_SIGNING_PRIVATE_KEY', environment)
+
+class ProviderArtifactPermissionTests(unittest.TestCase):
+    def test_actual_provider_callers_can_read_only_their_github_artifacts(self):
+        standalone = (ROOT / '.github/workflows/windows-native-signing.yml').read_text()
+        candidate = standalone[standalone.index('  candidate:'):]
+        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', candidate)
+        release_workflow = (ROOT / '.github/workflows/desktop-release.yml').read_text()
+        build = release_workflow[release_workflow.index('  build-desktop-bundles:'):release_workflow.index('  assemble-downloads:')]
+        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', build)
+        self.assertNotIn('actions: write', candidate)
+        self.assertNotIn('actions: write', build)
