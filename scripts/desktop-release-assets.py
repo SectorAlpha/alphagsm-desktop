@@ -310,6 +310,82 @@ def assemble(version, inputs, output, *, public_key=None, repository=None):
     write_checksums(output, final_hashes)
 
 
+PUBLIC_MANIFEST = "release-manifest.json"
+PUBLIC_PROOF = "release-manifest.sigstore.json"
+
+
+def native_signing_status():
+    return {target: {"status": "not-applicable" if target.startswith("linux-") else
+                     "unsigned-disclosed" if target.startswith("macos-") else "unsigned-bootstrap",
+                     "provider": None} for target in TARGETS}
+
+
+def public_names(version, signed):
+    names = {name for target in TARGETS for _, _, name in packages(target, version)} | {CHECKSUMS}
+    if signed:
+        names.add("latest.json")
+        for target in TARGETS:
+            for _, _, name in updater_packages(target, version):
+                names.update((name, name + ".sig"))
+    return names
+
+
+def write_public_inventory(directory, version, revision):
+    if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+        raise ValueError("Public inventory requires the reviewed source revision")
+    expected = public_names(version, (directory / "latest.json").exists())
+    if {path.name for path in directory.iterdir()} != expected:
+        raise ValueError("Unexpected or missing final download inventory")
+    files = [{"name": name, "size": (directory / name).stat().st_size,
+              "sha256": digest(directory / name)} for name in sorted(expected)]
+    record = {"schemaVersion": 1, "version": version, "revision": revision,
+              "targets": sorted(TARGETS), "files": files, "nativeSigning": native_signing_status()}
+    (directory / PUBLIC_MANIFEST).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
+def verify_public_subject(path, bundle, *, revision, source_ref, version):
+    from core_provenance import verify_subject
+    verify_subject(path, bundle, revision=revision, source_ref=source_ref, version=version,
+                   repository="SectorAlpha/alphagsm-desktop",
+                   workflow="SectorAlpha/alphagsm-desktop/.github/workflows/desktop-release.yml",
+                   default_branch="main")
+
+
+def verify_public_downloads(directory, version, revision, source_ref, *, public_key=None):
+    manifest, proof = directory / PUBLIC_MANIFEST, directory / PUBLIC_PROOF
+    verify_public_subject(manifest, proof, revision=revision, source_ref=source_ref, version=version)
+    record = json.loads(manifest.read_text(encoding="utf-8"))
+    signed = (directory / "latest.json").is_file()
+    expected = public_names(version, signed)
+    if (record.get("schemaVersion") != 1 or record.get("version") != version
+            or record.get("revision") != revision or record.get("targets") != sorted(TARGETS)
+            or record.get("nativeSigning") != native_signing_status()
+            or not isinstance(record.get("files"), list) or len(record["files"]) != len(expected)
+            or {path.name for path in directory.iterdir()} != expected | {PUBLIC_MANIFEST, PUBLIC_PROOF}):
+        raise ValueError("Downloaded release inventory identity or coverage mismatch")
+    seen = set()
+    for entry in record["files"]:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if (name not in expected or name in seen or entry.get("sha256") != digest(directory / name)
+                or entry.get("size") != (directory / name).stat().st_size):
+            raise ValueError("Downloaded release inventory digest or size mismatch")
+        seen.add(name)
+        verify_public_subject(directory / name, proof, revision=revision, source_ref=source_ref, version=version)
+    if public_key is not None:
+        if not signed:
+            raise ValueError("Downloaded release inventory requires signed updater packages")
+        feed = json.loads((directory / "latest.json").read_text(encoding="utf-8"))
+        if feed.get("version") != version:
+            raise ValueError("Downloaded updater version mismatch")
+        for target in TARGETS:
+            for fmt, _, name in updater_packages(target, version):
+                signature = (directory / (name + ".sig")).read_text(encoding="utf-8").strip()
+                entry = feed.get("platforms", {}).get(manifest_target(target, fmt), {})
+                if entry != {"signature": signature, "url": release_base_url(version, "SectorAlpha/alphagsm-desktop") + "/" + name}:
+                    raise ValueError("Downloaded updater manifest identity mismatch")
+                verify_signature(directory / name, signature, public_key)
+
+
 def release_notes(version, repository):
     base = f"https://github.com/{repository}/releases/download/v{version}"
     rows = ["## Download alphagsm-desktop", "",
@@ -322,6 +398,9 @@ def release_notes(version, repository):
         rows.append(f"| {system} ({cpu.replace('-', ' ')}) | {' · '.join(links)} |")
     rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag alphagsm-desktop into Applications.",
                  "On Linux, open the DEB or RPM with your software installer. To run an AppImage, allow it to run as a program in its file properties.",
+                 "", "macOS: Not signed with Apple Developer ID or notarized. Release provenance and update signatures are verified.",
+                 "Windows: Unsigned bootstrap; free native publisher signing approval is pending.",
+                 "", f"[Release provenance inventory]({base}/{PUBLIC_MANIFEST}) · [Sigstore proof]({base}/{PUBLIC_PROOF})",
                  "", f"[Installer SHA-256 checksums]({base}/{CHECKSUMS})", ""])
     return "\n".join(rows)
 
@@ -333,6 +412,9 @@ def main():
     commands.add_parser("signing-mode")
     commands.add_parser("require-signing-key")
     commands.add_parser("verify-release-tag")
+    public = commands.add_parser("verify-public-downloads")
+    public.add_argument("--directory", type=Path, required=True)
+    public.add_argument("--source-ref", required=True)
     collect = commands.add_parser("stage")
     collect.add_argument("target", choices=TARGETS)
     collect.add_argument("--bundle", type=Path, default=Path("src-tauri/target/release/bundle"))
@@ -365,11 +447,16 @@ def main():
     elif args.command == "verify-release-tag":
         remote = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}.git'
         verify_release_tag(remote, os.environ["TAG"], os.environ["GITHUB_SHA"])
+    elif args.command == "verify-public-downloads":
+        verify_public_downloads(args.directory, version, os.environ["GITHUB_SHA"], args.source_ref,
+                                public_key=settings["plugins"]["updater"]["pubkey"])
     elif args.command == "stage":
         stage(args.target, version, args.bundle, args.receipts, args.output, signed=args.signed)
     else:
         key = settings.get("plugins", {}).get("updater", {}).get("pubkey", "") if args.signed else None
         assemble(version, args.inputs, args.output, public_key=key, repository=os.environ["GITHUB_REPOSITORY"])
+        if args.signed:
+            write_public_inventory(args.output, version, os.environ["GITHUB_SHA"])
         (args.output.parent / "release-notes.md").write_text(
             release_notes(version, os.environ["GITHUB_REPOSITORY"]), encoding="utf-8")
         print(f"Verified 12 native installers for alphagsm-desktop {version} across six targets."
