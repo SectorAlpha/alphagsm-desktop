@@ -456,3 +456,9 @@ class ProtectedSigningTests(DesktopReleaseTests):
         self.assertIn('gh release download', workflow)
         self.assertIn('verify-signing-key', workflow)
         self.assertNotIn('--no-binary-patching', workflow)
+
+class SignedVersionPolicyTests(unittest.TestCase):
+    def test_production_updater_requires_authenticated_version(self):
+        settings = json.loads((SCRIPT.parent.parent / 'src-tauri/tauri.conf.json').read_text())
+        self.assertTrue(settings['plugins']['updater'].get('requireSignedVersion'),
+                        'Production updater must reject unsigned/mismatched version metadata')
