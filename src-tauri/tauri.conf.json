@@ -40,6 +40,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlFNEJBOEYwMTJGNUQ4NTkKUldSWjJQVVM4S2hMbnQ0d29TM3U1QzhPb09nVElkRDBlMEdZZ1FLdEpIV1V2ZVVzUzdMVGMrbnYK",
       "endpoints": [
         "https://github.com/SectorAlpha/alphagsm-desktop/releases/latest/download/latest.json"

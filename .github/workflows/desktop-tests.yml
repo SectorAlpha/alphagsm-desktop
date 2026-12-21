@@ -116,6 +116,16 @@ jobs:
           mkdir -p desktop-test-logs
           cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1 2>&1 | tee desktop-test-logs/rust-unit.log
 
+      - name: Verify real updater signed-version and install recheck policy
+        shell: bash
+        env:
+          ALPHAGSM_SIGNED_UPDATE_FIXTURE: ${{ runner.temp }}/updater-trust-fixture.json
+        run: |
+          set -o pipefail
+          python tests/desktop/create-updater-trust-fixture.py --output "$ALPHAGSM_SIGNED_UPDATE_FIXTURE"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml signed_version_rejects_substituted_metadata_and_install_recheck -- --ignored --nocapture 2>&1 | tee desktop-test-logs/signed-version.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' desktop-test-logs/signed-version.log
+
       - name: Run Rust bridge seam tests
         shell: bash
         run: |

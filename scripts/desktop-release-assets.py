@@ -85,7 +85,7 @@ def public_key_text(encoded):
     return lines[1]
 
 
-def verify_signature(asset, encoded, public_key):
+def verify_signature(asset, encoded, public_key, *, version=None):
     """Delegate cryptographic verification to the maintained minisign implementation."""
     key = public_key_text(public_key)
     signature = signature_text(encoded)
@@ -99,6 +99,11 @@ def verify_signature(asset, encoded, public_key):
                                 if not key.startswith(("TAURI_SIGNING_", "SIGNPATH_"))})
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
             raise ValueError(f"Updater signature verification failed for {asset.name}") from error
+    if version is not None:
+        fields = signature.splitlines()[2].removeprefix("trusted comment: ").split("\t")
+        versions = [field.removeprefix("version:") for field in fields if field.startswith("version:")]
+        if versions != [version]:
+            raise ValueError("Updater signature version does not match the release")
 
 
 def release_base_url(version, repository):
@@ -138,7 +143,7 @@ def verify_signing_key(public_key, version):
             subprocess.run([str(cli.absolute()), "signer", "sign", "--app-version", version, str(challenge)],
                            check=True, capture_output=True, text=True, timeout=90)
             signature = Path(str(challenge) + ".sig").read_text(encoding="utf-8").strip()
-            verify_signature(challenge, signature, public_key)
+            verify_signature(challenge, signature, public_key, version=version)
         except (subprocess.SubprocessError, OSError, ValueError):
             raise ValueError("Protected updater signing key challenge failed") from None
     print("Updater key challenge verified; embedded public-key SHA-256: " + hashlib.sha256(public_key.encode()).hexdigest())
@@ -314,7 +319,7 @@ def assemble(version, inputs, output, *, public_key=None, repository=None):
                         or (update_format == "app" and not re.fullmatch(r"[0-9a-f]{64}", launch.get("installedSha256", "")))):
                     raise ValueError(f"Updater provenance mismatch in {folder.name}")
                 signature = (folder / (update_name + ".sig")).read_text(encoding="utf-8").strip()
-                verify_signature(folder / update_name, signature, public_key)
+                verify_signature(folder / update_name, signature, public_key, version=version)
                 platforms[manifest_target(target, update_format)] = {"signature": signature, "url": f"{base}/{update_name}"}
         verified.update({name: (folder / name, sha) for name, sha in hashes.items()})
     output.mkdir(parents=True)
@@ -402,7 +407,7 @@ def verify_public_downloads(directory, version, revision, source_ref, *, public_
                 entry = feed.get("platforms", {}).get(manifest_target(target, fmt), {})
                 if entry != {"signature": signature, "url": release_base_url(version, "SectorAlpha/alphagsm-desktop") + "/" + name}:
                     raise ValueError("Downloaded updater manifest identity mismatch")
-                verify_signature(directory / name, signature, public_key)
+                verify_signature(directory / name, signature, public_key, version=version)
 
 
 def release_notes(version, repository):

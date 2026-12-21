@@ -107,7 +107,7 @@ class DesktopReleaseTests(unittest.TestCase):
         import base64
         encoded = base64.b64encode
         text = (b'untrusted comment: test signature\n' + encoded(b'ED' + b'k'*8 + b's'*64)
-                + b'\ntrusted comment: timestamp:1\n' + encoded(b'g'*64) + b'\n')
+                + b'\ntrusted comment: timestamp:1\tversion:0.1.0\n' + encoded(b'g'*64) + b'\n')
         return encoded(text).decode()
 
     def public_key(self):
@@ -315,7 +315,7 @@ class DesktopReleaseTests(unittest.TestCase):
             bundle, receipts = self.make_signed_target(target)
             for _, source, _ in release.updater_packages(target, self.version):
                 asset = bundle / source
-                subprocess.run([cli, 'signer', 'sign', '-f', str(key), '-p', '', str(asset)],
+                subprocess.run([cli, 'signer', 'sign', '-f', str(key), '-p', '', '--app-version', self.version, str(asset)],
                                env=clean_env, capture_output=True, check=True, timeout=60)
             release.stage(target, self.version, bundle, receipts,
                           self.packages / f'desktop-installers-{target}', signed=True)
