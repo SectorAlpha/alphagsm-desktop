@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency:
   group: windows-signing-preparation-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   lifecycle:
     strategy:
@@ -55,13 +55,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Fixture app build failed' }
       - name: Create isolated ephemeral test certificate
         id: certificate
+        timeout-minutes: 2
         shell: pwsh
         run: |
+          Write-Output 'Creating a disposable CI certificate'
           $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=AlphaGSM CI TEST CERTIFICATE - NOT A RELEASE PUBLISHER' -CertStoreLocation Cert:\CurrentUser\My
           $public = Join-Path $env:RUNNER_TEMP 'native-fixture.cer'
           Export-Certificate -Cert $certificate -FilePath $public | Out-Null
-          Import-Certificate -FilePath $public -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-          Import-Certificate -FilePath $public -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+          Write-Output 'Importing only this public CI certificate into disposable machine trust'
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          Write-Output 'Disposable fixture trust is ready'
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
       - name: Prove separate MSI and NSIS stamping, hooks, installed routing and uninstall
         env:
@@ -93,8 +97,9 @@ jobs:
         env:
           TEST_CERTIFICATE: ${{ steps.certificate.outputs.thumbprint }}
         run: |
-          foreach ($store in @('My','Root','TrustedPublisher')) {
-            Remove-Item "Cert:\CurrentUser\$store\$env:TEST_CERTIFICATE" -ErrorAction SilentlyContinue
+          Remove-Item "Cert:\CurrentUser\My\$env:TEST_CERTIFICATE" -ErrorAction SilentlyContinue
+          foreach ($store in @('Root','TrustedPublisher')) {
+            Remove-Item "Cert:\LocalMachine\$store\$env:TEST_CERTIFICATE" -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
