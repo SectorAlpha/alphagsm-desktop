@@ -60,18 +60,25 @@ function AccessWorkspace() {
       if (pending) return;
       pending = true;
       const version = generation.current;
+      const requestDeadline = Date.now() + 4000;
       try {
         const next = await requestControl<AccessList>(profileId, "access.list", {});
         if (!active || version !== generation.current) return;
+        const remaining = requestDeadline - Date.now();
+        if (remaining <= 0) {
+          previous = ""; clearTimeout(expiry);
+          invalidate(new Error("Access could not be refreshed. Saved server data has been cleared."));
+          return;
+        }
         const signature = JSON.stringify(next);
         if (signature !== previous) { clearSensitive(); previous = signature; }
-        setAccess(next); setAccessError(null); validUntil.current = Date.now() + 4000;
+        setAccess(next); setAccessError(null); validUntil.current = requestDeadline;
         clearTimeout(expiry);
         // A stalled request cannot keep cached permissions, logs or job results visible.
         expiry = setTimeout(() => {
           if (!active) return;
           previous = ""; invalidate(new Error("Access could not be refreshed. Saved server data has been cleared."));
-        }, 4000);
+        }, remaining);
       } catch (failure) {
         if (active && version === generation.current) { previous = ""; clearTimeout(expiry); invalidate(failure); }
       } finally { pending = false; }
@@ -203,7 +210,7 @@ function ImportProfile({ onImported }: { onImported: (profile: ControlProfile) =
 }
 
 function Sharing({ access, clientId, busy, onShare, onRevoke }: { access: AccessList; clientId: string; busy: boolean; onShare: (params: Record<string, unknown>) => Promise<void>; onRevoke: (grantId: string) => Promise<void> }) {
-  const parents = access.grants.filter(grant => grant.recipient === clientId && !grant.revoked && grant.canDelegate && grant.depth > 1 && grant.expiresAt * 1000 > Date.now());
+  const parents = access.grants.filter(grant => grant.recipient === clientId && grant.active !== false && !grant.revoked && grant.canDelegate && grant.depth > 1 && grant.expiresAt * 1000 > Date.now());
   const [parentId, setParentId] = useState(parents[0]?.id ?? "");
   const parent = parents.find(grant => grant.id === parentId);
   const [recipient, setRecipient] = useState(""); const [resources, setResources] = useState<string[]>(parent?.resources.filter(id => access.resources.some(resource => resource.id === id)) ?? []);
@@ -216,7 +223,7 @@ function Sharing({ access, clientId, busy, onShare, onRevoke }: { access: Access
   const [expires, setExpires] = useState(defaultExpiry(parent));
   const expiry = new Date(expires).getTime() / 1000;
   const canShare = parent && recipient.trim() && resources.length > 0 && resources.every(id => parent.resources.includes(id)) && actions.length > 0 && actions.every(action => parent.actions.includes(action)) && expiry > Date.now() / 1000 && expiry <= parent.expiresAt;
-  const own = (access.issuedGrants ?? access.grants).filter(grant => grant.issuer === clientId && !grant.revoked);
+  const own = (access.issuedGrants ?? access.grants).filter(grant => grant.issuer === clientId);
   return <section className="detail-card page-stack" aria-label="Share server access"><h3>Share access</h3>
     {parents.length ? <form className="page-stack" onSubmit={event => { event.preventDefault(); if (canShare && parent) void onShare({ recipient: recipient.trim(), resources, actions, expiresAt: expiry, parentId: parent.id, canDelegate: further && parent.depth > 2, depth: further && parent.depth > 2 ? parent.depth - 1 : 1 }); }}>
       <p className="panel-copy">Choose fewer permissions, the servers to share and an expiry within your own grant. The server checks every request.</p>
@@ -228,6 +235,6 @@ function Sharing({ access, clientId, busy, onShare, onRevoke }: { access: Access
       {parent && parent.depth > 2 && <label className="checkbox-row"><input type="checkbox" checked={further} disabled={busy} onChange={event => setFurther(event.target.checked)} /><span>Allow the recipient to share a narrower grant</span></label>}
       <button className="action-button" type="submit" disabled={busy || !canShare}>Share selected access</button>
     </form> : <p className="panel-copy">Your current grants allow operating the shared servers. Sharing needs permission from the owner.</p>}
-    {own.length > 0 && <section className="page-stack" aria-label="Access you shared"><h4>Access you shared</h4>{own.map(grant => <div key={grant.id} className="access-grant"><p>{grant.recipient} · {grant.actions.map(action => actionLabels[action]).join(", ")} · expires {grantTime(grant.expiresAt)}</p><button type="button" className="action-button action-button-secondary" disabled={busy} onClick={() => void onRevoke(grant.id)}>Revoke {grant.id}</button></div>)}</section>}
+    {own.length > 0 && <section className="page-stack" aria-label="Access you shared"><h4>Access you shared</h4>{own.map(grant => <div key={grant.id} className="access-grant"><p>{grant.recipient} · {grant.actions.map(action => actionLabels[action]).join(", ")} · expires {grantTime(grant.expiresAt)} · {grant.revoked ? "Revoked" : grant.active === false || grant.expiresAt * 1000 <= Date.now() ? "Inactive" : "Active"}</p><button type="button" className="action-button action-button-secondary" disabled={busy || grant.revoked} onClick={() => void onRevoke(grant.id)}>Revoke {grant.id}</button></div>)}</section>}
   </section>;
 }

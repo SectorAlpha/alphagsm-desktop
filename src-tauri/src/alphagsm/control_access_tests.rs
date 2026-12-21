@@ -80,10 +80,11 @@ fn malformed_success_responses_fail_closed_without_returning_partial_inventory()
 #[test]
 fn native_response_preserves_incarnation_and_issued_grants_but_removes_runtime_profiles() {
     let store = MemoryStore::default(); let profile = imported(&store);
-    let bridge = transport(serde_json::json!({"ok":true,"result":{"resources":[{"id":"server","name":"Server","kind":"managed","containerId":null,"incarnation":2,"actions":["status"],"grants":["parent"],"profile":{"secret":"private"}}],"grants":[],"issuedGrants":[{"id":"child","issuer":"operator","recipient":"friend","parentId":"parent","resources":["server"],"actions":["status"],"expiresAt":4102444800u64,"canDelegate":false,"depth":1,"revoked":false}]}}));
+    let bridge = transport(serde_json::json!({"ok":true,"result":{"resources":[{"id":"server","name":"Server","kind":"managed","containerId":null,"incarnation":2,"actions":["status"],"grants":["parent"],"profile":{"secret":"private"}}],"grants":[],"issuedGrants":[{"id":"child","issuer":"operator","recipient":"friend","parentId":"parent","resources":["server"],"actions":["status"],"expiresAt":4102444800u64,"canDelegate":false,"depth":1,"revoked":false,"active":false}]}}));
     let result = request_with(&store, &bridge, &profile.id, "access.list", serde_json::json!({})).unwrap();
     assert_eq!(result["resources"][0]["incarnation"], 2);
     assert_eq!(result["issuedGrants"][0]["id"], "child");
+    assert_eq!(result["issuedGrants"][0]["active"], false);
     assert!(!result.to_string().contains("private"));
 }
 #[test]

@@ -68,11 +68,38 @@ describe("Server access", () => {
     expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
     expect(screen.queryByText("server ready")).not.toBeInTheDocument();
   });
+  it("measures cached access lifetime from request start rather than response receipt", async () => {
+    vi.useFakeTimers();
+    await act(async () => { view(); });
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+    let finish!: (value: typeof access) => void;
+    mock.request.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1900); finish(access); });
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+    mock.request.mockImplementation(() => new Promise(() => undefined));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
+  });
+  it("discards an authorization response that arrives after its request deadline", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: typeof access) => void;
+    mock.request.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { view(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4500); finish(access); });
+    expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
+  });
   it("can revoke an issued child grant without treating it as a grant to operate servers", async () => {
     mock.request.mockImplementation(async (_id: string, operation: string) => operation === "access.list" ? { ...access, issuedGrants: [{ ...grant, id: "child", issuer: "me", recipient: "friend", parentId: "grant-one", canDelegate: false, depth: 1 }] } : { revoked: true });
     view(); await screen.findByRole("heading", { name: "Valheim" });
     fireEvent.click(screen.getByRole("button", { name: "Revoke child" }));
     await waitFor(() => expect(mock.request).toHaveBeenCalledWith("profile-one", "grant.revoke", { grantId: "child" }));
+  });
+  it("labels inactive issued grants and keeps them out of operational permissions", async () => {
+    mock.request.mockImplementation(async () => ({ ...access, issuedGrants: [{ ...grant, id: "inactive-child", issuer: "me", recipient: "friend", parentId: "grant-one", active: false, canDelegate: false, depth: 1 }] }));
+    view(); await screen.findByRole("heading", { name: "Valheim" });
+    expect(screen.getByText(/friend.*Inactive/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Revoke inactive-child" })).toBeEnabled();
   });
   it.each(["browser", "preview"])("makes no native requests in %s", mode => {
     mock.native = mode !== "browser"; mock.preview = mode === "preview"; view();

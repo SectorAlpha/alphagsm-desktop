@@ -29,6 +29,9 @@ describe("delegated access bridge", () => {
     expect(grantFor(resource, "start", access, "me")?.id).toBe("grant");
     expect(grantFor(resource, "stop", access, "me")).toBeUndefined();
     expect(grantFor(resource, "start", access, "other")).toBeUndefined();
+    access.grants[0].active = false;
+    expect(grantFor(resource, "start", access, "me")).toBeUndefined();
+    access.grants[0].active = true;
     access.grants[0].expiresAt = 1;
     expect(grantFor(resource, "start", access, "me")).toBeUndefined();
   });

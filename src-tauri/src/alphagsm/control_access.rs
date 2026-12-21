@@ -178,6 +178,7 @@ fn valid_grant(value: &Value) -> bool {
         && numeric_time(&value["expiresAt"]) && value["canDelegate"].is_boolean()
         && value["depth"].as_u64().is_some_and(|depth| (1..=4).contains(&depth))
         && value.get("revoked").is_none_or(Value::is_boolean)
+        && value.get("active").is_none_or(Value::is_boolean)
 }
 fn valid_result(operation: &str, value: &Value) -> bool {
     match operation {
@@ -202,7 +203,7 @@ fn valid_result(operation: &str, value: &Value) -> bool {
     }
 }
 fn safe_grant(value: &Value) -> Result<Value, String> {
-    fields(value, &["id","issuer","recipient","parentId","resources","actions","expiresAt","canDelegate","depth","revoked"])
+    fields(value, &["id","issuer","recipient","parentId","resources","actions","expiresAt","canDelegate","depth","revoked","active"])
 }
 fn redact(value: Value, credential: &str) -> Value {
     match value {
