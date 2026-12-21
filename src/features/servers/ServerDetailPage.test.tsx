@@ -632,7 +632,7 @@ describe("ServerDetailPage", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "tf2-main" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Logo via/i)).toBeInTheDocument();
+    expect(screen.getByText("Sector Alpha contributors")).toBeInTheDocument();
     await waitFor(() => {
       expect(
         screen.getByText("/home/user/.alphagsm/servers/tf2-main"),

@@ -87,6 +87,7 @@ struct ReleaseExecutable {
 }
 
 pub fn install_local_alphagsm(resources: &Path) -> Result<InstallLocalAlphaGsmResult, String> {
+    let _activity = crate::commands::update_activity::begin_job()?;
     install_local_alphagsm_with_progress(resources, &mut |_| {})
 }
 

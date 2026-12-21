@@ -4,6 +4,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src ./src
+COPY scripts/generate-game-art.mjs ./scripts/
+COPY LICENSE ./
+COPY docs/legal ./docs/legal
 RUN npm run build
 
 FROM nginx:stable

@@ -1,6 +1,8 @@
 """Collect only installers that passed their native launch checks."""
 
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -8,6 +10,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
+import tempfile
+import tomllib
 
 TARGETS = {
     "windows-x86_64": ("Windows", "x64"),
@@ -18,26 +23,139 @@ TARGETS = {
     "linux-aarch64": ("Linux", "ARM64"),
 }
 CHECKSUMS = "SHA256SUMS.txt"
+UPDATER_PROVENANCE = "updater-provenance.json"
+
+
+def updater_target(target):
+    return target.replace("macos-", "darwin-")
+
+
+def updater_package(target, version):
+    """Tauri 2 reuses NSIS/AppImage; macOS updates use the application archive."""
+    if target.startswith("macos-"):
+        system, cpu = TARGETS[target]
+        return ("app", "macos/alphagsm-desktop.app.tar.gz",
+                f"alphagsm-desktop-{version}-{system}-{cpu}.app.tar.gz")
+    wanted = "nsis" if target.startswith("windows-") else "appimage"
+    return next(package for package in packages(target, version) if package[0] == wanted)
+
+
+def updater_packages(target, version):
+    yield updater_package(target, version)
+    if target.startswith("windows-"):
+        yield next(package for package in packages(target, version) if package[0] == "msi")
+
+
+def manifest_target(target, fmt):
+    return updater_target(target) + ("-msi" if fmt == "msi" else "")
+
+
+def decode_envelope(encoded, kind):
+    try:
+        return base64.b64decode(encoded, validate=True).decode("utf-8").splitlines()
+    except (ValueError, UnicodeError, binascii.Error) as error:
+        raise ValueError(f"Malformed updater {kind}") from error
+
+
+def signature_text(encoded):
+    lines = decode_envelope(encoded, "signature")
+    try:
+        if (len(lines) != 4 or not lines[0].startswith("untrusted comment: ")
+                or not lines[2].startswith("trusted comment: ")):
+            raise ValueError()
+        signature = base64.b64decode(lines[1], validate=True)
+        comment_signature = base64.b64decode(lines[3], validate=True)
+        if len(signature) != 74 or signature[:2] not in (b"Ed", b"ED") or len(comment_signature) != 64:
+            raise ValueError()
+    except (ValueError, binascii.Error) as error:
+        raise ValueError("Malformed updater signature") from error
+    return "\n".join(lines) + "\n"
+
+
+def public_key_text(encoded):
+    lines = decode_envelope(encoded, "public key")
+    try:
+        if len(lines) != 2 or not lines[0].startswith("untrusted comment: "):
+            raise ValueError()
+        key = base64.b64decode(lines[1], validate=True)
+        if len(key) != 42 or key[:2] != b"Ed":
+            raise ValueError()
+    except (ValueError, binascii.Error) as error:
+        raise ValueError("Malformed updater public key") from error
+    return lines[1]
+
+
+def verify_signature(asset, encoded, public_key):
+    """Delegate cryptographic verification to the maintained minisign implementation."""
+    key = public_key_text(public_key)
+    signature = signature_text(encoded)
+    with tempfile.TemporaryDirectory(prefix="alphagsm-signature-") as directory:
+        path = Path(directory) / "artifact.minisig"
+        path.write_text(signature, encoding="utf-8")
+        try:
+            subprocess.run(["minisign", "-Vm", str(asset), "-P", key, "-x", str(path)],
+                           check=True, capture_output=True, text=True, timeout=300)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            raise ValueError(f"Updater signature verification failed for {asset.name}") from error
+
+
+def release_base_url(version, repository):
+    # The fixed latest endpoint is stable-only. Never attach a prerelease to that feed.
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+        raise ValueError("Updater publication requires a stable installer version")
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*", repository):
+        raise ValueError("Invalid GitHub release repository")
+    return f"https://github.com/{repository}/releases/download/v{version}"
+
+
+def signed_release(event, ref, publish_draft, default_branch):
+    if event == "push" and ref.startswith("refs/tags/"):
+        return True
+    if event == "workflow_dispatch" and publish_draft:
+        if ref.startswith("refs/tags/") or ref == f"refs/heads/{default_branch}":
+            return True
+        raise ValueError("Signed publication must run from the default branch or a tag")
+    return False
+
+
+def require_signing_key(public_key, version):
+    if not os.getenv("TAURI_SIGNING_PRIVATE_KEY", "").strip():
+        raise ValueError("Signed release requires the TAURI_SIGNING_PRIVATE_KEY GitHub secret")
+    public_key_text(public_key)
+    release_base_url(version, "SectorAlpha/alphagsm-desktop")
+
+
+def validate_release_versions(root, version):
+    versions = {
+        "package.json": json.loads((root / "package.json").read_text(encoding="utf-8")).get("version"),
+        "src-tauri/tauri.conf.json": json.loads(
+            (root / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")).get("version"),
+        "src-tauri/Cargo.toml": tomllib.loads(
+            (root / "src-tauri/Cargo.toml").read_text(encoding="utf-8")).get("package", {}).get("version"),
+    }
+    if any(value != version for value in versions.values()):
+        details = ", ".join(f"{path}={value}" for path, value in versions.items())
+        raise ValueError(f"Desktop release version mismatch (expected {version}): {details}")
 
 
 def packages(target, version):
     """Yield format, Tauri bundle path and public download filename."""
     system, cpu = TARGETS[target]
-    public = f"AlphaGSM-Ops-{version}-{system}-{cpu}"
+    public = f"alphagsm-desktop-{version}-{system}-{cpu}"
     arch = target.split("-")[1]
     machine = "x64" if arch == "x86_64" else "arm64"
     if system == "Windows":
-        yield "nsis", f"nsis/AlphaGSM Ops_{version}_{machine}-setup.exe", public + "-Setup.exe"
-        yield "msi", f"msi/AlphaGSM Ops_{version}_{machine}_en-US.msi", public + ".msi"
+        yield "nsis", f"nsis/alphagsm-desktop_{version}_{machine}-setup.exe", public + "-Setup.exe"
+        yield "msi", f"msi/alphagsm-desktop_{version}_{machine}_en-US.msi", public + ".msi"
     elif system == "macOS":
         dmg_arch = "x64" if arch == "x86_64" else "aarch64"
-        yield "dmg", f"dmg/AlphaGSM Ops_{version}_{dmg_arch}.dmg", public + ".dmg"
+        yield "dmg", f"dmg/alphagsm-desktop_{version}_{dmg_arch}.dmg", public + ".dmg"
     else:
         deb_arch = "amd64" if arch == "x86_64" else "arm64"
         image_arch = "amd64" if arch == "x86_64" else "aarch64"
-        yield "deb", f"deb/AlphaGSM Ops_{version}_{deb_arch}.deb", public + ".deb"
-        yield "rpm", f"rpm/AlphaGSM Ops-{version}-1.{arch}.rpm", public + ".rpm"
-        yield "appimage", f"appimage/AlphaGSM Ops_{version}_{image_arch}.AppImage", public + ".AppImage"
+        yield "deb", f"deb/alphagsm-desktop_{version}_{deb_arch}.deb", public + ".deb"
+        yield "rpm", f"rpm/alphagsm-desktop-{version}-1.{arch}.rpm", public + ".rpm"
+        yield "appimage", f"appimage/alphagsm-desktop_{version}_{image_arch}.AppImage", public + ".AppImage"
 
 
 def runtime_tag(version, ref, requested, draft, sha):
@@ -75,10 +193,11 @@ def write_checksums(directory, hashes):
     (directory / CHECKSUMS).write_bytes(text.encode("utf-8"))
 
 
-def stage(target, version, bundle, receipts, output):
+def stage(target, version, bundle, receipts, output, *, signed=False):
     """Bind each public filename to the exact bytes launched on its native runner."""
     files = []
     hashes = {}
+    reports = {}
     for fmt, relative, name in packages(target, version):
         asset = bundle / relative
         sha = digest(asset)
@@ -88,36 +207,112 @@ def stage(target, version, bundle, receipts, output):
             raise ValueError(f"Installer does not match successful launch evidence: {relative}")
         files.append((asset, name))
         hashes[name] = sha
+        reports[fmt] = report
+    provenance = None
+    if signed:
+        proofs = []
+        for fmt, relative, name in updater_packages(target, version):
+            asset = bundle / relative
+            sha = digest(asset)
+            signature = Path(str(asset) + ".sig")
+            try:
+                signature_sha = digest(signature)
+            except ValueError as error:
+                raise ValueError(f"Missing or invalid updater signature: {signature.name}") from error
+            signature_text(signature.read_text(encoding="utf-8").strip())
+            launch_format = "dmg" if fmt == "app" else fmt
+            report = reports[launch_format]
+            launch = {key: report[key] for key in ("format", "sha256", "passed")}
+            if fmt == "app":
+                # The updater archive must ship the executable actually installed and launched from DMG.
+                binary_path = "alphagsm-desktop.app/Contents/MacOS/alphagsm-desktop"
+                try:
+                    with tarfile.open(asset, "r:gz") as archive:
+                        members = [m for m in archive.getmembers() if m.name.removeprefix("./") == binary_path]
+                        if len(members) != 1 or not members[0].isfile():
+                            raise ValueError("Missing or duplicate launched executable in updater archive")
+                        with archive.extractfile(members[0]) as handle:
+                            binary_sha = hashlib.file_digest(handle, "sha256").hexdigest()
+                    if binary_sha != report.get("installedSha256"):
+                        raise ValueError("Updater archive does not match the launched executable")
+                except (tarfile.TarError, KeyError) as error:
+                    raise ValueError("Invalid updater archive for launched executable") from error
+                launch["installedSha256"] = binary_sha
+                files.append((asset, name))
+                hashes[name] = sha
+            files.append((signature, name + ".sig"))
+            hashes[name + ".sig"] = signature_sha
+            proofs.append({"file": name, "sha256": sha,
+                           "signatureSha256": signature_sha, "launch": launch})
+        provenance = {"target": target, "version": version, "artifacts": proofs}
     output.mkdir(parents=True)
     for source, name in files:
         shutil.copyfile(source, output / name)
     write_checksums(output, hashes)
+    if provenance is not None:
+        (output / UPDATER_PROVENANCE).write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
 
 
-def assemble(version, inputs, output):
+def assemble(version, inputs, output, *, public_key=None, repository=None):
     """Recheck all six independently downloaded CI artifacts before publication."""
     verified = {}
+    platforms = {}
+    signed = public_key is not None
+    if signed:
+        base = release_base_url(version, repository or "")
+        public_key_text(public_key)
     for target in TARGETS:
         folder = inputs / f"desktop-installers-{target}"
         if not folder.is_dir():
             raise ValueError(f"Missing required build: {folder.name}")
         expected = {name for _, _, name in packages(target, version)}
-        if {file.name for file in folder.iterdir()} != expected | {CHECKSUMS}:
+        metadata = {CHECKSUMS}
+        if signed:
+            for _, _, update_name in updater_packages(target, version):
+                expected.update((update_name, update_name + ".sig"))
+            metadata.add(UPDATER_PROVENANCE)
+        if {file.name for file in folder.iterdir()} != expected | metadata:
             raise ValueError(f"Unexpected or missing files in {folder.name}")
         hashes = {name: digest(folder / name) for name in expected}
         actual = (folder / CHECKSUMS).read_text(encoding="utf-8").splitlines()
         if sorted(actual) != sorted(f"{sha}  {name}" for name, sha in hashes.items()):
             raise ValueError(f"Installer checksum mismatch in {folder.name}")
+        if signed:
+            provenance = json.loads((folder / UPDATER_PROVENANCE).read_text(encoding="utf-8"))
+            updates = list(updater_packages(target, version))
+            proofs = provenance.get("artifacts", [])
+            if (provenance.get("target") != target or provenance.get("version") != version
+                    or len(proofs) != len(updates)):
+                raise ValueError(f"Updater provenance mismatch in {folder.name}")
+            for (update_format, _, update_name), proof in zip(updates, proofs):
+                launch_format = "dmg" if update_format == "app" else update_format
+                launch_name = next(name for fmt, _, name in packages(target, version) if fmt == launch_format)
+                launch = proof.get("launch", {})
+                if (proof.get("file") != update_name or proof.get("sha256") != hashes[update_name]
+                        or proof.get("signatureSha256") != hashes[update_name + ".sig"]
+                        or launch.get("passed") is not True or launch.get("format") != launch_format
+                        or launch.get("sha256") != hashes[launch_name]
+                        or (update_format == "app" and not re.fullmatch(r"[0-9a-f]{64}", launch.get("installedSha256", "")))):
+                    raise ValueError(f"Updater provenance mismatch in {folder.name}")
+                signature = (folder / (update_name + ".sig")).read_text(encoding="utf-8").strip()
+                verify_signature(folder / update_name, signature, public_key)
+                platforms[manifest_target(target, update_format)] = {"signature": signature, "url": f"{base}/{update_name}"}
         verified.update({name: (folder / name, sha) for name, sha in hashes.items()})
     output.mkdir(parents=True)
     for name, (path, _) in verified.items():
         shutil.copyfile(path, output / name)
-    write_checksums(output, {name: sha for name, (_, sha) in verified.items()})
+    final_hashes = {name: sha for name, (_, sha) in verified.items()}
+    if signed:
+        manifest = output / "latest.json"
+        manifest.write_text(json.dumps({"version": version, "notes": release_notes(version, repository),
+                                        "platforms": platforms}, indent=2) + "\n", encoding="utf-8")
+        final_hashes[manifest.name] = digest(manifest)
+    write_checksums(output, final_hashes)
 
 
 def release_notes(version, repository):
     base = f"https://github.com/{repository}/releases/download/v{version}"
-    rows = ["## Download AlphaGSM Ops", "",
+    rows = ["## Download alphagsm-desktop", "",
             "Choose the installer for your computer. The app includes its AlphaGSM runtime.", "",
             "| Computer | Download |", "| --- | --- |"]
     titles = {"nsis": "Setup EXE", "msi": "MSI", "dmg": "DMG", "deb": "DEB", "rpm": "RPM",
@@ -125,7 +320,7 @@ def release_notes(version, repository):
     for target, (system, cpu) in TARGETS.items():
         links = [f"[{titles[fmt]}]({base}/{name})" for fmt, _, name in packages(target, version)]
         rows.append(f"| {system} ({cpu.replace('-', ' ')}) | {' · '.join(links)} |")
-    rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag AlphaGSM Ops into Applications.",
+    rows.extend(["", "On Windows, open the Setup EXE. On macOS, open the DMG and drag alphagsm-desktop into Applications.",
                  "On Linux, open the DEB or RPM with your software installer. To run an AppImage, allow it to run as a program in its file properties.",
                  "", f"[Installer SHA-256 checksums]({base}/{CHECKSUMS})", ""])
     return "\n".join(rows)
@@ -135,21 +330,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("version")
+    commands.add_parser("signing-mode")
+    commands.add_parser("require-signing-key")
     commands.add_parser("verify-release-tag")
     collect = commands.add_parser("stage")
     collect.add_argument("target", choices=TARGETS)
     collect.add_argument("--bundle", type=Path, default=Path("src-tauri/target/release/bundle"))
     collect.add_argument("--receipts", type=Path, default=Path("installed-launch"))
     collect.add_argument("--output", type=Path, default=Path("release-installers"))
+    collect.add_argument("--signed", action="store_true", default=os.getenv("SIGNED_UPDATERS") == "true")
     verify = commands.add_parser("assemble")
     verify.add_argument("--inputs", type=Path, default=Path("native-downloads"))
     verify.add_argument("--output", type=Path, default=Path("verified-release/assets"))
+    verify.add_argument("--signed", action="store_true", default=os.getenv("SIGNED_UPDATERS") == "true")
     args = parser.parse_args()
     config = Path("src-tauri/tauri.conf.json")
-    version = json.loads(config.read_text(encoding="utf-8"))["version"]
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    version = settings["version"]
+    validate_release_versions(Path("."), version)
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
         raise ValueError(f"Invalid desktop installer version in {config}")
-    if args.command == "version":
+    if args.command == "signing-mode":
+        signed = signed_release(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"],
+                                os.getenv("PUBLISH_DRAFT") == "true", os.environ["DEFAULT_BRANCH"])
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+            handle.write(f"signed={'true' if signed else 'false'}\n")
+    elif args.command == "require-signing-key":
+        require_signing_key(settings.get("plugins", {}).get("updater", {}).get("pubkey", ""), version)
+    elif args.command == "version":
         tag = runtime_tag(version, os.environ["GITHUB_REF"], os.getenv("REQUESTED_VERSION", ""),
                           os.getenv("PUBLISH_DRAFT") == "true", os.environ["GITHUB_SHA"])
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
@@ -158,12 +366,14 @@ def main():
         remote = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}.git'
         verify_release_tag(remote, os.environ["TAG"], os.environ["GITHUB_SHA"])
     elif args.command == "stage":
-        stage(args.target, version, args.bundle, args.receipts, args.output)
+        stage(args.target, version, args.bundle, args.receipts, args.output, signed=args.signed)
     else:
-        assemble(version, args.inputs, args.output)
+        key = settings.get("plugins", {}).get("updater", {}).get("pubkey", "") if args.signed else None
+        assemble(version, args.inputs, args.output, public_key=key, repository=os.environ["GITHUB_REPOSITORY"])
         (args.output.parent / "release-notes.md").write_text(
             release_notes(version, os.environ["GITHUB_REPOSITORY"]), encoding="utf-8")
-        print(f"Verified 12 native installers for AlphaGSM Ops {version} across six targets.")
+        print(f"Verified 12 native installers for alphagsm-desktop {version} across six targets."
+              + (" Eight updater payload signatures verified; latest.json is ready for the release draft." if args.signed else ""))
 
 
 if __name__ == "__main__":

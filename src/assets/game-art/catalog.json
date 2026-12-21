@@ -1,0 +1,1086 @@
+{
+  "coreRevision": "80405452286572b850d0871a69f6e7245216651e",
+  "games": {
+    "abfserver": {
+      "title": "Abiotic Factor",
+      "aliases": []
+    },
+    "accserver": {
+      "title": "Assetto Corsa Competizione",
+      "aliases": []
+    },
+    "acserver": {
+      "title": "Assetto Corsa",
+      "aliases": []
+    },
+    "ahl2server": {
+      "title": "Action: Source",
+      "aliases": []
+    },
+    "ahlserver": {
+      "title": "Action Half-Life",
+      "aliases": []
+    },
+    "alienarenaserver": {
+      "title": "Alien Arena",
+      "aliases": []
+    },
+    "aloftserver": {
+      "title": "Aloft",
+      "aliases": []
+    },
+    "argoserver": {
+      "title": "Argo",
+      "aliases": []
+    },
+    "ark": {
+      "title": "ARK: Survival Evolved",
+      "aliases": []
+    },
+    "arksurvivalascended": {
+      "title": "ARK: Survival Ascended",
+      "aliases": [
+        "ark.ascended"
+      ]
+    },
+    "arma2coserver": {
+      "title": "Arma 2 Combined Operations",
+      "aliases": []
+    },
+    "arma3.altislife": {
+      "title": "Arma 3 Altis Life",
+      "aliases": []
+    },
+    "arma3.desolationredux": {
+      "title": "Arma 3 Desolation Redux",
+      "aliases": []
+    },
+    "arma3.epoch": {
+      "title": "Arma 3 Epoch",
+      "aliases": []
+    },
+    "arma3.exile": {
+      "title": "Arma 3 Exile",
+      "aliases": []
+    },
+    "arma3.headless": {
+      "title": "Arma 3 headless client",
+      "aliases": []
+    },
+    "arma3.vanilla": {
+      "title": "Arma 3 vanilla",
+      "aliases": [
+        "arma3"
+      ]
+    },
+    "arma3.wasteland": {
+      "title": "Arma 3 Wasteland",
+      "aliases": []
+    },
+    "arma3altislifeserver": {
+      "title": "Arma 3 Altis Life",
+      "aliases": []
+    },
+    "arma3desolationreduxserver": {
+      "title": "Arma 3 Desolation Redux",
+      "aliases": []
+    },
+    "arma3epochserver": {
+      "title": "Arma 3 Epoch",
+      "aliases": []
+    },
+    "arma3exileserver": {
+      "title": "Arma 3 Exile",
+      "aliases": []
+    },
+    "arma3headlessserver": {
+      "title": "Arma 3 headless client",
+      "aliases": []
+    },
+    "arma3server": {
+      "title": "Arma 3",
+      "aliases": []
+    },
+    "arma3wastelandserver": {
+      "title": "Arma 3 Wasteland",
+      "aliases": []
+    },
+    "armarserver": {
+      "title": "Arma Reforger",
+      "aliases": []
+    },
+    "askaserver": {
+      "title": "ASKA",
+      "aliases": []
+    },
+    "asrdserver": {
+      "title": "Alien Swarm: Reactive Drop",
+      "aliases": []
+    },
+    "astroneerserver": {
+      "title": "ASTRONEER",
+      "aliases": []
+    },
+    "atlasserver": {
+      "title": "ATLAS",
+      "aliases": []
+    },
+    "atsserver": {
+      "title": "American Truck Simulator",
+      "aliases": []
+    },
+    "avserver": {
+      "title": "Avorion",
+      "aliases": []
+    },
+    "bannerlordserver": {
+      "title": "Mount & Blade II: Bannerlord",
+      "aliases": []
+    },
+    "battlebitserver": {
+      "title": "BattleBit Remastered",
+      "aliases": []
+    },
+    "battlecryoffreedomserver": {
+      "title": "Battle Cry of Freedom",
+      "aliases": []
+    },
+    "bb2server": {
+      "title": "BrainBread 2",
+      "aliases": []
+    },
+    "bbserver": {
+      "title": "BrainBread",
+      "aliases": []
+    },
+    "bdserver": {
+      "title": "Base Defense",
+      "aliases": []
+    },
+    "bf1942server": {
+      "title": "Battlefield 1942",
+      "aliases": []
+    },
+    "bfvserver": {
+      "title": "Battlefield Vietnam",
+      "aliases": []
+    },
+    "blackops3server": {
+      "title": "Call of Duty: Black Ops III",
+      "aliases": []
+    },
+    "blackwakeserver": {
+      "title": "Blackwake",
+      "aliases": []
+    },
+    "bmdmserver": {
+      "title": "Black Mesa: Deathmatch",
+      "aliases": []
+    },
+    "bobserver": {
+      "title": "Beasts of Bermuda",
+      "aliases": []
+    },
+    "boserver": {
+      "title": "Ballistic Overkill",
+      "aliases": []
+    },
+    "brickadiaserver": {
+      "title": "Brickadia",
+      "aliases": []
+    },
+    "brokeprotocolserver": {
+      "title": "BROKE PROTOCOL",
+      "aliases": []
+    },
+    "bsserver": {
+      "title": "Blade Symphony",
+      "aliases": []
+    },
+    "btlserver": {
+      "title": "BATTALION: Legacy",
+      "aliases": []
+    },
+    "btserver": {
+      "title": "Barotrauma",
+      "aliases": []
+    },
+    "ccserver": {
+      "title": "Codename CURE",
+      "aliases": []
+    },
+    "chivalryserver": {
+      "title": "Chivalry: Medieval Warfare",
+      "aliases": [
+        "cmwserver"
+      ]
+    },
+    "citadelserver": {
+      "title": "Citadel: Forged With Fire",
+      "aliases": []
+    },
+    "ckserver": {
+      "title": "Core Keeper",
+      "aliases": []
+    },
+    "cod2server": {
+      "title": "Call of Duty 2",
+      "aliases": []
+    },
+    "cod4server": {
+      "title": "Call of Duty 4",
+      "aliases": []
+    },
+    "codserver": {
+      "title": "Call of Duty",
+      "aliases": []
+    },
+    "coduoserver": {
+      "title": "Call of Duty: United Offensive",
+      "aliases": []
+    },
+    "codwawserver": {
+      "title": "Call of Duty: World at War",
+      "aliases": []
+    },
+    "colserver": {
+      "title": "Colony Survival",
+      "aliases": []
+    },
+    "conanexiles": {
+      "title": "Conan Exiles",
+      "aliases": []
+    },
+    "counterstrike2": {
+      "title": "Counter-Strike 2",
+      "aliases": [
+        "cs2",
+        "cs2server"
+      ]
+    },
+    "counterstrikeglobaloffensive": {
+      "title": "Counter-Strike: Global Offensive (legacy)",
+      "aliases": [
+        "csgo",
+        "csgoserver"
+      ]
+    },
+    "craftopiaserver": {
+      "title": "Craftopia",
+      "aliases": [
+        "ctserver"
+      ]
+    },
+    "cryofallserver": {
+      "title": "CryoFall",
+      "aliases": []
+    },
+    "csczserver": {
+      "title": "Counter-Strike: Condition Zero",
+      "aliases": []
+    },
+    "csserver": {
+      "title": "Counter-Strike",
+      "aliases": []
+    },
+    "cssserver": {
+      "title": "Counter-Strike: Source",
+      "aliases": []
+    },
+    "dabserver": {
+      "title": "Double Action: Boogaloo",
+      "aliases": []
+    },
+    "darkandlightserver": {
+      "title": "Dark and Light",
+      "aliases": []
+    },
+    "dayofdragonsserver": {
+      "title": "Day of Dragons",
+      "aliases": [
+        "dodrserver"
+      ]
+    },
+    "dayzarma2epochserver": {
+      "title": "DayZ Arma 2 Epoch",
+      "aliases": []
+    },
+    "dayzserver": {
+      "title": "DayZ",
+      "aliases": []
+    },
+    "deadmatterserver": {
+      "title": "Dead Matter",
+      "aliases": []
+    },
+    "deadpolyserver": {
+      "title": "DeadPoly",
+      "aliases": []
+    },
+    "dmcserver": {
+      "title": "Deathmatch Classic",
+      "aliases": []
+    },
+    "dodserver": {
+      "title": "Day of Defeat",
+      "aliases": []
+    },
+    "dodsserver": {
+      "title": "Day of Defeat: Source",
+      "aliases": []
+    },
+    "doiserver": {
+      "title": "Day of Infamy",
+      "aliases": []
+    },
+    "dstserver": {
+      "title": "Don't Starve Together",
+      "aliases": []
+    },
+    "ducksideserver": {
+      "title": "DUCKSIDE",
+      "aliases": []
+    },
+    "dysserver": {
+      "title": "Dystopia",
+      "aliases": []
+    },
+    "ecoserver": {
+      "title": "Eco",
+      "aliases": []
+    },
+    "empyrionserver": {
+      "title": "Empyrion - Galactic Survival",
+      "aliases": []
+    },
+    "emserver": {
+      "title": "Empires Mod",
+      "aliases": []
+    },
+    "enshrouded": {
+      "title": "Enshrouded",
+      "aliases": []
+    },
+    "etlegacyserver": {
+      "title": "ET: Legacy",
+      "aliases": [
+        "etlserver"
+      ]
+    },
+    "ets2server": {
+      "title": "Euro Truck Simulator 2",
+      "aliases": []
+    },
+    "exfilserver": {
+      "title": "Exfil",
+      "aliases": []
+    },
+    "factorio": {
+      "title": "Factorio",
+      "aliases": []
+    },
+    "fearthenightserver": {
+      "title": "Fear the Night",
+      "aliases": []
+    },
+    "fofserver": {
+      "title": "Fistful of Frags",
+      "aliases": []
+    },
+    "foundryserver": {
+      "title": "FOUNDRY",
+      "aliases": []
+    },
+    "frozenflameserver": {
+      "title": "Frozen Flame",
+      "aliases": []
+    },
+    "gmodserver": {
+      "title": "Garry\u2019s Mod",
+      "aliases": []
+    },
+    "goldeneyesourceserver": {
+      "title": "GoldenEye: Source",
+      "aliases": []
+    },
+    "gravserver": {
+      "title": "GRAV",
+      "aliases": []
+    },
+    "groundbranchserver": {
+      "title": "GROUND BRANCH",
+      "aliases": []
+    },
+    "gtafivemserver": {
+      "title": "GTA FiveM",
+      "aliases": []
+    },
+    "hcuserver": {
+      "title": "HYPERCHARGE: Unboxed",
+      "aliases": [
+        "hcu"
+      ]
+    },
+    "heatserver": {
+      "title": "Heat",
+      "aliases": []
+    },
+    "hellletlooseserver": {
+      "title": "Hell Let Loose",
+      "aliases": []
+    },
+    "hl2dmserver": {
+      "title": "Half-Life 2: Deathmatch",
+      "aliases": []
+    },
+    "hldmserver": {
+      "title": "Half-Life: Deathmatch",
+      "aliases": []
+    },
+    "hldmsserver": {
+      "title": "Half-Life Deathmatch: Source",
+      "aliases": []
+    },
+    "hogwarpserver": {
+      "title": "HogWarp",
+      "aliases": []
+    },
+    "hurtworldserver": {
+      "title": "Hurtworld",
+      "aliases": [
+        "hw"
+      ]
+    },
+    "hzserver": {
+      "title": "HumanitZ",
+      "aliases": []
+    },
+    "icarusserver": {
+      "title": "Icarus",
+      "aliases": []
+    },
+    "identityserver": {
+      "title": "Identity",
+      "aliases": []
+    },
+    "insserver": {
+      "title": "Insurgency",
+      "aliases": []
+    },
+    "inssserver": {
+      "title": "Insurgency: Sandstorm",
+      "aliases": []
+    },
+    "interstellarriftserver": {
+      "title": "Interstellar Rift",
+      "aliases": []
+    },
+    "iosserver": {
+      "title": "IOSoccer",
+      "aliases": []
+    },
+    "jc2server": {
+      "title": "Just Cause 2 Multiplayer",
+      "aliases": []
+    },
+    "jc3server": {
+      "title": "Just Cause 3 Multiplayer",
+      "aliases": []
+    },
+    "jk2server": {
+      "title": "Jedi Knight II: Jedi Outcast",
+      "aliases": []
+    },
+    "kerbalspaceprogramserver": {
+      "title": "Kerbal Space Program community",
+      "aliases": []
+    },
+    "kf2server": {
+      "title": "Killing Floor 2",
+      "aliases": []
+    },
+    "kfserver": {
+      "title": "Killing Floor",
+      "aliases": []
+    },
+    "l4d2server": {
+      "title": "Left 4 Dead 2",
+      "aliases": []
+    },
+    "l4dserver": {
+      "title": "Left 4 Dead",
+      "aliases": []
+    },
+    "lastoasisserver": {
+      "title": "Last Oasis",
+      "aliases": []
+    },
+    "lifeisfeudalserver": {
+      "title": "Life is Feudal: Your Own",
+      "aliases": []
+    },
+    "longvinterserver": {
+      "title": "Longvinter",
+      "aliases": []
+    },
+    "medievalengineersserver": {
+      "title": "Medieval Engineers",
+      "aliases": []
+    },
+    "memoriesofmarsserver": {
+      "title": "Memories of Mars",
+      "aliases": []
+    },
+    "minecraft.bedrock": {
+      "title": "Minecraft Bedrock Edition",
+      "aliases": [
+        "mcbserver"
+      ]
+    },
+    "minecraft.bungeecord": {
+      "title": "Minecraft BungeeCord",
+      "aliases": []
+    },
+    "minecraft.custom": {
+      "title": "Minecraft custom server",
+      "aliases": []
+    },
+    "minecraft.fabric": {
+      "title": "Minecraft Fabric",
+      "aliases": []
+    },
+    "minecraft.paper": {
+      "title": "Minecraft Paper",
+      "aliases": [
+        "pmcserver"
+      ]
+    },
+    "minecraft.tekkit": {
+      "title": "Minecraft Tekkit",
+      "aliases": []
+    },
+    "minecraft.vanilla": {
+      "title": "Minecraft Vanilla",
+      "aliases": [
+        "mcserver",
+        "minecraft"
+      ]
+    },
+    "minecraft.velocity": {
+      "title": "Minecraft Velocity",
+      "aliases": [
+        "vpmcserver"
+      ]
+    },
+    "minecraft.waterfall": {
+      "title": "Minecraft Waterfall",
+      "aliases": [
+        "wmcserver"
+      ]
+    },
+    "miscreatedserver": {
+      "title": "Miscreated",
+      "aliases": []
+    },
+    "mohaaserver": {
+      "title": "Medal of Honor: Allied Assault",
+      "aliases": []
+    },
+    "mordserver": {
+      "title": "Mordhau",
+      "aliases": [
+        "mhserver"
+      ]
+    },
+    "motortownserver": {
+      "title": "Motor Town: Behind The Wheel",
+      "aliases": []
+    },
+    "mtaserver": {
+      "title": "Multi Theft Auto",
+      "aliases": []
+    },
+    "mumbleserver": {
+      "title": "Mumble",
+      "aliases": []
+    },
+    "mw3server": {
+      "title": "Call of Duty: Modern Warfare 3",
+      "aliases": []
+    },
+    "mxbikesserver": {
+      "title": "MX Bikes",
+      "aliases": []
+    },
+    "mythofempiresserver": {
+      "title": "Myth of Empires",
+      "aliases": []
+    },
+    "ndserver": {
+      "title": "Nuclear Dawn",
+      "aliases": []
+    },
+    "necserver": {
+      "title": "Necesse",
+      "aliases": []
+    },
+    "nightingale": {
+      "title": "Nightingale",
+      "aliases": []
+    },
+    "nmrihserver": {
+      "title": "No More Room in Hell",
+      "aliases": []
+    },
+    "noonesurvivedserver": {
+      "title": "No One Survived",
+      "aliases": []
+    },
+    "notdserver": {
+      "title": "Night of the Dead",
+      "aliases": []
+    },
+    "ns2cserver": {
+      "title": "NS2: Combat",
+      "aliases": []
+    },
+    "ns2server": {
+      "title": "Natural Selection 2",
+      "aliases": []
+    },
+    "nsserver": {
+      "title": "Natural Selection",
+      "aliases": []
+    },
+    "ohdserver": {
+      "title": "Operation: Harsh Doorstop",
+      "aliases": []
+    },
+    "onsetserver": {
+      "title": "Onset",
+      "aliases": []
+    },
+    "opforserver": {
+      "title": "Opposing Force",
+      "aliases": []
+    },
+    "outpostzeroserver": {
+      "title": "Outpost Zero",
+      "aliases": []
+    },
+    "palworld": {
+      "title": "Palworld",
+      "aliases": [
+        "pwserver"
+      ]
+    },
+    "pathoftitansserver": {
+      "title": "Path of Titans",
+      "aliases": []
+    },
+    "pcars2server": {
+      "title": "Project CARS 2",
+      "aliases": [
+        "pc2server"
+      ]
+    },
+    "pcarserver": {
+      "title": "Project CARS",
+      "aliases": [
+        "pcserver"
+      ]
+    },
+    "pixarkserver": {
+      "title": "PixARK",
+      "aliases": []
+    },
+    "police1013server": {
+      "title": "Police 1013",
+      "aliases": []
+    },
+    "primalcarnageextinctionserver": {
+      "title": "Primal Carnage: Extinction",
+      "aliases": []
+    },
+    "projectreclaimer": {
+      "title": "Project Reclaimer",
+      "aliases": []
+    },
+    "projectzomboid": {
+      "title": "Project Zomboid",
+      "aliases": [
+        "pzserver"
+      ]
+    },
+    "pvkiiserver": {
+      "title": "Pirates Vikings & Knights II",
+      "aliases": []
+    },
+    "pvrserver": {
+      "title": "Pavlov VR",
+      "aliases": []
+    },
+    "q2server": {
+      "title": "Quake 2",
+      "aliases": []
+    },
+    "q3server": {
+      "title": "Quake 3 Arena",
+      "aliases": []
+    },
+    "q4server": {
+      "title": "Quake 4",
+      "aliases": []
+    },
+    "qlserver": {
+      "title": "Quake Live",
+      "aliases": []
+    },
+    "qwserver": {
+      "title": "QuakeWorld",
+      "aliases": []
+    },
+    "readyornotserver": {
+      "title": "Ready or Not",
+      "aliases": []
+    },
+    "redmserver": {
+      "title": "RedM",
+      "aliases": []
+    },
+    "reignofdwarfserver": {
+      "title": "Reign Of Dwarf",
+      "aliases": []
+    },
+    "reignofkingsserver": {
+      "title": "Reign Of Kings",
+      "aliases": []
+    },
+    "remnantsserver": {
+      "title": "Remnants",
+      "aliases": []
+    },
+    "returntomoriaserver": {
+      "title": "Return to Moria",
+      "aliases": []
+    },
+    "ricochetserver": {
+      "title": "Ricochet",
+      "aliases": []
+    },
+    "rimworldtogetherserver": {
+      "title": "RimWorld Together",
+      "aliases": []
+    },
+    "ror2server": {
+      "title": "Risk of Rain 2",
+      "aliases": []
+    },
+    "roserver": {
+      "title": "Red Orchestra: Ostfront 41-45",
+      "aliases": []
+    },
+    "rs2server": {
+      "title": "Rising Storm 2: Vietnam",
+      "aliases": [
+        "risingstorm2vietnam"
+      ]
+    },
+    "rtcwserver": {
+      "title": "Return to Castle Wolfenstein",
+      "aliases": []
+    },
+    "rust": {
+      "title": "Rust",
+      "aliases": []
+    },
+    "rwserver": {
+      "title": "Rising World",
+      "aliases": []
+    },
+    "saleblazersserver": {
+      "title": "Saleblazers",
+      "aliases": []
+    },
+    "sampserver": {
+      "title": "San Andreas Multiplayer",
+      "aliases": []
+    },
+    "satisfactory": {
+      "title": "Satisfactory",
+      "aliases": [
+        "sfserver"
+      ]
+    },
+    "sbotsserver": {
+      "title": "StickyBots",
+      "aliases": [
+        "sbots"
+      ]
+    },
+    "scpslserver": {
+      "title": "SCP: Secret Laboratory",
+      "aliases": [
+        "scpslsmserver"
+      ]
+    },
+    "scumserver": {
+      "title": "SCUM",
+      "aliases": []
+    },
+    "seserver": {
+      "title": "Space Engineers",
+      "aliases": []
+    },
+    "sevendaystodie": {
+      "title": "7 Days to Die",
+      "aliases": [
+        "sdtdserver"
+      ]
+    },
+    "sfcserver": {
+      "title": "SourceForts Classic",
+      "aliases": []
+    },
+    "silicaserver": {
+      "title": "Silica",
+      "aliases": []
+    },
+    "skyrimtogetherrebornserver": {
+      "title": "Skyrim Together Reborn",
+      "aliases": []
+    },
+    "smallandserver": {
+      "title": "Smalland",
+      "aliases": []
+    },
+    "sniperelite4server": {
+      "title": "Sniper Elite 4",
+      "aliases": []
+    },
+    "sof2server": {
+      "title": "Soldier of Fortune 2: Double Helix Gold",
+      "aliases": []
+    },
+    "solserver": {
+      "title": "Soldat",
+      "aliases": []
+    },
+    "sonsoftheforestserver": {
+      "title": "Sons Of The Forest",
+      "aliases": []
+    },
+    "soulmask": {
+      "title": "Soulmask",
+      "aliases": [
+        "smserver"
+      ]
+    },
+    "squad44server": {
+      "title": "Squad 44",
+      "aliases": []
+    },
+    "squadserver": {
+      "title": "Squad",
+      "aliases": []
+    },
+    "ss14server": {
+      "title": "Space Station 14",
+      "aliases": []
+    },
+    "starbound": {
+      "title": "Starbound",
+      "aliases": [
+        "sbserver"
+      ]
+    },
+    "starruptureserver": {
+      "title": "StarRupture",
+      "aliases": []
+    },
+    "stationeersserver": {
+      "title": "Stationeers",
+      "aliases": [
+        "stserver"
+      ]
+    },
+    "staxelserver": {
+      "title": "Staxel",
+      "aliases": []
+    },
+    "stnserver": {
+      "title": "Survive the Nights",
+      "aliases": []
+    },
+    "stormworksserver": {
+      "title": "Stormworks",
+      "aliases": []
+    },
+    "subnauticaserver": {
+      "title": "Subnautica community",
+      "aliases": []
+    },
+    "subsistenceserver": {
+      "title": "Subsistence",
+      "aliases": []
+    },
+    "sunkenlandserver": {
+      "title": "Sunkenland",
+      "aliases": []
+    },
+    "svenserver": {
+      "title": "Sven Co-op",
+      "aliases": []
+    },
+    "teamfortress2": {
+      "title": "Team Fortress 2",
+      "aliases": [
+        "tf2",
+        "tf2server"
+      ]
+    },
+    "terraria.tmodloader": {
+      "title": "Terraria tModLoader",
+      "aliases": []
+    },
+    "terraria.tshock": {
+      "title": "Terraria TShock",
+      "aliases": []
+    },
+    "terraria.vanilla": {
+      "title": "Terraria vanilla",
+      "aliases": [
+        "terrariaserver",
+        "terraria"
+      ]
+    },
+    "terratechworldsserver": {
+      "title": "TerraTech Worlds",
+      "aliases": []
+    },
+    "tf2cserver": {
+      "title": "Team Fortress 2 Classified",
+      "aliases": [
+        "tf2c",
+        "tf2classified",
+        "tf2classifiedserver"
+      ]
+    },
+    "tfcserver": {
+      "title": "Team Fortress Classic",
+      "aliases": []
+    },
+    "theforestserver": {
+      "title": "The Forest",
+      "aliases": []
+    },
+    "thefrontserver": {
+      "title": "The Front",
+      "aliases": [
+        "tfserver"
+      ]
+    },
+    "tiserver": {
+      "title": "The Isle",
+      "aliases": []
+    },
+    "trackmaniaserver": {
+      "title": "Trackmania",
+      "aliases": []
+    },
+    "ts3server": {
+      "title": "TeamSpeak 3",
+      "aliases": []
+    },
+    "tsserver": {
+      "title": "The Specialists",
+      "aliases": []
+    },
+    "tuserver": {
+      "title": "Tower Unite",
+      "aliases": []
+    },
+    "twserver": {
+      "title": "Teeworlds",
+      "aliases": []
+    },
+    "unturned": {
+      "title": "Unturned",
+      "aliases": [
+        "untserver"
+      ]
+    },
+    "ut2k4server": {
+      "title": "Unreal Tournament 2004",
+      "aliases": []
+    },
+    "ut3server": {
+      "title": "Unreal Tournament 3",
+      "aliases": []
+    },
+    "ut99server": {
+      "title": "Unreal Tournament (1999)",
+      "aliases": [
+        "utserver"
+      ]
+    },
+    "valheim": {
+      "title": "Valheim",
+      "aliases": [
+        "vhserver"
+      ]
+    },
+    "veinserver": {
+      "title": "VEIN",
+      "aliases": []
+    },
+    "vintagestoryserver": {
+      "title": "Vintage Story",
+      "aliases": [
+        "vintsserver"
+      ]
+    },
+    "vrserver": {
+      "title": "V Rising",
+      "aliases": []
+    },
+    "vsserver": {
+      "title": "Vampire Slayer",
+      "aliases": []
+    },
+    "warbandserver": {
+      "title": "Mount & Blade: Warband",
+      "aliases": []
+    },
+    "wetserver": {
+      "title": "Wolfenstein: Enemy Territory",
+      "aliases": [
+        "wet"
+      ]
+    },
+    "wfserver": {
+      "title": "Warfork",
+      "aliases": []
+    },
+    "wreckfestserver": {
+      "title": "Wreckfest",
+      "aliases": []
+    },
+    "wurmserver": {
+      "title": "Wurm Unlimited",
+      "aliases": []
+    },
+    "xntserver": {
+      "title": "Xonotic",
+      "aliases": []
+    },
+    "zmrserver": {
+      "title": "Zombie Master: Reborn",
+      "aliases": []
+    },
+    "zpsserver": {
+      "title": "Zombie Panic! Source",
+      "aliases": []
+    }
+  }
+}

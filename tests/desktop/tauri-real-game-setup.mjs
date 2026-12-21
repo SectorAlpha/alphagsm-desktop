@@ -2,7 +2,7 @@
 // directory and starts it on an ephemeral port. It never changes HOME.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -204,7 +204,11 @@ try {
   const portInput = await browser.$('//label[contains(.,"Game port")]/input');
   await portInput.waitForDisplayed({ timeout: 15000 });
   await portInput.setValue(String(port));
-  const directoryInput = await browser.$('//label[contains(.,"Installation folder")]/input');
+  const folderOverride = await browser.$('//label[contains(.,"Use a different folder for this server")]/input[@type="checkbox"]');
+  await folderOverride.waitForDisplayed({ timeout: 15000 });
+  await folderOverride.click();
+  const directoryInput = await browser.$('//label[span[normalize-space()="Server installation folder"]]/input');
+  await directoryInput.waitForDisplayed({ timeout: 15000 });
   await directoryInput.setValue(gameDir);
   await browser.$("button=Download & set up").waitForEnabled({ timeout: 15000 });
   await browser.$("button=Download & set up").click();
@@ -215,7 +219,9 @@ try {
   }, { timeout: 300000, timeoutMsg: "The real game installation did not finish" });
   assert(!installationFailed, "The real game installation failed. See GUI diagnostics below.");
   const definition = JSON.parse(readFileSync(path.join(conf, "lan-adventure.json"), "utf8"));
-  assert.equal(definition.dir, gameDir, "Game setup escaped the selected installation folder");
+  // Use native resolution to expand Windows 8.3 aliases such as RUNNER~1,
+  // matching Python's Path.resolve(); Node's JS realpath preserves the alias.
+  assert.equal(realpathSync.native(definition.dir), realpathSync.native(gameDir), "Game setup escaped the selected installation folder");
   assert.equal(Number(definition.port), port);
   assert(existsSync(path.join(gameDir, definition.exe_name)), "Real executable was not installed");
   console.log("GUI downloaded and installed the real dedicated server.");
@@ -305,6 +311,23 @@ try {
   catch { console.error("The isolated world import diagnostics could not finish."); }
   if (isVerifiedEmbeddedSession(browser)) {
     try {
+      // The acceptance profile is isolated and contains only this test server.
+      // Collapsed <details> hide job output from WebDriver's body.getText().
+      const jobs = await browser.execute(() => {
+        const records = JSON.parse(localStorage.getItem("alphagsm.jobHistory") ?? "[]");
+        return records.filter((job) => job.serverId === "lan-adventure").slice(0, 4).map((job) => ({
+          id: job.id, command: job.command, status: job.status, exitCode: job.exitCode,
+          error: job.error,
+        }));
+      });
+      // Persisted history deliberately strips raw lines. The native collector
+      // retains them even after a failed process exits.
+      for (const job of jobs) {
+        const state = await invoke("get_local_job_state", { jobId: job.id }).catch(() => null);
+        job.rawLines = (state?.lines ?? []).slice(-80).map((line) => line.slice(0, 2048));
+      }
+      console.error("Isolated game job diagnostics:", JSON.stringify(jobs));
+      if (process.env.ALPHAGSM_REAL_GAME_EVIDENCE) writeFileSync(`${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.jobs.json`, `${JSON.stringify(jobs, null, 2)}\n`);
       console.error("GUI failure state:", (await browser.$("body").getText()).slice(0, 10000));
       console.error("Setup inspection:", await invoke("inspect_local_setup", { moduleId: "terraria.vanilla" }));
       await browser.saveScreenshot(process.env.ALPHAGSM_REAL_GAME_EVIDENCE ? `${process.env.ALPHAGSM_REAL_GAME_EVIDENCE}.failure.png` : path.join(os.tmpdir(), "alphagsm-real-game-gui-failure.png"));

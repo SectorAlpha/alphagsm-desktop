@@ -98,7 +98,7 @@ async function loadImageElement(imageDataUrl: string): Promise<HTMLImageElement>
   });
 }
 
-export async function optimizeBannerImageFile(file: File): Promise<string> {
+export async function optimizeBannerImageFile(file: File, kind: "picture" | "logo" = "picture"): Promise<string> {
   const imageDataUrl = await readFileAsDataUrl(file);
   const image = await loadImageElement(imageDataUrl);
   const { width, height } = getScaledBannerDimensions(
@@ -106,15 +106,17 @@ export async function optimizeBannerImageFile(file: File): Promise<string> {
     image.naturalHeight || image.height,
   );
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  const scale = kind === "logo" ? Math.min(1, 600 / width, 240 / height) : 1;
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
 
   const context = canvas.getContext("2d");
   if (!context) {
     throw new Error("Banner image could not be processed.");
   }
 
-  context.drawImage(image, 0, 0, width, height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (kind === "logo") return canvas.toDataURL("image/png");
   return canvas.toDataURL("image/jpeg", SERVER_BANNER_JPEG_QUALITY);
 }
 

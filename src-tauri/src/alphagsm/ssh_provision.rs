@@ -2,12 +2,14 @@ use super::catalog::LocalGameModule;
 use super::ssh_session::spawn_streaming_ssh;
 use super::ssh_target::{ssh_bounded_exec_args, SshTarget};
 use serde_json::{json, Value};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 const HELPER: &str = include_str!("ssh_provision_helper.py");
+const FOLDER_GUARD: &str = include_str!("../../scripts/installation_folder_guard.py");
 
 #[derive(Clone, Copy)]
 pub enum ProvisionAction<'a> {
@@ -15,9 +17,11 @@ pub enum ProvisionAction<'a> {
         server_id: &'a str,
         module_id: &'a str,
         run_setup: bool,
+        install_directory: Option<&'a str>,
     },
     Setup {
         server_id: &'a str,
+        install_directory: Option<&'a str>,
     },
 }
 
@@ -51,25 +55,136 @@ fn validate_id(value: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_remote_install_directory(folder: &str) -> Result<(), String> {
+    if !folder.starts_with('/') || folder.len() > 4096 || folder.chars().any(char::is_control) {
+        return Err("Choose an absolute installation folder on this SSH node.".into());
+    }
+    Ok(())
+}
+
 fn helper_argv(
     target: &SshTarget,
     mode: &str,
     server_id: &str,
     module_id: &str,
     run_setup: bool,
+    install_directory: Option<&str>,
 ) -> Vec<String> {
     vec![
         "python3".into(),
         "-u".into(),
         "-c".into(),
-        HELPER.into(),
+        format!("{FOLDER_GUARD}\n{HELPER}"),
         mode.into(),
         target.remote_bin.clone(),
         target.remote_data_path.clone(),
         server_id.into(),
         module_id.into(),
         run_setup.to_string(),
+        install_directory.unwrap_or_default().into(),
     ]
+}
+
+pub fn default_remote_installation_folder(
+    program: &Path,
+    target: &SshTarget,
+    known_hosts: &Path,
+) -> Result<String, String> {
+    let mut remote = vec!["timeout".into(), "--kill-after=0.5s".into(), "5s".into()];
+    remote.extend(helper_argv(
+        target,
+        "installation-folder",
+        "",
+        "",
+        false,
+        None,
+    ));
+    let args = ssh_bounded_exec_args(target, known_hosts, &remote)?;
+    let bytes = bounded_folder_discovery(Command::new(program).args(args), Duration::from_secs(6))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "The SSH node returned an invalid installation folder.".to_string())?;
+    let folder = value
+        .get("folder")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "The SSH node returned an invalid installation folder.".to_string())?;
+    validate_remote_install_directory(folder)?;
+    Ok(folder.into())
+}
+
+fn bounded_folder_discovery(command: &mut Command, limit: Duration) -> Result<Vec<u8>, String> {
+    super::runtime_paths::configure_background_command(command);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "The SSH installation folder could not be inspected.".to_string())?;
+    let pipe = child.stdout.take().expect("piped folder discovery");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe.take(8193).read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + limit;
+    let mut bytes = None;
+    let mut status = None;
+    loop {
+        if bytes.is_none() {
+            match receiver.try_recv() {
+                Ok(Ok(output)) if output.len() <= 8192 => bytes = Some(output),
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(result) => status = result,
+                Err(_) => break,
+            }
+        }
+        if let (Some(status), Some(bytes)) = (status, bytes.as_mut()) {
+            if status.success() {
+                return Ok(std::mem::take(bytes));
+            }
+            break;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("taskkill");
+        super::runtime_paths::configure_background_command(&mut command);
+        if let Ok(mut cleanup) = command
+            .args(["/F", "/T", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while matches!(cleanup.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = cleanup.kill();
+            let _ = cleanup.wait();
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("The SSH installation folder could not be inspected. Check node connectivity and try again.".into())
 }
 
 pub fn list_remote_game_modules(
@@ -80,7 +195,7 @@ pub fn list_remote_game_modules(
     let args = ssh_bounded_exec_args(
         target,
         known_hosts,
-        &helper_argv(target, "catalog", "", "", false),
+        &helper_argv(target, "catalog", "", "", false, None),
     )?;
     let output = Command::new(program)
         .args(args)
@@ -141,24 +256,38 @@ pub fn stream_remote_provision_emitting<F>(
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
-    let (mode, server_id, module_id, run_setup) = match action {
+    let (mode, server_id, module_id, run_setup, install_directory) = match action {
         ProvisionAction::Create {
             server_id,
             module_id,
             run_setup,
+            install_directory,
         } => {
             validate_provisioning_ids(server_id, Some(module_id))?;
-            ("create", server_id, module_id, run_setup)
+            ("create", server_id, module_id, run_setup, install_directory)
         }
-        ProvisionAction::Setup { server_id } => {
+        ProvisionAction::Setup {
+            server_id,
+            install_directory,
+        } => {
             validate_provisioning_ids(server_id, None)?;
-            ("setup", server_id, "", false)
+            ("setup", server_id, "", false, install_directory)
         }
     };
+    if let Some(folder) = install_directory {
+        validate_remote_install_directory(folder)?;
+    }
     let args = ssh_bounded_exec_args(
         target,
         known_hosts,
-        &helper_argv(target, mode, server_id, module_id, run_setup),
+        &helper_argv(
+            target,
+            mode,
+            server_id,
+            module_id,
+            run_setup,
+            install_directory,
+        ),
     )?;
     let mut preview = vec![quote(&target.remote_bin), quote(server_id), quote(mode)];
     if mode == "create" {
@@ -169,6 +298,9 @@ where
             preview.push(quote("setup"));
         }
         preview.push(quote("--noask"));
+    }
+    if let Some(folder) = install_directory {
+        preview.push(format!("(installation folder: {})", quote(folder)));
     }
     emit(
         "job:line",
@@ -214,6 +346,38 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn ssh_default_folder_is_home_based_and_uses_fixed_bounded_trusted_probe() {
+        let (root, program, target) = fixture("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '%s\\n' '{\"folder\":\"/home/operator/AlphaGSM/servers\"}'\n");
+        let folder =
+            default_remote_installation_folder(&program, &target, &root.join("known_hosts"))
+                .unwrap();
+        assert_eq!(folder, "/home/operator/AlphaGSM/servers");
+        let args = fs::read_to_string(root.join("args")).unwrap();
+        assert!(args.contains("StrictHostKeyChecking=yes"));
+        assert!(args.contains("'timeout' '--kill-after=0.5s' '5s' 'python3'"));
+        assert!(args.contains("'installation-folder'"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ssh_folder_discovery_deadline_kills_and_reaps_its_child() {
+        let (root, program, _) =
+            fixture("#!/bin/sh\nprintf '%s' \"$$\" > \"$(dirname \"$0\")/pid\"\nsleep 60\n");
+        let began = Instant::now();
+        assert!(
+            bounded_folder_discovery(&mut Command::new(&program), Duration::from_millis(100))
+                .is_err()
+        );
+        assert!(began.elapsed() < Duration::from_secs(2));
+        let pid: i32 = fs::read_to_string(root.join("pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn fixture(script: &str) -> (PathBuf, PathBuf, SshTarget) {
         static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -279,6 +443,7 @@ mod tests {
                 server_id: "--help",
                 module_id: "tf2",
                 run_setup: true,
+                install_directory: None,
             },
         );
         assert!(result.unwrap_err().starts_with("Server id"));
@@ -295,8 +460,12 @@ mod tests {
                     server_id,
                     module_id: "tf2",
                     run_setup: true,
+                    install_directory: None,
                 },
-                ProvisionAction::Setup { server_id },
+                ProvisionAction::Setup {
+                    server_id,
+                    install_directory: None,
+                },
             ] {
                 let error = stream_remote_provision_emitting(
                     |_, _| panic!("invalid server id emitted a job event"),
@@ -350,12 +519,14 @@ mod tests {
         let action = if setup {
             ProvisionAction::Setup {
                 server_id: "new-01",
+                install_directory: None,
             }
         } else {
             ProvisionAction::Create {
                 server_id: "new-01",
                 module_id: "tf2",
                 run_setup: true,
+                install_directory: None,
             }
         };
         stream_remote_provision_emitting(
@@ -440,6 +611,7 @@ mod tests {
             &root.join("known_hosts"),
             ProvisionAction::Setup {
                 server_id: "new-01",
+                install_directory: None,
             },
         )
         .unwrap_err();

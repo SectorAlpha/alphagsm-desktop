@@ -1,5 +1,5 @@
 const verifiedSessions = new WeakSet();
-const buildGuidance = "This native test requires AlphaGSM Ops with its embedded frontend. Build with ALPHAGSM_RUNTIME_PACK_DIR set using npx tauri build --debug --no-bundle, or select an installed release with ALPHAGSM_DESKTOP_BINARY.";
+const buildGuidance = "This native test requires alphagsm-desktop with its embedded frontend. Build with ALPHAGSM_RUNTIME_PACK_DIR set using npx tauri build --debug --no-bundle, or select an installed release with ALPHAGSM_DESKTOP_BINARY.";
 
 function originCategory(href) {
   if (href === "about:blank") return "blank";
@@ -32,7 +32,7 @@ export async function assertEmbeddedDesktopSession(session) {
         complete: document.readyState === "complete",
       }));
       readiness = { originCategory: originCategory(identity?.href),
-        titleMatches: identity?.title === "AlphaGSM Ops", bridgeCallable: identity?.bridge === true };
+        titleMatches: identity?.title === "alphagsm-desktop", bridgeCallable: identity?.bridge === true };
       if (readiness.originCategory === "other") {
         // Return from WebDriver's polling loop immediately; callback exceptions
         // may otherwise be retried until its deadline.

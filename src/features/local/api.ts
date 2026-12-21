@@ -672,6 +672,7 @@ export async function createLocalServer(
   serverId: string,
   moduleId: string,
   runSetup: boolean,
+  installDirectory?: string,
 ): Promise<CreateLocalServerResult> {
   if (!isTauriRuntime()) {
     throw new Error(DESKTOP_ONLY_SERVER_MESSAGE);
@@ -681,6 +682,7 @@ export async function createLocalServer(
     serverId,
     moduleId,
     runSetup,
+    ...(installDirectory !== undefined ? { installDirectory } : {}),
   });
 }
 
@@ -832,6 +834,7 @@ export async function createLocalServerStreaming(
   runSetup: boolean,
   eulaAccepted?: boolean,
   setupValues?: import("../setup/gameRequirementsApi").GameSetupValues,
+  installDirectory?: string,
 ): Promise<string> {
   assertDesktopRuntime();
   return invoke<string>("create_local_server_streaming", {
@@ -841,6 +844,7 @@ export async function createLocalServerStreaming(
     runSetup,
     ...(eulaAccepted !== undefined ? { eulaAccepted } : {}),
     ...(setupValues !== undefined ? { setupValues } : {}),
+    ...(installDirectory !== undefined ? { installDirectory } : {}),
   });
 }
 

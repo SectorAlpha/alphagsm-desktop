@@ -108,7 +108,7 @@ def install_macos(artifact, root):
     mount = root / "volume"
     mount.mkdir()
     # Reserve only our app name. Refuse to replace anything at that path.
-    destination = Path("/Applications/AlphaGSM Ops.app")
+    destination = Path("/Applications/alphagsm-desktop.app")
     destination.mkdir()
     try:
         run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, artifact])

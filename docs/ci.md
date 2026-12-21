@@ -41,7 +41,7 @@ artifacts; draft publication requires all six targets and remains opt-in.
 
 ### Binary downloads and release drafts
 
-Each native build records the package SHA-256 after the installed AlphaGSM Ops window displays the Server Library. Windows tests both NSIS and MSI, macOS installs from a mounted DMG, and Linux tests the DEB on Ubuntu 24.04, RPM on Fedora 44 and AppImage on Ubuntu. The AppImage receipt records whether FUSE or the runtime's extraction fallback ran. The deeper game and setup journeys still run separately.
+Each native build records the package SHA-256 after the installed alphagsm-desktop window displays the Server Library. Windows tests both NSIS and MSI, macOS installs from a mounted DMG, and Linux tests the DEB on Ubuntu 24.04, RPM on Fedora 44 and AppImage on Ubuntu. The AppImage receipt records whether FUSE or the runtime's extraction fallback ran. The deeper game and setup journeys still run separately.
 
 The `desktop-installers-<target>` artifacts contain only that target's installers and checksums. The `desktop-bundle-<target>` evidence artifacts contain native launch receipts, runtime verification and diagnostic files. The final job downloads the installer artifacts, checks their hashes again and requires the complete set of twelve before preparing a draft.
 

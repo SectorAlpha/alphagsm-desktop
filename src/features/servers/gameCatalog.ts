@@ -1,3 +1,4 @@
+import artworkCatalog from "../../assets/game-art/catalog.json";
 import type { LocalGameModule } from "../local/api";
 
 // An editorial selection for browser browsing. Only a machine's own catalog
@@ -6,7 +7,7 @@ const titles: [id: string, name: string, aliases?: string[]][] = [
   ["minecraft.vanilla", "Minecraft / Vanilla", ["mc", "vanilla"]],
   ["teamfortress2", "Team Fortress 2", ["tf", "tf2"]],
   ["counterstrike2", "Counter-Strike 2", ["cs2", "cs2server"]],
-  ["arksurvivalascended", "ARK: Survival Ascended", ["ark", "ark.ascended"]],
+  ["arksurvivalascended", "ARK: Survival Ascended", ["ark.ascended"]],
   ["rust", "Rust"],
   ["valheim", "Valheim"],
   ["l4d2server", "Left 4 Dead 2", ["l4d2"]],
@@ -16,14 +17,41 @@ const titles: [id: string, name: string, aliases?: string[]][] = [
   ["satisfactory", "Satisfactory"],
   ["palworld", "Palworld"],
 ];
+const listed = new Set(titles.map(([id]) => id));
+for (const [id, game] of Object.entries(artworkCatalog.games)) {
+  if (!listed.has(id)) titles.push([id, game.title, game.aliases]);
+}
 export const browserGames: LocalGameModule[] = titles.map(([id, displayName, aliases = []]) => ({
-  id, displayName, aliases, namespace: id.includes(".") ? id.split(".")[0] : null,
+  id, displayName, aliases: [...new Set([...aliases, ...(artworkCatalog.games[id as keyof typeof artworkCatalog.games]?.aliases ?? [])])], namespace: id.includes(".") ? id.split(".")[0] : null,
   supported: false, disabledReason: null,
 }));
 
 const knownTitles = new Map<string, LocalGameModule>();
 for (const title of browserGames) {
   for (const key of [title.id, ...title.aliases]) knownTitles.set(key, title);
+}
+
+export type GameSort = "popular" | "name";
+
+// Curated discovery order, not a live player-count leaderboard. Keep unlisted
+// modules discoverable alphabetically and resolve machine IDs through aliases.
+const popularPicks = [
+  "minecraft.vanilla", "counterstrike2", "rust", "terraria.vanilla", "dayzserver",
+  "ark", "arksurvivalascended", "valheim", "palworld", "projectzomboid",
+  "sevendaystodie", "l4d2server", "teamfortress2", "satisfactory", "factorio",
+  "gmodserver", "arma3server", "unturned", "dstserver", "conanexiles",
+];
+const popularRanks = new Map(popularPicks.map((id, rank) => [id, rank]));
+const gameNames = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+
+export function sortGames(modules: LocalGameModule[], order: GameSort): LocalGameModule[] {
+  const rank = (game: LocalGameModule) => {
+    const id = knownTitles.get(game.id.toLowerCase())?.id ?? game.id.toLowerCase();
+    return popularRanks.get(id) ?? Number.MAX_SAFE_INTEGER;
+  };
+  return [...modules].sort((a, b) =>
+    (order === "popular" ? rank(a) - rank(b) : 0) ||
+    gameNames.compare(a.displayName, b.displayName) || gameNames.compare(a.id, b.id));
 }
 
 export function presentGame(module: LocalGameModule): LocalGameModule {

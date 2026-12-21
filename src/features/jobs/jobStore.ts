@@ -13,7 +13,7 @@ export type JobTarget =
   | { transport: "local" }
   | { transport: "ssh"; nodeId: string; nodeName?: string };
 
-export type InstallIntent = { moduleId: string; runSetup: boolean };
+export type InstallIntent = { moduleId: string; runSetup: boolean; installDirectory?: string };
 
 export type JobRecord = {
   id: string;
@@ -132,7 +132,8 @@ export function readStoredJob(value: unknown): JobRecord | null {
   const install = value.install;
   if (install !== undefined && (!isObject(install)
     || typeof install.moduleId !== "string" || !install.moduleId
-    || typeof install.runSetup !== "boolean")) return null;
+    || typeof install.runSetup !== "boolean"
+    || (install.installDirectory !== undefined && typeof install.installDirectory !== "string"))) return null;
 
   // Older records may omit arrays. Present values must have the shape consumed by the registry and UI.
   const rawLines = value.rawLines ?? [];

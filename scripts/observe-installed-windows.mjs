@@ -44,7 +44,7 @@ try {
     ready: document.readyState === "complete",
     bridge: typeof window.__TAURI_INTERNALS__?.invoke === "function",
   }));
-  if (rendered.title !== "AlphaGSM Ops" || !rendered.ready || !rendered.bridge) {
+  if (rendered.title !== "alphagsm-desktop" || !rendered.ready || !rendered.bridge) {
     throw new Error("The rendered page did not have the installed desktop identity");
   }
 
@@ -58,8 +58,8 @@ try {
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
     { encoding: "utf8", timeout: 10000 }).trim().replace(/^\uFEFF/, ""));
   if (realpathSync.native(result.path).toLowerCase() !== realpathSync.native(binary).toLowerCase() ||
-      !result.handle || !result.responding || result.title !== "AlphaGSM Ops") {
-    throw new Error("The installed process did not own a responding AlphaGSM Ops main window");
+      !result.handle || !result.responding || result.title !== "alphagsm-desktop") {
+    throw new Error("The installed process did not own a responding alphagsm-desktop main window");
   }
   console.log(JSON.stringify({ pid: Number(owner), executable: result.path, windowHandle: result.handle,
     title: result.title, heading: "Server Library", bridge: rendered.bridge }));

@@ -51,6 +51,12 @@ afterEach(() => {
 });
 
 describe("useJobStream ownership", () => {
+  it("preserves an explicit folder through the shared create job", async () => {
+    const hook = renderHook(() => useJobStream());
+    await act(async () => { await hook.result.current.startCreateJob("friday", "tf2", true, "Friday", undefined, undefined, "/srv/friday"); });
+    expect(native.create).toHaveBeenCalledWith(expect.any(String), "friday", "tf2", true, undefined, undefined, "/srv/friday");
+    expect(hook.result.current.state.job?.install).toEqual({ moduleId: "tf2", runSetup: true, installDirectory: "/srv/friday" });
+  });
   it("collects after the originating hook unmounts and shows live output and archived completion on Jobs", async () => {
     const origin = renderHook(() => useJobStream());
     let id: string | null = null;

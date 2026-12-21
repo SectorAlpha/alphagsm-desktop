@@ -1,0 +1,502 @@
+{
+  "accserver": {
+    "reason": "Kunos requires express written consent to reproduce and distribute artwork unless the documentation permits it. No applicable exception identified.",
+    "source": "https://store.steampowered.com/eula/805550_eula_0"
+  },
+  "acserver": {
+    "reason": "Kunos limits the software to private use and restricts reproduction and distribution. No separate permission for bundled artwork identified.",
+    "source": "https://store.steampowered.com/eula/244210_eula_0?eulaLang=english"
+  },
+  "argoserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "ark": {
+    "source": "https://survivetheark.com/index.php?/fan_content_guidelines/",
+    "reason": "ARK fan use is generally noncommercial. Video exceptions do not clear an app banner."
+  },
+  "arksurvivalascended": {
+    "source": "https://survivetheark.com/index.php?/fan_content_guidelines/",
+    "reason": "ARK fan use is generally noncommercial. Video exceptions do not clear an app banner."
+  },
+  "arma2coserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.altislife": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.desolationredux": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.epoch": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.exile": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.headless": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.vanilla": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3.wasteland": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3altislifeserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3desolationreduxserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3epochserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3exileserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3headlessserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3server": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "arma3wastelandserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "armarserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "astroneerserver": {
+    "reason": "System Era requires written consent to reproduce or distribute any part of the software. No grant for game artwork in this desktop client identified.",
+    "source": "https://store.steampowered.com/eula/361420_eula_0"
+  },
+  "atsserver": {
+    "reason": "SCS marks its press images and logos for editorial use. The press page gives no permission to redistribute them as application assets.",
+    "source": "https://www.scssoft.com/press/?lang=en"
+  },
+  "avserver": {
+    "source": "https://www.avorion.net/?section=termsofuse",
+    "reason": "The software redistribution terms restrict commercial redistribution and do not grant general art rights."
+  },
+  "bannerlordserver": {
+    "reason": "TaleWorlds supplies Bannerlord logos and screenshots in a press kit. No express licence for bundling those files in software was found there.",
+    "source": "https://www.taleworlds.com/en/Press"
+  },
+  "bf1942server": {
+    "source": "https://help.ea.com/en/articles/security-and-rules/ea-content-policy/",
+    "reason": "EA’s fan policy restricts combinations with third-party products."
+  },
+  "bfvserver": {
+    "source": "https://help.ea.com/en/articles/security-and-rules/ea-content-policy/",
+    "reason": "EA’s fan policy restricts combinations with third-party products."
+  },
+  "blackops3server": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "brickadiaserver": {
+    "source": "https://brickadia.com/terms/",
+    "reason": "The content terms describe local display and restrict sublicensing. No separate artwork grant verified."
+  },
+  "bsserver": {
+    "source": "https://commons.wikimedia.org/wiki/File:Blade_Symphony_-_Phalanx_tranquillity.jpg",
+    "reason": "File-specific permission only. Wikimedia VRT 2015013010020801."
+  },
+  "cod2server": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "cod4server": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "codserver": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "coduoserver": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "codwawserver": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "conanexiles": {
+    "reason": "Funcom requires a licence for its and its licensors’ logos and reserves rights in game artwork. The mod terms give no separate permission for this app.",
+    "source": "https://store.steampowered.com/eula/931580_eula_0"
+  },
+  "counterstrike2": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "General game terms do not establish a blanket grant. See the separate file-specific evidence and the trademark review."
+  },
+  "counterstrikeglobaloffensive": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "craftopiaserver": {
+    "reason": "Pocketpair permits fan works subject to commercial and branding limits. The guidelines give no grant to bundle original logos or screenshots in software.",
+    "source": "https://pocketpair.jp/en/guidelines-derivativework-en/"
+  },
+  "csczserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "csserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "cssserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "dayofdragonsserver": {
+    "source": "https://dayofdragons.com/terms-of-use/",
+    "reason": "The website terms retain rights in site material. No reusable banner grant identified."
+  },
+  "dayzarma2epochserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "dayzserver": {
+    "source": "https://www.bohemia.net/en/community/game-content-usage-rules",
+    "reason": "Bohemia’s website and fan permissions do not establish redistributable app artwork. Mods need separate review."
+  },
+  "dmcserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "dodserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "dodsserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "dstserver": {
+    "source": "https://support.klei.com/hc/en-us/articles/360029557192-Can-I-stream-or-make-videos-of-Don-t-Starve-Together",
+    "reason": "Klei’s streaming guidance does not grant general app artwork rights."
+  },
+  "enshrouded": {
+    "reason": "Keen Games grants private use and limits display to the intended use of the game. The terms do not clear artwork for redistribution in this app.",
+    "source": "https://store.steampowered.com/eula/1203620_eula_0"
+  },
+  "etlegacyserver": {
+    "reason": "ET: Legacy identifies its code as GPLv3. That statement does not establish redistribution rights for its branding or the original game artwork.",
+    "source": "https://www.etlegacy.com/index.php/about"
+  },
+  "ets2server": {
+    "reason": "SCS marks its press images and logos for editorial use. The press page gives no permission to redistribute them as application assets.",
+    "source": "https://www.scssoft.com/press/?lang=en"
+  },
+  "factorio": {
+    "source": "https://www.factorio.com/support/press-kit",
+    "reason": "The press kit alone does not clear app redistribution. The exact Gleba screenshot has separate VRT-confirmed permission."
+  },
+  "gmodserver": {
+    "source": "https://facepunch.com/legal/ugc",
+    "reason": "Facepunch excludes embedding fan content into third-party products."
+  },
+  "gtafivemserver": {
+    "source": "https://support.rockstargames.com/articles/7bNaeoMFTV0iUDGhStTXvz/policy-on-posting-copyrighted-rockstar-games-material",
+    "reason": "Rockstar’s fan guidance covers limited noncommercial use. Check mod art separately."
+  },
+  "hellletlooseserver": {
+    "reason": "The game licence limits use to personal, non-commercial purposes and restricts copying and distributing game components. No artwork exception found for this app.",
+    "source": "https://store.steampowered.com/eula/686810_eula_0"
+  },
+  "hl2dmserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "hldmserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "hldmsserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "inssserver": {
+    "reason": "Focus permits individuals to share screenshots in non-commercial online commentary. The guidelines do not cover bundling them in a desktop app.",
+    "source": "https://www.focus-entmt.com/en/eula"
+  },
+  "jc2server": {
+    "reason": "The base game licence restricts copying game components. It gives no permission to ship the game’s artwork or the multiplayer mod’s separate branding.",
+    "source": "https://store.steampowered.com/eula/8190_eula_1"
+  },
+  "kf2server": {
+    "reason": "Tripwire restricts reproduction and distribution. The mod exception covers content used with the game and gives no permission to ship artwork with separate software.",
+    "source": "https://store.steampowered.com/eula/232090_eula_0"
+  },
+  "kfserver": {
+    "source": "https://commons.wikimedia.org/wiki/File:Killing_Floor_Departedscreenshot03.jpg",
+    "reason": "File-specific permission only. Wikimedia VRT 2011071210018925."
+  },
+  "l4d2server": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "l4dserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "medievalengineersserver": {
+    "reason": "Keen permits gameplay videos on streaming services. Its press policy gives no permission to package logos or screenshots with software.",
+    "source": "https://www.keenswh.com/press/"
+  },
+  "memoriesofmarsserver": {
+    "reason": "505 Games requires written consent or documentation expressly allowing display, reproduction and distribution of artwork. No applicable exception identified.",
+    "source": "https://store.steampowered.com//eula/644290_eula_0"
+  },
+  "minecraft.bedrock": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "minecraft.bungeecord": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "minecraft.custom": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "minecraft.fabric": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Keep the independent tool disclaimer. The Fabric logo and base gameplay still have separate terms."
+  },
+  "minecraft.paper": {
+    "source": "https://docs.papermc.io/misc/assets/",
+    "reason": "Paper restricts product sales and Velocity restricts alterations and promotion. Retain plain titles for open-source forks. The still has its own licence."
+  },
+  "minecraft.tekkit": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "minecraft.vanilla": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "minecraft.velocity": {
+    "source": "https://docs.papermc.io/misc/assets/",
+    "reason": "Paper restricts product sales and Velocity restricts alterations and promotion. Retain plain titles for open-source forks. The still has its own licence."
+  },
+  "minecraft.waterfall": {
+    "source": "https://www.minecraft.net/en-us/usage-guidelines",
+    "reason": "Minecraft support is unofficial. Neither Mojang nor Microsoft approves or is associated with AlphaGSM. Review mods separately."
+  },
+  "mohaaserver": {
+    "source": "https://help.ea.com/en/articles/security-and-rules/ea-content-policy/",
+    "reason": "EA’s fan policy restricts combinations with third-party products."
+  },
+  "mtaserver": {
+    "source": "https://support.rockstargames.com/articles/7bNaeoMFTV0iUDGhStTXvz/policy-on-posting-copyrighted-rockstar-games-material",
+    "reason": "Rockstar’s fan guidance covers limited noncommercial use. Check mod art separately."
+  },
+  "mw3server": {
+    "source": "https://www.activision.com/legal/terms-of-use",
+    "reason": "Personal product licence does not establish commercial artwork redistribution rights."
+  },
+  "ndserver": {
+    "source": "https://commons.wikimedia.org/wiki/File:Nuclear_Dawn_-_Coast_Environment_01.jpg",
+    "reason": "File-specific permission only. https://www.webcitation.org/6GiHGPJcM."
+  },
+  "ns2server": {
+    "reason": "Unknown Worlds claims copyright in the game artwork and screenshots. Its notice gives no permission to redistribute them with software.",
+    "source": "https://unknownworlds.com/en/pages/copyright"
+  },
+  "nsserver": {
+    "reason": "Unknown Worlds claims copyright in the game artwork and screenshots. Its notice gives no permission to redistribute them with software.",
+    "source": "https://unknownworlds.com/en/pages/copyright"
+  },
+  "palworld": {
+    "reason": "Pocketpair permits fan works subject to commercial and branding limits. The guidelines give no grant to bundle original logos or screenshots in software.",
+    "source": "https://pocketpair.jp/en/guidelines-derivativework-en/"
+  },
+  "pcarserver": {
+    "reason": "Bandai Namco limits use to personal play and restricts distributing any part of the game. This does not clear game artwork for the desktop app.",
+    "source": "https://store.steampowered.com/eula/234630_eula_0"
+  },
+  "projectreclaimer": {
+    "source": "https://www.xbox.com/en-US/developers/rules",
+    "reason": "Microsoft’s game content rules do not establish unrestricted redistribution of Halo assets. Separate mod rights apply."
+  },
+  "projectzomboid": {
+    "source": "https://projectzomboid.com/blog/support/terms-conditions/",
+    "reason": "Creative and promotional use conditions do not cover arbitrary commercial forks."
+  },
+  "q2server": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "q3server": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "q4server": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "qlserver": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "qwserver": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "readyornotserver": {
+    "source": "https://voidinteractive.net/terms-conditions/",
+    "reason": "The product terms restrict commercial use of game components without written permission."
+  },
+  "redmserver": {
+    "source": "https://support.rockstargames.com/articles/7bNaeoMFTV0iUDGhStTXvz/policy-on-posting-copyrighted-rockstar-games-material",
+    "reason": "Rockstar’s fan guidance covers limited noncommercial use. Check mod art separately."
+  },
+  "ricochetserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "rimworldtogetherserver": {
+    "source": "https://store.steampowered.com/eula/294100_eula_1",
+    "reason": "The game licence and noncommercial mod terms do not establish commercial artwork rights."
+  },
+  "roserver": {
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Orchestra_Kp3.jpg",
+    "reason": "File-specific permission only. Wikimedia VRT 2008022010019148."
+  },
+  "rs2server": {
+    "reason": "Tripwire restricts distribution and commercial use of the game. No permission to bundle official artwork in this client was identified.",
+    "source": "https://store.steampowered.com/eula/418460_eula_0"
+  },
+  "rtcwserver": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "rust": {
+    "source": "https://facepunch.com/legal/ugc",
+    "reason": "Facepunch excludes embedding fan content into third-party products."
+  },
+  "sampserver": {
+    "source": "https://support.rockstargames.com/articles/7bNaeoMFTV0iUDGhStTXvz/policy-on-posting-copyrighted-rockstar-games-material",
+    "reason": "Rockstar’s fan guidance covers limited noncommercial use. Check mod art separately."
+  },
+  "scpslserver": {
+    "source": "https://scpslgame.com/EULA.pdf",
+    "reason": "The game lists third-party exceptions. The screenshot under consideration still needs licence review."
+  },
+  "scumserver": {
+    "source": "https://gamepires.com/gamepiresweb/wp-content/uploads/2024/08/SCUM-Fan-Content-Policy-2024.pdf",
+    "reason": "Fan content and gameplay sharing provisions do not establish broad commercial redistribution rights."
+  },
+  "seserver": {
+    "reason": "General game terms do not establish a blanket grant. See the separate file-specific evidence and the trademark review.",
+    "source": "https://store.steampowered.com/eula/244850_eula_0"
+  },
+  "sevendaystodie": {
+    "reason": "The licence reserves artwork rights and requires prior written consent for distribution of game components. No applicable exception identified.",
+    "source": "https://store.steampowered.com/eula/251570_eula_0"
+  },
+  "skyrimtogetherrebornserver": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "sniperelite4server": {
+    "reason": "Rebellion restricts commercial exploitation of any part of the game and requires approval for distribution. No permission to bundle artwork identified.",
+    "source": "https://store.steampowered.com/eula/312660_eula_0"
+  },
+  "squadserver": {
+    "reason": "Offworld reserves rights in the game’s images and photographs and grants private use only. No artwork redistribution grant identified.",
+    "source": "https://store.steampowered.com/eula/393380_eula_0"
+  },
+  "starbound": {
+    "source": "https://playstarbound.com/eula/",
+    "reason": "The game licence covers personal use and restricts redistribution. No separate art licence verified."
+  },
+  "subnauticaserver": {
+    "reason": "Unknown Worlds claims copyright in the game artwork and screenshots. Its notice gives no permission to redistribute them with software.",
+    "source": "https://unknownworlds.com/en/pages/copyright"
+  },
+  "teamfortress2": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "General game terms do not establish a blanket grant. See the separate file-specific evidence and the trademark review."
+  },
+  "terraria.tmodloader": {
+    "source": "https://github.com/tModLoader/tModLoader/blob/1.4.5/TERMS_OF_USE.md",
+    "reason": "The project terms do not establish a separate grant for Terraria artwork in the logo."
+  },
+  "terraria.tshock": {
+    "source": "https://www.terraria.org/terms",
+    "reason": "The website terms cover limited personal viewing. A separate grant would be needed for site art in the distribution. Check mod artwork separately."
+  },
+  "terraria.vanilla": {
+    "source": "https://commons.wikimedia.org/wiki/File:Terraria_Logo.png",
+    "reason": "An uploader claims CC0. No proof of authority to release the original game mark was identified."
+  },
+  "tfcserver": {
+    "source": "https://store.steampowered.com/subscriber_agreement/#2",
+    "reason": "Valve’s fan art provision is limited to noncommercial use. No general permission found for bundling official banners."
+  },
+  "trackmaniaserver": {
+    "reason": "Ubisoft restricts reproduction and commercial distribution of game components. The licence gives no permission to bundle game artwork in this client.",
+    "source": "https://www.ubisoft.com/legal/documents/eula/en-INTL"
+  },
+  "ts3server": {
+    "reason": "TeamSpeak offers unmodified logos for press, media and community use with display rules. Redistribution with a desktop app is not expressly covered.",
+    "source": "https://www.teamspeak.com/en/mediakit"
+  },
+  "ut2k4server": {
+    "source": "https://legal.epicgames.com/epicgames/fan-art-policy",
+    "reason": "Epic’s fan policy is noncommercial and does not establish rights for all forks."
+  },
+  "ut3server": {
+    "source": "https://legal.epicgames.com/epicgames/fan-art-policy",
+    "reason": "Epic’s fan policy is noncommercial and does not establish rights for all forks."
+  },
+  "ut99server": {
+    "source": "https://legal.epicgames.com/epicgames/fan-art-policy",
+    "reason": "Epic’s fan policy is noncommercial and does not establish rights for all forks."
+  },
+  "valheim": {
+    "source": "https://www.valheimgame.com/eula/",
+    "reason": "Creative use conditions do not establish commercial fork rights."
+  },
+  "vintagestoryserver": {
+    "source": "https://www.vintagestory.at/tos.html/",
+    "reason": "Site terms on user submissions do not establish a public redistribution grant for game art."
+  },
+  "vrserver": {
+    "source": "https://cdn.stunlock.com/legal/Terms_of_Service_VRising.pdf",
+    "reason": "The service licence covers personal entertainment. No matching banner licence identified."
+  },
+  "wetserver": {
+    "source": "https://bethesda.net/data/tos/en.html",
+    "reason": "General ZeniMax terms do not clear redistribution of art. Verify each original game, mod and asset separately. An open engine does not establish rights to game data."
+  },
+  "wfserver": {
+    "source": "https://github.com/TeamForbiddenLLC/warfork-qfusion/blob/master/assets/README.md",
+    "reason": "Check the release credits for the individual asset. The source repository has mixed terms."
+  },
+  "wreckfestserver": {
+    "reason": "The licence expressly restricts transferring on-screen images to third parties. No permission to bundle those images in software identified. The Commons logo upload lists CC BY-SA but supplies no publisher grant.",
+    "source": "https://store.steampowered.com/eula/228380_eula_0"
+  }
+}

@@ -45,6 +45,8 @@ pub struct SshNodeRecord {
 pub struct SshNodeServer {
     pub node_id: String,
     pub server_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +82,7 @@ pub fn save_ssh_node(
     remote_data_path: Option<String>,
     remote_api_port: Option<u16>,
 ) -> Result<SshNodeRecord, String> {
+    let _activity = super::update_activity::begin_job()?;
     save_ssh_node_in(
         &node_config_dir(&app)?,
         SshNodeWrite {
@@ -99,6 +102,7 @@ pub fn save_ssh_node(
 
 #[tauri::command]
 pub fn delete_ssh_node(app: tauri::AppHandle, node_id: String) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     delete_ssh_node_in(&node_config_dir(&app)?, &node_id)
 }
 
@@ -108,6 +112,7 @@ pub fn trust_ssh_host_key(
     node_id: String,
     key_line: String,
 ) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     trust_ssh_host_key_in(&node_config_dir(&app)?, &node_id, &key_line)
 }
 
@@ -150,32 +155,48 @@ pub async fn list_ssh_game_modules(
 }
 
 #[tauri::command]
-pub fn create_ssh_server_streaming(
+pub async fn create_ssh_server_streaming(
     app: tauri::AppHandle,
     job_id: String,
     node_id: String,
     server_id: String,
     module_id: String,
     run_setup: bool,
+    install_directory: Option<String>,
 ) -> Result<String, String> {
-    validate_provisioning_ids(&server_id, Some(&module_id))?;
-    let dir = node_config_dir(&app)?;
-    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
-    let (program, node, known_hosts) =
-        begin_provisioning_job(&dir, &context, &node_id, &server_id, Some(&module_id))?;
-    stream_remote_provision(
-        app,
-        job_id.clone(),
-        &program,
-        &node,
-        &known_hosts,
-        ProvisionAction::Create {
-            server_id: &server_id,
-            module_id: &module_id,
-            run_setup,
-        },
-    )?;
-    Ok(job_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_provisioning_ids(&server_id, Some(&module_id))?;
+        let dir = node_config_dir(&app)?;
+        let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+        let (program, node, known_hosts) =
+            begin_provisioning_job(&dir, &context, &node_id, &server_id, Some(&module_id))?;
+        let install_directory = match install_directory {
+            Some(folder) => folder,
+            None => format!(
+                "{}/{}",
+                crate::commands::installation_folders::folder_for_target(&app, Some(&node_id))?
+                    .trim_end_matches('/'),
+                server_id
+            ),
+        };
+        crate::alphagsm::ssh_provision::validate_remote_install_directory(&install_directory)?;
+        stream_remote_provision(
+            app,
+            job_id.clone(),
+            &program,
+            &node,
+            &known_hosts,
+            ProvisionAction::Create {
+                server_id: &server_id,
+                module_id: &module_id,
+                run_setup,
+                install_directory: Some(&install_directory),
+            },
+        )?;
+        Ok(job_id)
+    })
+    .await
+    .map_err(|_| "The SSH server creation task could not start.".to_string())?
 }
 
 #[tauri::command]
@@ -184,12 +205,16 @@ pub fn setup_ssh_server_streaming(
     job_id: String,
     node_id: String,
     server_id: String,
+    install_directory: Option<String>,
 ) -> Result<String, String> {
     validate_provisioning_ids(&server_id, None)?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let (program, node, known_hosts) =
         begin_provisioning_job(&dir, &context, &node_id, &server_id, None)?;
+    if let Some(folder) = install_directory.as_deref() {
+        crate::alphagsm::ssh_provision::validate_remote_install_directory(folder)?;
+    }
     stream_remote_provision(
         app,
         job_id.clone(),
@@ -198,6 +223,7 @@ pub fn setup_ssh_server_streaming(
         &known_hosts,
         ProvisionAction::Setup {
             server_id: &server_id,
+            install_directory: install_directory.as_deref(),
         },
     )?;
     Ok(job_id)
@@ -277,12 +303,15 @@ pub fn connect_ssh_server_console(
 }
 
 #[tauri::command]
-pub fn send_ssh_server_console_input(
+pub async fn send_ssh_server_console_input(
     session_id: String,
     input: String,
-    sessions: tauri::State<SshConsoleSession>,
+    sessions: tauri::State<'_, SshConsoleSession>,
 ) -> Result<(), String> {
-    sessions.send_input(&session_id, &input)
+    let sessions = sessions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.send_input(&session_id, &input))
+        .await
+        .map_err(|_| "SSH console input delivery task failed.".to_string())?
 }
 
 #[tauri::command]
@@ -305,6 +334,7 @@ pub fn start_ssh_node_forward(
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
 ) -> Result<u16, String> {
+    let _activity = super::update_activity::begin_job()?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -316,6 +346,7 @@ pub fn stop_ssh_node_forward(
     node_id: String,
     sessions: tauri::State<SshConsoleSession>,
 ) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     stop_ssh_node_forward_with(sessions.inner(), &node_id)
 }
 
@@ -404,11 +435,15 @@ fn list_ssh_node_servers_with(
 ) -> Result<Vec<SshNodeServer>, String> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
+    // Older Python installations or unreadable definitions must not remove a
+    // server from the existing filename inventory. Enrichment is best effort.
+    let modules = crate::alphagsm::ssh_inventory::list_remote_server_modules(program, &node, &known_hosts_path(dir)).unwrap_or_default();
     let ids = list_remote_server_ids(program, &node, &known_hosts_path(dir))?;
     Ok(ids
         .into_iter()
         .map(|server_id| SshNodeServer {
             node_id: node.id.clone(),
+            module_id: modules.get(&server_id).cloned(),
             server_id,
         })
         .collect())
@@ -1189,6 +1224,29 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
 
     #[cfg(unix)]
     #[test]
+    fn inventory_enriches_game_modules_and_keeps_ids_when_metadata_is_unavailable() {
+        let root = temp_dir("ssh-inventory-module");
+        let program = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        write_executable(&program, "#!/bin/sh\ncase \"$*\" in\n*\"'python3'\"*) printf '%s' '[{\"serverId\":\"l4d2\",\"moduleId\":\"l4d2server\",\"password\":\"private\"},{\"serverId\":\"ghost\",\"moduleId\":\"rust\"}]';;\n*) printf '%s\\n' 'l4d2.json' 'l4d2.secrets.json' 'minecraft.json';;\nesac\n");
+        let servers = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].server_id, "l4d2");
+        assert_eq!(servers[0].module_id.as_deref(), Some("l4d2server"));
+        assert_eq!(serde_json::to_value(&servers[0]).unwrap()["moduleId"], "l4d2server");
+        assert_eq!(servers[1].module_id, None);
+        assert!(!serde_json::to_string(&servers).unwrap().contains("private"));
+        write_executable(&program, "#!/bin/sh\ncase \"$*\" in\n*\"'python3'\"*) exit 127;;\n*) printf '%s\\n' 'l4d2.json' 'minecraft.json';;\nesac\n");
+        let fallback = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
+        assert_eq!(fallback.len(), 2);
+        assert!(fallback.iter().all(|server| server.module_id.is_none()));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lists_and_runs_through_the_injected_ssh_program() {
         let root = temp_dir("ssh-cmd-run");
         let program = root.join("bin").join("ssh");
@@ -1206,10 +1264,12 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
                 SshNodeServer {
                     node_id: "games-1".into(),
                     server_id: "cs2".into(),
+                    module_id: None,
                 },
                 SshNodeServer {
                     node_id: "games-1".into(),
                     server_id: "valheim".into(),
+                    module_id: None,
                 },
             ]
         );

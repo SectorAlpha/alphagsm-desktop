@@ -198,7 +198,9 @@ class PublishedBinaryTests(unittest.TestCase):
         self.assertFalse((resources / "stale-archive.zip").exists())
         self.assertFalse((resources / "runtime/AlphaGSM/python").exists())
         self.assertFalse((resources / "runtime/AlphaGSM/src").exists())
-        self.assertTrue((resources / "scripts/server_settings_helper.py").is_file())
+        for name in ("server_settings_helper.py", "installation_folder_guard.py", "installation_folder_helper.py"):
+            self.assertEqual((resources / "scripts" / name).read_bytes(),
+                             (REPO / "src-tauri/scripts" / name).read_bytes())
         self.assertEqual(json.loads((resources / "runtime-packs/manifest.json").read_text())["schemaVersion"], 2)
 
     def test_lock_gate_rejects_incomplete_pin_before_writing_ci_outputs(self):

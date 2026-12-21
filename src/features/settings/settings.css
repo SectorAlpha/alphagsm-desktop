@@ -1,0 +1,9 @@
+.general-settings { max-width: 960px; }
+.general-settings > header h2 { margin-bottom: .6rem; }
+.general-settings .form-field { max-width: 700px; }
+.general-settings .checkbox-row { display: flex; align-items: center; gap: .7rem; }
+.general-settings .checkbox-row input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.general-settings .detail-card .detail-card { padding: 0; border: 0; box-shadow: none; background: transparent; }
+.general-settings a:not(.action-button) { color: var(--accent); }
+.general-settings input.command-input { width: 100%; box-sizing: border-box; }
+.general-settings .button-row { flex-wrap: wrap; }

@@ -1,4 +1,8 @@
+import { ServerTelemetryPanel } from "./ServerTelemetryPanel";
 import { RegisteredServerDownload } from "../jobs/ActivityRecovery";
+import { GameArtworkCredit, GameLogoCredit } from "./GameArtworkCredit";
+import { useGameArtwork } from "./gamePictures";
+import { GamePictureControls } from "./GamePictureControls";
 import { useServerDisplayNames } from "./serverNames";
 import { ServerJoinPanel } from "./ServerJoinPanel";
 import { FirstStartWorld } from "./FirstStartWorld";
@@ -2480,8 +2484,10 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
   const visualServerId = isRemoteDetail
     ? activeRemoteServer?.id ?? serverId ?? "unknown"
     : localServer?.id ?? serverId ?? "unknown";
-  const visualSummary = resolveServerVisualSummary({ id: visualServerId, name: visualServerName ?? undefined, moduleId: serverDetails?.module ?? null });
-  const hasPhoto = visualSummary.artwork.sourceLabel === "Unsplash";
+  const visualBase = resolveServerVisualSummary({ id: visualServerId, name: visualServerName ?? undefined, moduleId: serverDetails?.module ?? null });
+  const gameArtwork = useGameArtwork(visualBase.module);
+  const visualSummary = { ...visualBase, artwork: gameArtwork };
+  const hasPhoto = Boolean(visualSummary.artwork.src);
   const bannerKey = serverIdentity({ transport: isRemoteDetail ? "controller" : "local" }, visualServerId);
   const bannerOverride = bannerOverrides[bannerKey] ?? bannerOverrides[visualServerId] ?? { kind: "preset", style: "default" };
   const detailOverrideStyle = bannerOverride.kind === "preset" ? bannerOverride.style : "default";
@@ -2554,6 +2560,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           </Link>
         </div>
       </div>
+
+      {!isRemoteDetail && !screenshotScenario && localServer && <ServerTelemetryPanel target={{ id: serverId, source: { transport: "local" } }} />}
 
       {status === "loading" && !isRemoteDetail ? (
         <div className="status-banner">Loading local server details...</div>
@@ -2891,18 +2899,18 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               <span className={`module-brand-mark module-brand-mark-${visualSummary.artwork.markTheme}`}>
                 {visualSummary.artwork.markText}
               </span>
-              {visualSummary.artwork.officialLogoSrc ? (
+              {visualSummary.artwork.logoSrc ? (
                 <span className="module-logo-shell">
                   <img
                     alt=""
                     aria-hidden="true"
-                    className="module-official-logo module-official-logo-hero"
-                    src={visualSummary.artwork.officialLogoSrc}
+                    className={visualSummary.artwork.officialLogoLightBackground ? "module-official-logo module-official-logo-hero game-logo-light" : "module-official-logo module-official-logo-hero"}
+                    src={visualSummary.artwork.logoSrc}
                   />
                 </span>
               ) : (
                 <span className="module-logo-shell">
-                  <span className="module-logo-fallback">{visualSummary.logoFallbackText}</span>
+                  <span className="module-logo-fallback">{gameArtwork.label === "Placeholder Visual" ? visualSummary.logoFallbackText : gameArtwork.label}</span>
                 </span>
               )}
               <span className="module-brand-caption">Server Identity</span>
@@ -2929,48 +2937,12 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                 </div>
               </details>
             ) : null}
+            <GamePictureControls id={visualSummary.module.id} title={visualSummary.artwork.label} />
           </div>
           <p className="module-hero-credit">
-            {bannerOverride.kind === "custom" ? (
-              <>Custom banner override stored locally on this machine.</>
-            ) : detailOverrideStyle !== "default" ? (
-              <>
-                Gradient override active.
-                {visualSummary.artwork.officialLogoSourceUrl && visualSummary.artwork.officialLogoSourceLabel ? (
-                  <>
-                    {" "}Logo via{" "}
-                    <a href={visualSummary.artwork.officialLogoSourceUrl} rel="noreferrer" target="_blank">
-                      {visualSummary.artwork.officialLogoSourceLabel}
-                    </a>
-                  </>
-                ) : null}
-              </>
-            ) : hasPhoto ? (
-              <>
-                Photo by{" "}
-                <a href={visualSummary.artwork.photographerUrl} rel="noreferrer" target="_blank">
-                  {visualSummary.artwork.photographerName}
-                </a>{" "}
-                on{" "}
-                <a href={visualSummary.artwork.sourceUrl} rel="noreferrer" target="_blank">
-                  {visualSummary.artwork.sourceLabel}
-                </a>{" "}
-                ·{" "}
-                <a href={visualSummary.artwork.licenseUrl} rel="noreferrer" target="_blank">
-                  {visualSummary.artwork.licenseLabel}
-                </a>
-                {visualSummary.artwork.officialLogoSourceUrl && visualSummary.artwork.officialLogoSourceLabel ? (
-                  <>
-                    {" "}· Logo via{" "}
-                    <a href={visualSummary.artwork.officialLogoSourceUrl} rel="noreferrer" target="_blank">
-                      {visualSummary.artwork.officialLogoSourceLabel}
-                    </a>
-                  </>
-                ) : null}
-              </>
-            ) : visualSummary.artwork.officialLogoSourceUrl ? (
-              <a href={visualSummary.artwork.officialLogoSourceUrl} rel="noreferrer" target="_blank">Logo via {visualSummary.artwork.officialLogoSourceLabel}</a>
-            ) : null}
+            {bannerOverride.kind === "custom" ? <>Custom banner override stored locally on this machine.<GameLogoCredit artwork={visualSummary.artwork} /></>
+              : detailOverrideStyle !== "default" ? <>Gradient override active.<GameLogoCredit artwork={visualSummary.artwork} /></>
+              : <GameArtworkCredit artwork={visualSummary.artwork} />}
           </p>
         </section>
       ) : null}

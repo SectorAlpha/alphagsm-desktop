@@ -38,6 +38,8 @@ export type SshNode = {
 export type SshNodeServer = {
   nodeId: string;
   serverId: string;
+  /** Present when the inventory provider has discovered the canonical game. */
+  moduleId?: string | null;
 };
 
 export type JobProgressStatus = "queued" | "running" | "completed" | "failed";

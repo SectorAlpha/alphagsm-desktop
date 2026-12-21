@@ -35,7 +35,7 @@ def expected_window_executable(fmt, package, executable, env):
 
 
 def capture_window(proc, args, scratch, screenshot):
-    windows = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^AlphaGSM Ops$"],
+    windows = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^alphagsm-desktop$"],
                              text=True, capture_output=True, timeout=5)
     for window in windows.stdout.split():
         pid_result = subprocess.run(["xdotool", "getwindowpid", window], capture_output=True,
@@ -127,7 +127,7 @@ def main():
             if key.startswith(("ALPHAGSM_", "APPIMAGE_", "XDG_")) or key in ("APPIMAGE", "APPDIR"):
                 del env[key]
         env.update(HOME=str(scratch), XDG_RUNTIME_DIR=str(scratch), GDK_BACKEND="x11",
-                   WEBKIT_DISABLE_DMABUF_RENDERER="1", LANG="C.UTF-8")
+                   LANG="C.UTF-8")
         proof, failure = launch([str(exe)], args, scratch, env, screenshot)
         mode = "direct"
         if appimage and not proof and fuse_unavailable(failure):
@@ -139,7 +139,7 @@ def main():
         if appimage and mode == "direct" and not proof.startswith("fuse"):
             mode = "direct-runtime-extraction"
         report = dict(target=args.target, format=args.format, sha256=digest, passed=True,
-                      installer=args.package.name, windowTitle="AlphaGSM Ops",
+                      installer=args.package.name, windowTitle="alphagsm-desktop",
                       visibleText=["Server Library", "Desktop", "Local active"], launchMode=mode,
                       filesystem=proof, screenshot=screenshot.name)
         output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

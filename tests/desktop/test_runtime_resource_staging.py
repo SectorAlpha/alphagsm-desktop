@@ -134,9 +134,21 @@ class RuntimeResourceStagingTests(unittest.TestCase):
         self.assertFalse((source / "src/untracked-local.py").exists())
         self.assertFalse((source / "src/local.pyc").exists())
         self.assertFalse((source / "docs/superpowers").exists())
-        for name in builder.HELPERS:
+        for name in builder.RUNTIME_HELPERS:
             self.assertEqual((self.resources / "scripts" / name).read_bytes(), self.members["scripts/" + name])
+        for name in builder.DESKTOP_HELPERS:
+            self.assertEqual((self.resources / "scripts" / name).read_bytes(), b"# adjacent checkout helper\n")
         self.assertEqual((source / "LICENSE").read_bytes(), self.members["LICENSE"])
+
+    def test_new_folder_helpers_ship_with_an_existing_verified_runtime_pack(self):
+        for name in ("installation_folder_guard.py", "installation_folder_helper.py"):
+            self.members.pop("scripts/" + name, None)
+            self.write(self.repository / "src-tauri/scripts" / name, b"# current desktop folder helper\n")
+        self.make_pack()
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("installation_folder_guard.py", "installation_folder_helper.py"):
+            self.assertEqual((self.resources / "scripts" / name).read_bytes(), b"# current desktop folder helper\n")
 
     def test_source_only_uses_pinned_git_blobs_and_excludes_private_files(self):
         result = self.stage(source_only=True)

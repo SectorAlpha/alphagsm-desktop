@@ -14,6 +14,7 @@ pub struct LocalJobState {
 #[derive(Default)]
 struct Operations {
     entries: VecDeque<(Option<String>, LocalJobState)>,
+    active: std::collections::HashMap<String, super::update_activity::ActivityGuard>,
 }
 
 impl Operations {
@@ -28,6 +29,8 @@ impl Operations {
         if self.entries.iter().filter(|(_, job)| job.status == "running").count() >= 32 {
             return Err("Too many operations are running. Wait for one to finish.".into());
         }
+        let activity = super::update_activity::begin_job()?;
+        self.active.insert(job_id.into(), activity);
         self.entries.push_back((target, LocalJobState {
             job_id: job_id.into(), status: "running".into(), exit_code: None, lines: vec![],
         }));
@@ -53,6 +56,7 @@ impl Operations {
     }
 
     fn finish(&mut self, id: &str, exit_code: Option<i32>) {
+        self.active.remove(id);
         if let Some((_, job)) = self.entries.iter_mut().find(|(_, job)| job.job_id == id) {
             job.exit_code = exit_code;
             job.status = if exit_code == Some(0) { "completed" } else { "failed" }.into();

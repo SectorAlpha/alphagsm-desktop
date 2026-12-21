@@ -15,7 +15,7 @@ export function Sidebar({ sections, scenarioSearch = "" }: SidebarProps) {
     <aside className="sidebar">
       <div className="brand-mark">
         <p className="eyebrow">Operations Console</p>
-        <h1>AlphaGSM Ops</h1>
+        <h1>alphagsm-desktop</h1>
       </div>
 
       <nav aria-label="Primary">

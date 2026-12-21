@@ -25,10 +25,66 @@ if (packagedApplication.requirementsHelper) {
 const runtime = path.join(temp, "runtime");
 const bin = path.join(runtime, "bin");
 const conf = path.join(temp, "data/conf");
-for (const dir of [bin, conf, path.join(runtime, "src/server"), path.join(runtime, "src/core"), path.join(runtime, "src/gamemodules")]) mkdirSync(dir, {recursive:true});
+for (const dir of [bin, conf, path.join(runtime, "src/server"), path.join(runtime, "src/core"), path.join(runtime, "src/utils"), path.join(runtime, "src/gamemodules")]) mkdirSync(dir, {recursive:true});
 writeFileSync(path.join(runtime, "alphagsm.conf"), `[core]\nalphagsm_path=${path.join(temp, "data")}\nuserconf=${path.join(temp, "user.conf")}\n[server]\ndatapath=${conf}\n[downloader]\ndownloadpath=${path.join(temp, "downloads")}\n[runtime]\nbackend=docker\n`);
 writeFileSync(path.join(runtime, "alphagsm.conf-template"), "# fixture marker");
-writeFileSync(path.join(runtime, "src/core/__init__.py"), "");
+// Model the source runtime seam used by the folder guard. The fixture still
+// writes only a tiny test payload and never downloads or executes a real game.
+writeFileSync(path.join(runtime, "src/core/__init__.py"), `from server.server import Server
+
+def main(binary, args):
+    assert args[1] == "setup"
+    return Server(args[0]).setup()
+`);
+writeFileSync(path.join(runtime, "src/utils/__init__.py"), "");
+writeFileSync(path.join(runtime, "src/utils/state_io.py"), `from contextlib import contextmanager
+@contextmanager
+def state_lock(filename):
+    yield
+`);
+writeFileSync(path.join(runtime, "src/server/runtime.py"), `from pathlib import Path
+import os
+
+def validate_mount_path_identity(mounts):
+    owned = Path(os.environ["FIXTURE_DATA"]).resolve()
+    for mount in mounts:
+        assert Path(mount["source"]).resolve().is_relative_to(owned), "Fixture folder escaped its owned root"
+`);
+writeFileSync(path.join(runtime, "src/server/server.py"), `import json, os, time
+from pathlib import Path
+from types import SimpleNamespace
+DATAPATH = str(Path(os.environ["FIXTURE_DATA"], "conf"))
+class ServerError(RuntimeError): pass
+class Data(dict):
+    def __init__(self, name):
+        self.path = Path(DATAPATH, name + ".json")
+        super().__init__(json.loads(self.path.read_text()))
+    def save(self):
+        self.path.write_text(json.dumps(self))
+def configure(server, *args, **kwargs):
+    return (), {}
+class Server:
+    def __init__(self, name):
+        self.name = name
+        self.data = Data(name)
+        self.module = SimpleNamespace(configure=configure)
+    def setup(self, *args, **kwargs):
+        self.module.configure(self, *args, **kwargs)
+        folder = Path(self.data["dir"])
+        folder.mkdir(parents=True, exist_ok=True)
+        print("Downloading...", flush=True)
+        time.sleep(1)
+        failed = Path(os.environ["FIXTURE_DATA"], "download-failed-once")
+        if os.environ.get("FIXTURE_FAIL_CREATE") == "1" and not failed.exists():
+            failed.touch()
+            print("Fixture download interrupted after registration", flush=True)
+            return 1
+        print(" 50.0% 50 / 100", flush=True)
+        (folder / "server.bin").write_text("sample dedicated server payload")
+        print("Verifying files...", flush=True)
+        print("Setup completed successfully.", flush=True)
+        return 0
+`);
 writeFileSync(path.join(runtime, "src/server/__init__.py"), "");
 writeFileSync(path.join(runtime, "src/server/module_catalog.py"), `class Catalog:
     canonical_modules = ("teamfortress2",)
@@ -49,21 +105,9 @@ create)
   echo "Preparing server"
   /bin/mkdir -p "$FIXTURE_DATA/conf" "$FIXTURE_DATA/servers/$id"
   printf '{"module":"teamfortress2","runtime":"docker","container_name":"fixture-game","port":27015,"queryport":27020,"exe_name":"server.bin","dir":"%s/servers/%s"}' "$FIXTURE_DATA" "$id" > "$FIXTURE_DATA/conf/$id.json"
-  echo "Downloading..."
-  /bin/sleep 1
-  if [ "$FIXTURE_FAIL_CREATE" = "1" ] && [ ! -f "$FIXTURE_DATA/download-failed-once" ]; then
-    /usr/bin/touch "$FIXTURE_DATA/download-failed-once"
-    echo "Fixture download interrupted after registration" >&2
-    exit 1
-  fi
-  echo " 50.0% 50 / 100"
-  printf 'sample dedicated server payload' > "$FIXTURE_DATA/servers/$id/server.bin"
-  echo "Verifying files..."
-  echo "Setup completed successfully."
   ;;
 setup)
-  printf 'sample dedicated server payload' > "$FIXTURE_DATA/servers/$id/server.bin"
-  echo "Setup completed successfully."
+  exec /usr/bin/python3 -c 'import os,sys;sys.path.insert(0,os.environ["FIXTURE_SOURCE"]);from core import main;sys.exit(main(sys.argv[0],sys.argv[1:]))' "$id" setup
   ;;
 start) /usr/bin/touch "$FIXTURE_DATA/running"; echo "Started server." ;;
 status) echo "Use the runtime connection check." ;;
@@ -82,7 +126,7 @@ chmodSync(path.join(bin, "docker"), 0o755);
 const env = { ...process.env, PATH: `${bin}${path.delimiter}/usr/bin:/bin`,
   ALPHAGSM_CONFIG_LOCATION: path.join(runtime, "alphagsm.conf"),
   ALPHAGSM_USERCONFIG_LOCATION: path.join(temp, "user.conf"),
-  FIXTURE_DATA: path.join(temp, "data"), XDG_CONFIG_HOME: path.join(temp,"config"),
+  FIXTURE_DATA: path.join(temp, "data"), FIXTURE_SOURCE: path.join(runtime, "src"), XDG_CONFIG_HOME: path.join(temp,"config"),
   XDG_DATA_HOME: path.join(temp,"app-data"), XDG_CACHE_HOME: path.join(temp,"cache") };
 if (process.env.ALPHAGSM_GUI_FAIL_DOWNLOAD === "1") env.FIXTURE_FAIL_CREATE = "1";
 for (const key of Object.keys(env)) if (key.startsWith("SNAP") || ["LD_LIBRARY_PATH","GIO_MODULE_DIR"].includes(key)) delete env[key];
@@ -121,6 +165,10 @@ print(json.dumps(helper.inspect("teamfortress2")))
   const input=await browser.$('//label[contains(.,"Server name")]/input');
   await input.waitForDisplayed({timeout:15000});
   await input.setValue("Friday night");
+  const defaultFolder = await browser.$('//label[span[normalize-space()="Default folder for new servers"]]/input');
+  await defaultFolder.waitForDisplayed({timeout:15000});
+  await defaultFolder.setValue(path.join(temp, "data/servers"));
+  await browser.$('button=Save default folder').click();
   await browser.$('button=Download & set up').waitForEnabled({timeout:15000});
   await browser.$('button=Download & set up').click();
   await browser.waitUntil(()=>existsSync(path.join(conf, "friday-night.json")),
@@ -137,6 +185,8 @@ print(json.dumps(helper.inspect("teamfortress2")))
   await browser.waitUntil(async()=> (await browser.$("body").getText()).includes("Setup complete"),{timeout:20000});
   const payload=path.join(temp,"data/servers/friday-night/server.bin");
   assert(existsSync(payload),"GUI download did not write the server payload");
+  assert.equal(JSON.parse(readFileSync(path.join(conf, "friday-night.json"), "utf8")).dir,
+    path.join(temp, "data/servers/friday-night"), "GUI did not use the saved default folder");
   assert.equal(readFileSync(payload,"utf8"),"sample dedicated server payload");
   if (env.FIXTURE_FAIL_CREATE === "1") assert((await browser.$("body").getText()).toLowerCase().includes("install failed"), "Retry hid the original failed download");
   await browser.waitUntil(async () => {

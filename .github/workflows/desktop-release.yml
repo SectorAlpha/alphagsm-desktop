@@ -48,6 +48,7 @@ jobs:
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
       tag: ${{ steps.version.outputs.tag }}
+      signed: ${{ steps.signing.outputs.signed }}
       core_revision: ${{ steps.core.outputs.core_revision }}
       core_version: ${{ steps.core.outputs.core_version }}
       core_available: ${{ steps.core.outputs.core_available }}
@@ -76,6 +77,12 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
           PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: python3 scripts/desktop-release-assets.py version
+      - name: Allow signing only for version tags or explicit trusted publication
+        id: signing
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUBLISH_DRAFT: ${{ inputs.publish_draft }}
+        run: python3 -B scripts/desktop-release-assets.py signing-mode
 
   build-desktop-bundles:
     needs: select-targets
@@ -110,6 +117,15 @@ jobs:
         with:
           python-version: '3.12'
           architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
+
+      # Signing credentials are never job-wide and never available to PR or
+      # branch validation tests. Publication must fail rather than make an
+      # unsigned draft when its production signing key has not been configured.
+      - name: Require the configured release signing key before building
+        if: needs.select-targets.outputs.signed == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: python scripts/desktop-release-assets.py require-signing-key
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -244,7 +260,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::windows_terraria::tests', 'alphagsm::vc2010_runtime::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'commands::guided_state::tests', 'webview_automation::tests')) {
+          foreach ($suite in @('alphagsm::first_start::tests', 'alphagsm::server_installation::tests', 'alphagsm::windows_docker::tests', 'alphagsm::windows_terraria::tests', 'alphagsm::vc2010_runtime::tests', 'alphagsm::game_requirements::tests', 'alphagsm::server_files::tests', 'alphagsm::setup_checks::instance_name_tests', 'alphagsm::runner::output::tests', 'commands::guided_state::tests', 'webview_automation::tests')) {
             cargo test --locked --manifest-path src-tauri/Cargo.toml $suite -- --nocapture
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -260,11 +276,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-Content windows-support-preparation.log -Raw) -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw 'The real desktop package-preparation test must run once without skips.' }
 
-      - name: Build desktop bundle
+      - name: Build unsigned desktop validation bundle
+        if: needs.select-targets.outputs.signed != 'true'
         env:
           ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
           ALPHAGSM_RELEASE_LOCK: ${{ github.workspace }}/scripts/alphagsm-release-lock.v1.json
         run: npm run desktop:build -- --verbose
+
+      - name: Build signed desktop release and native updater artifacts
+        if: needs.select-targets.outputs.signed == 'true'
+        shell: bash
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+          ALPHAGSM_RELEASE_LOCK: ${{ github.workspace }}/scripts/alphagsm-release-lock.v1.json
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run desktop:build -- --verbose --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
       - name: Install desktop test driver
         if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
@@ -377,6 +404,8 @@ jobs:
           xvfb-run -a --server-args='-screen 0 1440x1000x24 -nolisten tcp -noreset' npm run test:desktop:tf2
 
       - name: Stage the exact installers exercised on this runner
+        env:
+          SIGNED_UPDATERS: ${{ needs.select-targets.outputs.signed }}
         run: python scripts/desktop-release-assets.py stage "${{ matrix.target }}"
 
       - name: Upload downloads for this OS and processor
@@ -449,7 +478,14 @@ jobs:
         with:
           pattern: desktop-installers-*
           path: native-downloads
+      - name: Install the standard updater signature verifier
+        if: needs.select-targets.outputs.signed == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
       - name: Verify package coverage and hashes against the native launch results
+        env:
+          SIGNED_UPDATERS: ${{ needs.select-targets.outputs.signed }}
         run: python3 scripts/desktop-release-assets.py assemble
       - name: Preserve the verified asset set for the release job
         if: startsWith(github.ref, 'refs/tags/') || inputs.publish_draft
@@ -496,5 +532,5 @@ jobs:
             gh release upload "$TAG" verified-release/assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" verified-release/assets/* --draft --target "$GITHUB_SHA" \
-              --title "AlphaGSM Ops $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
+              --title "alphagsm-desktop $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
           fi

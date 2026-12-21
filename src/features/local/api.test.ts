@@ -32,6 +32,21 @@ describe("local api", () => {
     isTauriRuntimeMock.mockReset();
   });
 
+  it("passes a new server's exact installation override to native create", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    const api = await import("./api");
+    await api.createLocalServerStreaming("job-folder", "friday", "tf2", true, undefined, undefined, "/srv/friday");
+    expect(invokeMock).toHaveBeenCalledWith("create_local_server_streaming", {
+      jobId: "job-folder", serverId: "friday", moduleId: "tf2", runSetup: true, installDirectory: "/srv/friday",
+    });
+  });
+  it("supports an explicit folder for legacy native registration without affecting omitted arguments", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    const api = await import("./api");
+    await api.createLocalServer("friday", "tf2", false, "/srv/friday");
+    expect(invokeMock).toHaveBeenCalledWith("create_local_server_command", { serverId: "friday", moduleId: "tf2", runSetup: false, installDirectory: "/srv/friday" });
+  });
+
   it("passes declared nonsecret setup choices only to the native operation", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
     const { createLocalServerStreaming } = await import("./api");

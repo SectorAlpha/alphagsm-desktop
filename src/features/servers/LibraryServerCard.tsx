@@ -1,5 +1,6 @@
+import { GameArtworkCredit, GameLogoCredit } from "./GameArtworkCredit";
 import { Link } from "react-router-dom";
-import { getModuleArtwork } from "./moduleArtwork";
+import { useGameArtwork } from "./gamePictures";
 import { serverIdentity, type ServerSource } from "./serverTargets";
 import {
   getServerLogoFallbackText,
@@ -18,6 +19,12 @@ export type LibraryInstance = {
   machine: string;
   machineKey: string;
   status: string;
+  runtimeRunning?: boolean;
+  playerCount?: number | null;
+  maxPlayers?: number | null;
+  map?: string | null;
+  checkedAt?: number;
+  statusError?: string | null;
   moduleId: string | null;
   game: string | null;
   search: string;
@@ -35,11 +42,11 @@ export function LibraryServerCard({ instance, overrides, onNotice }: {
   const override = overrides[identity] ?? legacy;
   const style = override?.kind === "preset" ? override.style : "default";
   const custom = override?.kind === "custom" ? override : undefined;
-  const artwork = getModuleArtwork({ id: moduleId ?? "", namespace: moduleId?.split(".")[0] ?? null });
+  const artwork = useGameArtwork({ id: moduleId ?? "", namespace: moduleId?.split(".")[0] ?? null });
   const mark = getServerLogoFallbackText(instance);
   const defaultCover = !custom && style === "default";
-  const showPhoto = defaultCover && artwork.sourceLabel === "Unsplash";
-  const showLogo = defaultCover && Boolean(artwork.officialLogoSrc);
+  const showPhoto = defaultCover && Boolean(artwork.src);
+  const showLogo = Boolean(artwork.logoSrc);
 
   function save(value: ServerBannerOverride) {
     updateServerBannerOverride(identity, value);
@@ -65,14 +72,18 @@ export function LibraryServerCard({ instance, overrides, onNotice }: {
         {showPhoto || custom ? <img alt={custom ? `Custom banner for ${name}.` : ""} loading="lazy"
           src={custom?.imageDataUrl ?? artwork.src} style={{ objectPosition: artwork.objectPosition }} /> : null}
         {showLogo
-          ? <img className="library-card-logo" alt="" src={artwork.officialLogoSrc} />
+          ? <img className={artwork.officialLogoLightBackground ? "library-card-logo game-logo-light" : "library-card-logo"} alt="" src={artwork.logoSrc} />
+          : artwork.label !== "Placeholder Visual" ? <span className="game-title-mark" aria-hidden="true">{artwork.label}</span>
           : <span className="library-card-mark" aria-hidden="true">{mark}</span>}
       </div>
       <div className="library-card-body">
         <span className="library-card-machine">{instance.machine}</span>
         <h3 className="library-card-title">{name}</h3>
         <div className="library-card-meta">{instance.game && <span>{instance.game}</span>}
-          <span className={`library-status library-status-${instance.status.toLowerCase().replace(/ /g, "-")}`}>{instance.status}</span>
+          <span title={instance.statusError ?? (instance.checkedAt ? `Checked ${new Date(instance.checkedAt).toLocaleTimeString()}` : undefined)} className={`library-status library-status-${instance.status.toLowerCase().replace(/ /g, "-")}`}>{instance.status}</span>
+          {instance.status === "Unavailable" && instance.runtimeRunning && <span>Runtime running</span>}
+          {instance.status === "Online" && instance.playerCount != null && <span>{instance.playerCount}{instance.maxPlayers != null ? ` / ${instance.maxPlayers}` : ""} players</span>}
+          {instance.status === "Online" && instance.map && <span>{instance.map}</span>}
         </div>
       </div>
     </Link>
@@ -99,10 +110,7 @@ export function LibraryServerCard({ instance, overrides, onNotice }: {
           }}>Use Preset Art</button>
         </>}
         {(showPhoto || showLogo) && <p className="fleet-card-credit">
-          {showPhoto && <><a href={artwork.sourceUrl} rel="noreferrer" target="_blank">Image source</a>{" · "}
-          <a href={artwork.photographerUrl} rel="noreferrer" target="_blank">{artwork.photographerName}</a>{" · "}
-          <a href={artwork.licenseUrl} rel="noreferrer" target="_blank">{artwork.licenseLabel}</a></>}
-          {artwork.officialLogoSourceUrl && <>{" · "}<a href={artwork.officialLogoSourceUrl} rel="noreferrer" target="_blank">{artwork.officialLogoSourceLabel}</a></>}
+          {custom || style !== "default" ? <GameLogoCredit artwork={artwork} /> : <GameArtworkCredit artwork={artwork} />}
         </p>}
       </div>
     </details>

@@ -8,12 +8,13 @@ import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { getServerDisplayName, saveServerDisplayName } from "../servers/serverNames";
 import { hydrateDeviceState, persistDeviceState } from "../setup/deviceState";
 
-const native = vi.hoisted(() => ({ inspect: vi.fn(), requirements: vi.fn(), start: vi.fn(), setup: vi.fn(), invoke: vi.fn() }));
+const native = vi.hoisted(() => ({ inspect: vi.fn(), requirements: vi.fn(), start: vi.fn(), setup: vi.fn(), sshList: vi.fn(), sshSetup: vi.fn(), invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("../../platform/runtime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../setup/installationApi", () => ({ inspectLocalServerInstallation: native.inspect }));
 vi.mock("../setup/gameRequirementsApi", () => ({ inspectLocalGameRequirements: native.requirements }));
 vi.mock("../setup/setupApi", () => ({ setupLocalServerStreaming: native.setup }));
+vi.mock("../nodes/sshNodes", () => ({ listSshNodeServers: native.sshList, setupSshServerStreaming: native.sshSetup }));
 vi.mock("./useJobStream", () => ({ useJobStream: () => ({ startJob: native.start }) }));
 vi.mock("./streamingJobRegistry", () => ({ streamingJobRegistry: { getSnapshot: () => ({ activeJobs: [] }) } }));
 const job = finalizeJobRecord(createJobRecord("create", {
@@ -330,4 +331,24 @@ it("does not render a download panel for a verified installed server", async () 
  await waitFor(() => expect(screen.queryByRole("button",{name:"Checking…"})).not.toBeInTheDocument());
  expect(screen.queryByRole("region",{name:"Server installation"})).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"Download server files"})).not.toBeInTheDocument();
+});
+
+
+it.each(["local", "ssh"] as const)("keeps the original folder when Activity retries a %s installation", async (transport) => {
+  const target: JobTarget = transport === "local" ? { transport } : { transport, nodeId: "west" };
+  const original = finalizeJobRecord(createJobRecord("create", {
+    serverId: "friday", target, install: { moduleId: "factorio", runSetup: true, installDirectory: "/original/friday" },
+  }), 1);
+  native.inspect.mockResolvedValue(report);
+  native.sshList.mockResolvedValue([{ nodeId: "west", serverId: "friday" }]);
+  native.start.mockImplementation(async (_command, _server, _name, launch) => { await launch("folder-retry"); return "folder-retry"; });
+  render(<MemoryRouter><ActivityRecovery job={original} target={target} serverId="friday" /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: transport === "local" ? "Check installation" : "Check registration" }));
+  const retry = await screen.findByRole("button", { name: "Retry setup" });
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await waitFor(() => expect(native.start).toHaveBeenCalledWith("setup", "friday", "friday", expect.any(Function), target,
+    { moduleId: "factorio", runSetup: true, installDirectory: "/original/friday" }));
+  if (transport === "local") expect(native.setup).toHaveBeenCalledWith("folder-retry", "friday", undefined, undefined, undefined, "/original/friday");
+  else expect(native.sshSetup).toHaveBeenCalledWith("folder-retry", "west", "friday", "/original/friday");
 });

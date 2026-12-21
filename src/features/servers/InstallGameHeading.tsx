@@ -1,15 +1,17 @@
 import type { LocalGameModule } from "../local/api";
 import { GameArtworkCredit } from "./GameArtworkCredit";
 import { GameCover } from "./GameCover";
-import { getModuleArtwork } from "./moduleArtwork";
+import { useGameArtwork } from "./gamePictures";
+import { GamePictureControls } from "./GamePictureControls";
 
 export function InstallGameHeading({ game }: { game: LocalGameModule }) {
-  const art = getModuleArtwork(game);
+  const art = useGameArtwork(game);
   return <header className="install-heading">
-    <GameCover game={game} />
+    <GameCover game={game} showTitle />
     <div className="install-title">
       <h2>{game.displayName}</h2>
-      {(art.sourceLabel === "Unsplash" || art.officialLogoSrc) && <details className="games-credits">
+      <GamePictureControls id={game.id} title={game.displayName} />
+      {(Boolean(art.src)) && <details className="games-credits">
         <summary>Artwork credits</summary>
         <GameArtworkCredit artwork={art} />
       </details>}

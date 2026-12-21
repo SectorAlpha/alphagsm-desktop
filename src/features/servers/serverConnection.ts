@@ -9,6 +9,6 @@ export type ServerConnectionReport = {
   message: string;
 };
 export async function inspectLocalServerConnection(serverId: string): Promise<ServerConnectionReport> {
-  if (!isTauriRuntime()) throw new Error("Connection checks require AlphaGSM Desktop.");
+  if (!isTauriRuntime()) throw new Error("Connection checks require alphagsm-desktop.");
   return invoke("inspect_local_server_connection", { serverId });
 }

@@ -279,6 +279,7 @@ pub fn read_remote_auth_session() -> Result<Option<StoredRemoteAuthSession>, Str
 
 #[tauri::command]
 pub fn write_remote_auth_session(session: Option<StoredRemoteAuthSession>) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     KeyringAuthStore.write_session(session.as_ref())
 }
 
@@ -288,6 +289,7 @@ pub fn login_sector_alpha(
     password: String,
     auth_base_url: Option<String>,
 ) -> Result<DesktopAuthStatus, String> {
+    let _activity = super::update_activity::begin_job()?;
     let username = username.trim();
     if username.is_empty() {
         return Err("Username is required.".to_string());
@@ -302,6 +304,7 @@ pub fn login_sector_alpha(
 
 #[tauri::command]
 pub fn logout_sector_alpha(auth_base_url: Option<String>) -> Result<(), String> {
+    let _activity = super::update_activity::begin_job()?;
     logout_with_store(
         &KeyringAuthStore,
         auth_base_url,

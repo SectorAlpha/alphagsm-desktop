@@ -1,3 +1,4 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -5,11 +6,13 @@ import { canDownloadLocally, hasLocalCatalog, needsLocalDocker } from "../local/
 import type { LocalGameModule } from "../local/api";
 import { isTauriRuntime } from "../../platform/runtime";
 import { CatalogDestination, DestinationSelect, type CatalogPageProps } from "./CatalogDestination";
-import { browserGames, filterGames, gameCatalogHref, setupForGameHref } from "./gameCatalog";
+import { browserGames, filterGames, gameCatalogHref, setupForGameHref, sortGames, type GameSort } from "./gameCatalog";
 import { GuidedSetupSteps } from "../setup/GuidedSetupSteps";
 import { allocateInstanceId, readSetupDraft, shouldResumeSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { GameCover } from "./GameCover";
+import { ArtworkNotices } from "./ArtworkNotices";
 import { GameArtworkCredit } from "./GameArtworkCredit";
+import { useGameArtwork } from "./gamePictures";
 import { getModuleArtwork } from "./moduleArtwork";
 import { useCreationCatalog } from "./useCreationCatalog";
 import "./games.css";
@@ -21,8 +24,9 @@ export function GamesPage() {
 function Catalog({ destination, onDestination, fleet, scenario, local }: CatalogPageProps) {
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
+  const order: GameSort = params.get("sort") === "name" ? "name" : "popular";
   const [more, setMore] = useState({ key: "", count: 24 });
-  const key = JSON.stringify([search, destination]);
+  const key = JSON.stringify([search, destination, order]);
   const limit = more.key === key ? more.count : 24;
   const native = isTauriRuntime() && !scenario;
   const browser = !native && !scenario;
@@ -38,11 +42,11 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
   const localUnavailable = !browser && !ssh && local?.status !== "loading" && !localReady;
   const browseOnly = browser || localUnavailable;
   const games = browseOnly ? browserGames : modules;
-  const matches = filterGames(games, search);
+  const matches = sortGames(filterGames(games, search), order);
   const visible = matches.slice(0, limit);
   const credited = visible.filter((game) => {
     const art = getModuleArtwork(game);
-    return art.sourceLabel === "Unsplash" || art.officialLogoSrc;
+    return Boolean(art.src);
   });
   const machine = ssh ? node?.name : "this computer";
   const missingMachine = !browser && ssh && !node;
@@ -70,7 +74,7 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
         <div>
           <h2>Browse games</h2>
           <p>{browser
-            ? "Browse-only catalog. Open AlphaGSM Desktop to download a server to this computer or a connected machine."
+            ? "Browse-only catalog. Open alphagsm-desktop to download a server to this computer or a connected machine."
             : "Choose a game, then pick a name for your server."}</p>
         </div>
       </header>
@@ -80,8 +84,20 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
           <input type="search" value={search} placeholder="Find a game by name"
             onChange={(event) => searchGames(event.target.value)} />
         </label>
+        <label className="games-sort">
+          <span>Sort games</span>
+          <select value={order} onChange={(event) => {
+            const next = new URLSearchParams(params);
+            if (event.target.value === "name") next.set("sort", "name"); else next.delete("sort");
+            setParams(next, { replace: true });
+          }}>
+            <option value="popular">Popular picks</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+        </label>
         {!browser && <DestinationSelect destination={destination} onDestination={onDestination} fleet={fleet} />}
       </div>
+      {order === "popular" && <p className="games-order-note">Popular picks are curated. Other games follow in A–Z order.</p>}
       {loading && <p role="status">Loading available games…</p>}
       {missingMachine && !fleet.loading && <p role="alert" className="status-banner status-banner-error">
         This SSH machine is unavailable. Choose another destination.
@@ -121,12 +137,14 @@ function Catalog({ destination, onDestination, fleet, scenario, local }: Catalog
         )}
         {visible.length < matches.length && <button className="action-button action-button-secondary games-more"
           onClick={() => setMore({ key, count: limit + 24 })}>Show more games</button>}
+        <MinecraftNotice ids={visible.map(game => game.id)} />
         {credited.length > 0 && <details className="games-credits">
           <summary>Artwork credits</summary>
-          <ul>{credited.map((game) => <li key={game.id}><strong>{game.displayName}</strong> · <GameArtworkCredit artwork={getModuleArtwork(game)} /></li>)}</ul>
+          <ul>{credited.map((game) => <li key={game.id}><strong>{game.displayName}</strong> · <CatalogArtworkCredit game={game} /></li>)}</ul>
         </details>}
       </>}
-    </section>
+    <ArtworkNotices />
+</section>
   );
 }
 
@@ -144,4 +162,8 @@ function GameCard({ game, browseOnly, href, action, onChoose }: { game: LocalGam
   return <li className={selectable ? "games-card" : "games-card games-card-disabled"}>
     {selectable ? <Link aria-label={game.displayName} to={href} onClick={onChoose}>{content}</Link> : <div>{content}</div>}
   </li>;
+}
+
+function CatalogArtworkCredit({ game }: { game: LocalGameModule }) {
+  return <GameArtworkCredit artwork={useGameArtwork(game)} />;
 }

@@ -26,6 +26,12 @@ pub(crate) struct Capabilities {
     operations: Vec<String>,
 }
 
+impl Capabilities {
+    pub(crate) fn supports(&self, operation: &str) -> bool {
+        self.operations.iter().any(|value| value == operation)
+    }
+}
+
 pub(crate) fn capabilities(output: &[u8]) -> Option<Capabilities> {
     serde_json::from_slice::<Capabilities>(output)
         .ok()

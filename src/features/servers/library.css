@@ -128,3 +128,22 @@
   .server-library-populated .library-hero .library-hero-actions { margin-top: 12px; gap: 8px; }
   .library-continue { gap: 3px 10px; padding: 11px 12px; }
 }
+
+.library-card-logo { max-width: 78%; height: 44px; max-height: 42%; object-position: left center; }
+
+.shelf-game .shelf-logo {
+  inset: 12px auto auto 12px;
+  width: auto;
+  height: 40px;
+  max-width: 65%;
+  max-height: 26%;
+  object-fit: contain;
+  z-index: 0;
+}
+
+.library-status-group + .library-status-group { margin-top: 1.75rem; }
+.library-group-heading { display: flex; align-items: center; gap: .6rem; margin: 0 0 .8rem; font-size: 1rem; }
+.library-group-heading span { color: var(--muted); font-size: .8rem; font-weight: 400; }
+.library-status-online { color: var(--accent); }
+.library-status-offline { color: var(--muted); }
+.library-status-unavailable { color: var(--warn); }

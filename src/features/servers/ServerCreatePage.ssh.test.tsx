@@ -12,6 +12,7 @@ import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerCreatePage } from "./ServerCreatePage";
 import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
+import { saveSetupDraft } from "../setup/setupDraft";
 import type { SshFleetState } from "../nodes/useSshFleet";
 
 const mocks = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   localEnvironment: vi.fn(),
   listen: vi.fn(),
   fleet: {} as SshFleetState,
+  folderRoot: null as string | null,
 }));
 vi.mock("../../platform/runtime", () => ({
   isTauriRuntime: () => mocks.native,
@@ -45,6 +47,12 @@ vi.mock("../local/api", () => ({
   installLocalAlphaGsm: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("./installationFolders", async (original) => ({
+  ...await original<typeof import("./installationFolders")>(),
+  getInstallationFolder: vi.fn(async (nodeId: string | null) => ({ folder: mocks.folderRoot ?? `/${nodeId ?? "local"}/servers` })),
+  saveInstallationFolder: vi.fn(async (_node: string | null, folder: string) => ({ folder })),
+  chooseInstallationFolder: vi.fn(async () => null),
+}));
 type Handler = (event: { payload: Record<string, unknown> }) => void;
 let handlers: Map<string, Set<Handler>>;
 function emit(name: string, payload: Record<string, unknown>) {
@@ -80,6 +88,7 @@ beforeEach(() => {
   streamingJobRegistry.clearHistory();
   localStorage.clear();
   mocks.native = true;
+  mocks.folderRoot = null;
   for (const mock of [
     mocks.catalog,
     mocks.create,
@@ -141,13 +150,62 @@ afterEach(() => {
 });
 
 describe("SSH creation", () => {
+  it.each([true, false])("retries a partially registered create in its original folder after reopening (override=%s)", async (override) => {
+    mocks.folderRoot = "/original/games";
+    const first = view("?target=ssh&nodeId=west&module=tf2");
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    await screen.findByLabelText("Selected installation folder");
+    const expectedFolder = override ? "/chosen/friday" : "/original/games/friday-night";
+    if (override) {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Use a different folder for this server" }));
+      fireEvent.change(screen.getByLabelText("Server installation folder"), { target: { value: expectedFolder } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    const jobId = mocks.create.mock.calls[0][0];
+    mocks.fleet.inventoryByNode.west.servers.push({ nodeId: "west", serverId: "friday-night" });
+    act(() => emit("job:finish", { jobId, exitCode: 1 }));
+    await screen.findByRole("button", { name: "Retry setup" });
+    first.unmount();
+    mocks.folderRoot = "/changed/default";
+    view("?target=ssh&nodeId=west&module=tf2");
+    const retry = await screen.findByRole("button", { name: "Retry setup" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(mocks.setup).toHaveBeenCalledWith(expect.any(String), "west", "friday-night", expectedFolder));
+    expect(streamingJobRegistry.getSnapshot().jobs.find((job) => job.id === jobId)?.install).toMatchObject({ installDirectory: expectedFolder });
+  });
+
+  it("blocks recovered failed creates when their original folder is missing", async () => {
+    const started = streamingJobRegistry.startJob("create", "friday-night", "Friday", async (id) => id,
+      { transport: "ssh", nodeId: "west" }, { moduleId: "tf2", runSetup: true })!;
+    await act(async () => { await started.completion; });
+    act(() => emit("job:finish", { jobId: started.jobId, exitCode: 1 }));
+    saveSetupDraft({ destination: "ssh:west", moduleId: "tf2", desiredName: "Friday", instanceId: "friday-night", step: "download", operationId: started.jobId });
+    mocks.fleet.inventoryByNode.west.servers.push({ nodeId: "west", serverId: "friday-night" });
+    view("?target=ssh&nodeId=west&module=tf2");
+    const retry = await screen.findByRole("button", { name: "Retry setup" });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(mocks.setup).not.toHaveBeenCalled();
+    expect(screen.getByText(/original installation folder.*unavailable/i)).toBeInTheDocument();
+  });
+  it("previews the remote default and sends an exact override only for the new server", async () => {
+    view("?target=ssh&nodeId=west&module=tf2");
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    await waitFor(() => expect(screen.getByLabelText("Selected installation folder")).toHaveTextContent("/west/servers/friday-night"));
+    expect(screen.queryByRole("button", { name: /Browse.*folder/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use a different folder for this server" }));
+    fireEvent.change(screen.getByLabelText("Server installation folder"), { target: { value: "/srv/friday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.any(String), "west", "friday-night", "tf2", true, "/srv/friday"));
+  });
   it("downloads the requested game from the catalog on the exact submitted machine", async () => {
     view("?target=ssh&nodeId=west&module=tf2");
     const download = await screen.findByRole("button", { name: "Download & set up" });
     await waitFor(() => expect(download).toBeEnabled());
     expect(screen.getByLabelText("Instance ID")).toHaveValue("tf2");
     fireEvent.click(download);
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.any(String), "west", "tf2", "tf2", true));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.any(String), "west", "tf2", "tf2", true, "/west/servers/tf2"));
     expect(mocks.localCreate).not.toHaveBeenCalled();
   });
 
@@ -242,6 +300,7 @@ describe("SSH creation", () => {
       "new-game",
       "tf2",
       true,
+      "/west/servers/new-game",
     );
     for (const label of [
       "Where to install",
@@ -336,7 +395,7 @@ describe("SSH creation", () => {
   it("submits register only without changing the default behavior of other submissions", async () => {
     view();
     await screen.findByRole("button", { name: /Team Fortress 2/ });
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Register only/ }));
     await chooseAndSubmit();
     await waitFor(() =>
       expect(mocks.create).toHaveBeenCalledWith(
@@ -345,6 +404,7 @@ describe("SSH creation", () => {
         "new-game",
         "tf2",
         false,
+        "/west/servers/new-game",
       ),
     );
   });
@@ -460,6 +520,7 @@ describe("SSH creation", () => {
         expect.any(String),
         "west",
         "new-game",
+        "/west/servers/new-game",
       ),
     );
     expect(mocks.create).toHaveBeenCalledTimes(1);
@@ -475,7 +536,7 @@ describe("SSH creation", () => {
     ];
     view();
     await chooseAndSubmit();
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.any(String), "west", "new-game-2", "tf2", true));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.any(String), "west", "new-game-2", "tf2", true, "/west/servers/new-game-2"));
     expect(mocks.create).toHaveBeenCalledTimes(1);
   });
   it.each(["local", "ssh-fleet"])(

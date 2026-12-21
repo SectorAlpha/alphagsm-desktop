@@ -15,3 +15,9 @@
 !docs/
 !docs/legal/
 !docs/legal/third-party-images.md
+!scripts/
+!scripts/generate-game-art.mjs
+!docs/legal/game-media-policies.json
+!docs/legal/game-media.csv
+!docs/legal/licenses/
+!docs/legal/licenses/*.txt

@@ -2,16 +2,22 @@
 
 mod alphagsm;
 mod commands;
+#[cfg(target_os = "linux")]
+mod linux_webview;
 #[cfg(any(windows, test))]
 mod webview_automation;
 use tauri::Manager;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    linux_webview::configure();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     #[cfg(windows)]
     webview_automation::apply(context.config_mut());
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::desktop_updates::DesktopUpdater::default())
         .setup(|app| {
             alphagsm::runtime_paths::set_app_resource_dir(app.path().resource_dir()?);
             Ok(())
@@ -19,6 +25,11 @@ fn main() {
         .manage(alphagsm::console_session::ConsoleSessionManager::default())
         .manage(alphagsm::ssh_session::SshConsoleSession::default())
         .invoke_handler(tauri::generate_handler![
+            commands::desktop_updates::desktop_update_status,
+            commands::desktop_updates::open_desktop_release_page,
+            commands::desktop_updates::check_desktop_update,
+            commands::desktop_updates::download_desktop_update,
+            commands::desktop_updates::install_desktop_update,
             commands::auth::read_remote_auth_session,
             commands::auth::write_remote_auth_session,
             commands::auth::login_sector_alpha,
@@ -28,6 +39,9 @@ fn main() {
             commands::remote_http::read_controller_base_url,
             commands::remote_http::write_controller_base_url,
             commands::local_env::discover_local_environment,
+            commands::docker_status::inspect_docker_status,
+            commands::installation_folders::get_installation_folder,
+            commands::installation_folders::save_installation_folder,
             commands::local_env::inspect_local_setup,
             alphagsm::game_requirements::inspect_local_game_requirements,
             commands::server_installation::inspect_local_server_installation,
@@ -46,6 +60,8 @@ fn main() {
             commands::config::write_local_config,
             commands::server::read_local_server_details,
             commands::server::inspect_local_server_connection,
+            commands::server_telemetry::inspect_server_telemetry,
+            commands::folder_picker::choose_installation_folder,
             commands::server::read_local_server_files,
             commands::server::read_local_server_file_content,
             commands::server::create_local_server_directory,
@@ -97,5 +113,5 @@ fn main() {
             commands::ssh_nodes::stop_ssh_node_forward
         ])
         .run(context)
-        .expect("error while running AlphaGSM Ops");
+        .expect("error while running alphagsm-desktop");
 }

@@ -5,3 +5,6 @@
 *.ico binary
 *.icns binary
 *.zip binary
+# Preserve exact upstream bytes for artwork verified against the source hashes.
+src/assets/module-logos/*.svg -text
+*.webp binary

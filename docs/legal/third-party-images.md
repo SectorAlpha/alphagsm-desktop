@@ -1,5 +1,7 @@
 # Third-Party Image Inventory
 
+The current complete game catalog uses the defaults and licence records in [Game artwork](game-artwork.md). The inventory below also covers stock imagery retained elsewhere and historical logo files. The active logo subset and its per-file terms are listed in [the logo review](game-logo-review.md).
+
 This repository vendors a small set of illustrative stock photos for internal product UI work.
 
 Current policy:
@@ -33,5 +35,5 @@ Operational note:
 - The current UI also renders generated text-based module marks such as `TF2` and `CS2`. These are product-side identifiers, separate from any official logo files.
 - First-party repository artwork now covers the generic operations fallback and the Fabric-specific module variant, so those entries are intentionally omitted from the third-party asset inventory.
 - No verified Wikimedia Commons ARK logo file was found in this pass, so the ARK module still uses the generated mark fallback instead of a downloaded official logo asset.
-- The Fabric project site exposes a logo asset in its repository, but the site content also declares a separate Creative Commons Attribution-NonCommercial-ShareAlike notice; until there is a cleaner commercial-reuse basis, the UI keeps the generated `FAB` mark instead of vendoring that official logo.
+- The Fabric logo is covered by the explicit CC0 grant in FabricMC/community/media/unascribed. The current registry uses that file to identify Fabric support. See the logo review for the pinned source.
 - This file is operational record-keeping, not legal advice.

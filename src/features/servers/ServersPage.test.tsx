@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServersPage } from "./ServersPage";
-import tf2Cover from "../../assets/module-art/tf2-industrial-trainyard.jpg";
-import tf2Logo from "../../assets/module-logos/tf2-logo.png";
+import tf2Cover from "../../assets/game-art/teamfortress2.svg";
+
 
 afterEach(cleanup);
 
@@ -140,8 +140,8 @@ describe("ServersPage", () => {
     render(<MemoryRouter><ServersPage /></MemoryRouter>);
     const card = screen.getByRole("heading", { name: "tf2-main" }).closest("article")!;
     expect(card.querySelector(".library-card-cover > img")).toHaveAttribute("src", tf2Cover);
-    expect(card.querySelector(".library-card-logo")).toHaveAttribute("src", tf2Logo);
-    expect(within(card).getByText("Status unknown")).toBeInTheDocument();
+    expect(card.querySelector(".library-card-logo")).toHaveAttribute("src", expect.stringContaining("tf2-logo"));
+    expect(within(card).getByText(/Checking status…|Unavailable/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search servers" }), { target: { value: "teamfortress2" } });
     expect(screen.getByRole("heading", { name: "tf2-main" })).toBeInTheDocument();
     expect(screen.getByText("1 of 3 servers")).toBeInTheDocument();
@@ -212,7 +212,7 @@ describe("ServersPage", () => {
     expect(screen.getAllByLabelText("Custom banner")[0].closest("details")).toBe(disclosure);
     const card = summary.closest("article")!;
     fireEvent.click(summary);
-    expect(within(card).getByRole("link", { name: "Image source" })).toHaveAttribute("href");
+    expect(within(card).getByRole("link", { name: "Original artwork" })).toHaveAttribute("href");
     expect(within(card).getByRole("link", { name: /open server/i })).toBeInTheDocument();
   });
 

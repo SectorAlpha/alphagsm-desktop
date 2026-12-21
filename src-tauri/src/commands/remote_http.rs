@@ -103,6 +103,7 @@ pub fn write_controller_base_url(
     app: tauri::AppHandle,
     base_url: String,
 ) -> Result<String, String> {
+    let _activity = super::update_activity::begin_job()?;
     write_controller_base_url_to(&controller_config_dir(&app)?, &base_url)
 }
 
@@ -113,6 +114,7 @@ pub fn remote_http_request(
     path: String,
     body: Option<String>,
 ) -> Result<RemoteHttpResponse, String> {
+    let _activity = super::update_activity::begin_job()?;
     let session = read_remote_auth_session()?.ok_or_else(|| SESSION_REQUIRED.to_string())?;
     let controller_base_url = resolve_controller_base_url(saved_controller_base_url(&app)?)?;
     let auth_base_url = resolve_auth_base_url(Some(DEFAULT_AUTH_BASE_URL.to_string()))?;

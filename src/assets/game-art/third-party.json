@@ -1,0 +1,230 @@
+{
+  "ss14server": {
+    "file": "ss14server.webp",
+    "creator": "psychpsyo",
+    "source": "https://github.com/space-wizards/space-station-14/blob/master/Resources/Textures/LobbyScreens/attributions.yml",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sha256": "9ed488a5b3b2fa839794ff8e6ebdfc6fdadad4b46dccf2269c004d227aad09fb",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15"
+  },
+  "twserver": {
+    "file": "twserver.png",
+    "creator": "LimiT",
+    "source": "https://commons.wikimedia.org/wiki/File:Teeworlds_0.6.0_preview_grass.png",
+    "license": "CC-BY-SA-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "sha256": "20aa26824e824ebcf5057a080363520d2bd5e4b7802d091454d03bd862cb17e4",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15"
+  },
+  "xntserver": {
+    "file": "xntserver.jpg",
+    "creator": "Xonotic developers",
+    "source": "https://commons.wikimedia.org/wiki/File:Xonotic_0.8.2_rocket.jpg",
+    "license": "GPL-2.0-or-later",
+    "licenseUrl": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "sha256": "16581838a3314d0844e6bad70f9df5669a879832c73dc4ec4667f3da81a47ff9",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15"
+  },
+  "solserver": {
+    "file": "solserver.png",
+    "creator": "Transhuman Design",
+    "source": "https://commons.wikimedia.org/wiki/File:Soldat_v1.7_killed.png",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "sha256": "fea9624ae38d9e1df33cb568e5549d44dcc641ec2feaaa16f201ea482e2e8b15",
+    "modifications": "None; original downloaded file. UI may crop its display without changing these bytes.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://github.com/opensoldat/base"
+  },
+  "alienarenaserver": {
+    "file": "alienarenaserver.jpg",
+    "creator": "COR Entertainment",
+    "source": "https://commons.wikimedia.org/wiki/File:CodeRED_Alien_Arena_specular.jpg",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sha256": "b81ac9bcc1814edc12960860a304b7d045eb69504c9a43ba2a902bee2c508489",
+    "modifications": "None; original downloaded file. UI may crop its display without changing these bytes.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://web.archive.org/web/20110703080843/http://red.planetarena.org/media.html"
+  },
+  "seserver": {
+    "file": "seserver.jpg",
+    "creator": "KEEN SWH LTD",
+    "source": "https://commons.wikimedia.org/wiki/File:Space_Engineers_1.jpg",
+    "license": "CC-BY-SA-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "sha256": "d28d0b7fc28cd71fe495235a63cbd18b63aed74c885f41c5c009d199c4d095e7",
+    "modifications": "None; original downloaded file. UI may crop its display without changing these bytes.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "Copyright-holder permission verified by Wikimedia VRT ticket 2014040410010153, as recorded on source file page."
+  },
+  "factorio": {
+    "file": "factorio.jpg",
+    "creator": "Wube Software",
+    "source": "https://commons.wikimedia.org/wiki/File:Factorio_Space_Age_Gleba_Screenshot.jpg",
+    "license": "CC-BY-SA-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "sha256": "2ec62177d3f24d3ce291d913b2c27a5c4430fbc5efbfd8bd41868a460f100cdd",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "Copyright-holder permission verified by Wikimedia VRT ticket 2025020610008476, as recorded on the source file page."
+  },
+  "mumbleserver": {
+    "file": "mumbleserver.png",
+    "creator": "Davide Beatrici",
+    "source": "https://commons.wikimedia.org/wiki/File:Mumble-1.3.0-lite.png",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sha256": "96bb4c6400b08c901cf8a26cbb47de3931fd7b7961239de8eb9fd4e5df70a0e5",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://screenshots.debian.net/package/mumble"
+  },
+  "minecraft.vanilla": {
+    "file": "minecraft.vanilla.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_Taiga.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "5f6ff42833072beed5e5043330011f252fc612587a7351b63b3ab60a9fce8617",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.paper": {
+    "file": "minecraft.paper.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_1.18_mountains.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "2062afe0a2ea00d6c97a8ec49840a5d389ebd43dfbe79cfb01e8b724678f5735",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.fabric": {
+    "file": "minecraft.fabric.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_Lush_caves.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "89c11a12d0bb7c0d025d83af9349dc34ed3ec5fff4eb7e5cc4ad079223bd59db",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.bungeecord": {
+    "file": "minecraft.bungeecord.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_End_city.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "7197ba4df397b74a00dc92396604639357bfaf93a8adebaf35cade70a8022d5d",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.velocity": {
+    "file": "minecraft.velocity.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_Frozen_ocean.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "f4bdf6d6113ec9e02d64b6252e4fb880de127e2cc9cc4bf4cc614c97950a91ab",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.waterfall": {
+    "file": "minecraft.waterfall.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_Jungle.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "827ae70f702168a685730393a5b31f20fb23267bf7f9727976e21de629ba2e35",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.tekkit": {
+    "file": "minecraft.tekkit.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_1.14_villagers.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "7d9fe388b2d72413f75819b44239422613fa5cdfffcec3eb4bf3b34ee665f6e0",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.custom": {
+    "file": "minecraft.custom.jpg",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_-_Piglins_bartering.jpg",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "cdbb2d1bb2b77105493db1d74007607ee908aca810a93f6a1667608fb472a03e",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "minecraft.bedrock": {
+    "file": "minecraft.bedrock.png",
+    "creator": "Xbox México",
+    "source": "https://commons.wikimedia.org/wiki/File:Minecraft_Bedrock_Inventory_in_Creative_Mode.png",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "sha256": "5f6faddc9cabdb4f6d3fddf87b9b955959da0fc490c3eeb3d6fa600a40354370",
+    "modifications": "Still from Xbox Masterclass: TIPS y consejos para ser un experto en Minecraft (https://www.youtube.com/watch?v=T1Ua2SVUhYw). Unmodified Wikimedia Commons file. Displayed with CSS cover cropping.",
+    "reviewed": "2026-12-15",
+    "primaryEvidence": "https://commons.wikimedia.org/wiki/File:Xbox_Masterclass_%E2%80%93_TIPS_y_consejos_para_ser_un_experto_en_Minecraft.webm#Licensing"
+  },
+  "bsserver": {
+    "file": "bsserver.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Blade_Symphony_-_Phalanx_tranquillity.jpg",
+    "creator": "Blade Symphony by Puny Human",
+    "sha256": "edc101665cb74bd2943cc1bfdd5a92642f58822459eebd3daba1365ddbd7b3aa",
+    "license": "CC-BY-SA-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "reviewed": "2026-12-15",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "primaryEvidence": "Wikimedia VRT 2015013010020801"
+  },
+  "kfserver": {
+    "file": "kfserver.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Killing_Floor_Departedscreenshot03.jpg",
+    "creator": "Tripwire Interactive",
+    "sha256": "21b0b1d3cf309e5a79c654fade43002b8bf82f000501bab26b587212b37fb0a5",
+    "license": "CC-BY-SA-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "reviewed": "2026-12-15",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "primaryEvidence": "Wikimedia VRT 2011071210018925"
+  },
+  "ndserver": {
+    "file": "ndserver.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Nuclear_Dawn_-_Coast_Environment_01.jpg",
+    "creator": "Nuclear Dawn by InterWave Studios",
+    "sha256": "1c38a36ccde9b874f0ca23511a304eb20054d1ed2ee22811744da75dbecacb16",
+    "license": "CC-BY-SA-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "reviewed": "2026-12-15",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping. Original attribution at http://www.interwavestudios.com",
+    "primaryEvidence": "https://www.webcitation.org/6GiHGPJcM"
+  },
+  "roserver": {
+    "file": "roserver.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Orchestra_Kp3.jpg",
+    "creator": "Tripwire Interactive",
+    "sha256": "6fa6b62481581ae73c640fb33333497cd8771283f96f6ba976352c6959b518f4",
+    "license": "CC-BY-3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "reviewed": "2026-12-15",
+    "modifications": "Unmodified source file. Displayed with CSS cover cropping.",
+    "primaryEvidence": "Wikimedia VRT 2008022010019148"
+  }
+}

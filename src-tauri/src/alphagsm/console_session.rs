@@ -48,6 +48,7 @@ struct ConsoleSessionStore {
 }
 
 struct ConsoleSessionHandle {
+    _activity: crate::commands::update_activity::ActivityGuard,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send>,
@@ -118,12 +119,14 @@ pub fn start_console_session(
     sessions: &ConsoleSessionManager,
 ) -> Result<ConsoleLaunchResult, String> {
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let activity = crate::commands::update_activity::begin_console()?;
     let spawned = spawn_console_process_with_context(server_id, &context)?;
     let session_id = sessions.allocate_session_id();
 
     sessions.insert(
         session_id.clone(),
         ConsoleSessionHandle {
+            _activity: activity,
             master: spawned.master,
             writer: spawned.writer,
             child: spawned.child,
@@ -255,6 +258,7 @@ pub fn close_console_session(
 
     let _ = handle.writer.flush();
     let _ = handle.child.kill();
+    let _ = handle.child.wait();
 
     let _ = app.emit(
         CONSOLE_EXIT_EVENT,
@@ -315,7 +319,10 @@ fn emit_exit(
     exit_code: Option<i32>,
 ) {
     match sessions.remove(session_id) {
-        Ok(Some(_)) => {
+        Ok(Some(mut handle)) => {
+            // Keep the native activity guard until the connector has really exited.
+            let _ = handle.child.kill();
+            let _ = handle.child.wait();
             let _ = app.emit(
                 CONSOLE_EXIT_EVENT,
                 ConsoleExitEvent {

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { assertEmbeddedDesktopSession, isVerifiedEmbeddedSession } from "./embedded-session-guard.mjs";
 
-function session({ href = "tauri://localhost/", title = "AlphaGSM Ops", bridge = true, closeFails = false, inspectFails = false, frames } = {}) {
+function session({ href = "tauri://localhost/", title = "alphagsm-desktop", bridge = true, closeFails = false, inspectFails = false, frames } = {}) {
   const calls = [];
   const timing = { elapsedMs: 0, timeout: null };
   let inspected = 0;

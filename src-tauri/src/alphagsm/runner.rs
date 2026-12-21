@@ -1,5 +1,9 @@
 use serde::Serialize;
 
+#[path = "runner_output.rs"]
+mod output;
+pub(crate) use output::read_output_lines;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerLineEvent {

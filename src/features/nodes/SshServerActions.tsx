@@ -1,4 +1,7 @@
-import { listen } from "@tauri-apps/api/event";
+import { useServerTelemetry } from "../servers/useServerTelemetry";
+import { inspectServerTelemetry, type TelemetryTarget } from "../servers/serverTelemetry";
+import { serverIdentity } from "../servers/serverTargets";
+import { ServerTelemetryPanel } from "../servers/ServerTelemetryPanel";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ConsolePanel } from "../../components/ConsolePanel";
@@ -6,13 +9,11 @@ import { JobTimeline } from "../../components/JobTimeline";
 import { useScreenshotScenario } from "../demo/scenarios";
 import { useJobStream, useSharedJobs } from "../jobs/useJobStream";
 import { useSshFleet } from "./useSshFleet";
+import { useSshServerConsole } from "./useSshServerConsole";
 import type { LocalServerCommandResult } from "../local/api";
 import { isTauriRuntime } from "../../platform/runtime";
 import {
-  closeSshServerConsole,
-  connectSshServerConsole,
   runSshServerCommand,
-  sendSshServerConsoleInput,
   setupSshServerStreaming,
   type SshServerCommandName,
 } from "./sshNodes";
@@ -31,28 +32,7 @@ const SSH_COMMANDS: Array<{
   { command: "doctor", label: "Doctor", pending: "Diagnosing…" },
 ];
 
-const CONSOLE_OUTPUT_EVENT = "alphagsm-console-output";
-const CONSOLE_EXIT_EVENT = "alphagsm-console-exit";
-const MAX_CONSOLE_OUTPUT_CHARS = 120_000;
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
-
-type ConsoleOutputEvent = {
-  sessionId: string;
-  chunk: string;
-};
-
-type ConsoleExitEvent = {
-  sessionId: string;
-  exitCode: number | null;
-};
-
-function appendConsoleOutput(current: string, chunk: string): string {
-  const next = `${current}${chunk}`;
-  if (next.length <= MAX_CONSOLE_OUTPUT_CHARS) {
-    return next;
-  }
-  return next.slice(next.length - MAX_CONSOLE_OUTPUT_CHARS);
-}
 
 function actionErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) {
@@ -78,6 +58,11 @@ function SshServerActionView() {
     (entry) => entry.id === nodeId,
   );
   const native = desktop && !scenario && Boolean(node);
+  const telemetryTarget: TelemetryTarget = { id: serverId ?? "", source: { transport: "ssh", nodeId: nodeId ?? "" } };
+  const telemetry = useServerTelemetry(nodeId && serverId ? [telemetryTarget] : [], native);
+  const current = telemetry.byId[serverIdentity(telemetryTarget.source, telemetryTarget.id)];
+  const stopped = current?.state === "offline" && current.runtimeRunning !== true;
+  const [checkingSetup, setCheckingSetup] = useState(false);
   const { state: setupState, startJob } = useJobStream();
   const { activeJobs, jobs } = useSharedJobs();
   const [observedJobId, setObservedJobId] = useState<string | null>(null);
@@ -111,70 +96,12 @@ function SshServerActionView() {
   const [error, setError] = useState<string | null>(null);
   const [pendingCommand, setPendingCommand] =
     useState<SshServerCommandName | null>(null);
-  const [consoleOutput, setConsoleOutput] = useState("");
-  const [consoleConnected, setConsoleConnected] = useState(false);
-  const [consoleSessionId, setConsoleSessionId] = useState<string | null>(null);
-  const [consolePreview, setConsolePreview] = useState<string | undefined>(
-    undefined,
-  );
+  const sshConsole = useSshServerConsole(native, nodeId, serverId);
+  const { output: consoleOutput, connected: consoleConnected,
+    sessionId: consoleSessionId, preview: consolePreview,
+    sending: consoleSending, connecting: consoleConnecting } = sshConsole;
   const [consoleLine, setConsoleLine] = useState("");
-  const [consoleSending, setConsoleSending] = useState(false);
-  const [consoleConnecting, setConsoleConnecting] = useState(false);
-  const consoleConnectingRef = useRef(false);
   const commandInFlight = useRef(false);
-  const consoleSessionRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!consoleSessionId || !consoleConnected || !native) {
-      return;
-    }
-
-    let active = true;
-    let unlistenOutput: (() => void) | null = null;
-    let unlistenExit: (() => void) | null = null;
-    const sessionId = consoleSessionId;
-
-    void (async () => {
-      unlistenOutput = await listen<ConsoleOutputEvent>(
-        CONSOLE_OUTPUT_EVENT,
-        (event) => {
-          if (!active || event.payload.sessionId !== sessionId) {
-            return;
-          }
-
-          startTransition(() => {
-            setConsoleOutput((current) =>
-              appendConsoleOutput(current, event.payload.chunk),
-            );
-          });
-        },
-      );
-
-      unlistenExit = await listen<ConsoleExitEvent>(
-        CONSOLE_EXIT_EVENT,
-        (event) => {
-          if (
-            !active ||
-            event.payload.sessionId !== sessionId ||
-            consoleSessionRef.current !== sessionId
-          ) {
-            return;
-          }
-
-          startTransition(() => {
-            setConsoleConnected(false);
-          });
-        },
-      );
-    })();
-
-    return () => {
-      active = false;
-      unlistenOutput?.();
-      unlistenExit?.();
-      void closeSshServerConsole(sessionId).catch(() => undefined);
-    };
-  }, [consoleConnected, consoleSessionId, native]);
 
   async function handleCommand(command: SshServerCommandName) {
     if (
@@ -200,6 +127,7 @@ function SshServerActionView() {
         null,
         null,
       );
+      if (["start", "stop", "restart"].includes(command)) await telemetry.refresh();
       startTransition(() => {
         setResult(nextResult);
         setPendingCommand(null);
@@ -223,94 +151,41 @@ function SshServerActionView() {
   }
 
   async function handleSetup() {
-    if (
-      !native ||
-      !node ||
-      !nodeId ||
-      !serverId ||
-      commandInFlight.current ||
-      setupInFlight.current ||
-      backgroundJob
-    )
-      return;
+    if (!native || !node || !nodeId || !serverId || !stopped || commandInFlight.current || setupInFlight.current || backgroundJob) return;
     setupInFlight.current = true;
+    setCheckingSetup(true);
     setError(null);
     setResult(null);
-    const started = await startJob(
-      "setup",
-      serverId,
-      serverId,
-      (jobId) => setupSshServerStreaming(jobId, nodeId, serverId),
-      { transport: "ssh", nodeId, nodeName: node.name },
-    );
-    if (!started) setupInFlight.current = false;
+    let started: string | null = null;
+    try {
+      const latest = await inspectServerTelemetry(telemetryTarget);
+      if (latest.state !== "offline" || latest.runtimeRunning === true) {
+        setError(latest.runtimeRunning || latest.state === "online"
+          ? "Stop the server before downloading or setting it up."
+          : "Check that the server is stopped before downloading or setting it up.");
+        void telemetry.refresh();
+        return;
+      }
+      started = await startJob("setup", serverId, serverId,
+        (jobId) => setupSshServerStreaming(jobId, nodeId, serverId),
+        { transport: "ssh", nodeId, nodeName: node.name });
+    } catch (failure) {
+      setError(actionErrorMessage(failure));
+    } finally {
+      setCheckingSetup(false);
+      if (!started) setupInFlight.current = false;
+    }
   }
 
   async function handleConnect() {
-    if (
-      !native ||
-      !nodeId ||
-      !serverId ||
-      consoleConnectingRef.current ||
-      backgroundJob ||
-      setupInFlight.current
-    ) {
-      return;
-    }
-
-    consoleConnectingRef.current = true;
-    setConsoleConnecting(true);
+    if (backgroundJob || setupInFlight.current || consoleConnected || consoleConnecting) return;
     setError(null);
-    const previousSessionId = consoleSessionRef.current;
-    if (previousSessionId) {
-      consoleSessionRef.current = null;
-      void closeSshServerConsole(previousSessionId).catch(() => undefined);
-    }
-    try {
-      const launch = await connectSshServerConsole(nodeId, serverId);
-      consoleSessionRef.current = launch.sessionId;
-      startTransition(() => {
-        setConsoleSessionId(launch.sessionId);
-        setConsoleConnected(launch.launched);
-        setConsoleOutput("");
-        setConsolePreview(launch.commandPreview);
-      });
-    } catch (connectError) {
-      startTransition(() => {
-        setConsoleConnected(false);
-        setError(actionErrorMessage(connectError));
-      });
-    } finally {
-      consoleConnectingRef.current = false;
-      setConsoleConnecting(false);
-    }
+    await sshConsole.connect();
   }
 
   async function handleConsoleLine() {
-    if (
-      !native ||
-      !consoleSessionId ||
-      !consoleConnected ||
-      consoleSending ||
-      consoleLine.length === 0
-    ) {
-      return;
-    }
-
-    setConsoleSending(true);
     setError(null);
-    try {
-      await sendSshServerConsoleInput(consoleSessionId, consoleLine);
-      startTransition(() => {
-        setConsoleLine("");
-        setConsoleSending(false);
-      });
-    } catch (sendError) {
-      startTransition(() => {
-        setConsoleSending(false);
-        setError(actionErrorMessage(sendError));
-      });
-    }
+    if (await sshConsole.send(consoleLine)) setConsoleLine("");
   }
 
   if (!nodeId || !serverId) {
@@ -333,7 +208,7 @@ function SshServerActionView() {
           {node
             ? `${node.name} · ${node.user}@${node.host}:${node.port}`
             : nodeId}
-          . Status unknown until checked. Sector Alpha sign-in is not used.
+          .
         </p>
         <div className="button-row">
           <Link
@@ -375,6 +250,8 @@ function SshServerActionView() {
           </p>
         ) : null}
 
+        {native && nodeId && serverId && <ServerTelemetryPanel target={{ id: serverId, source: { transport: "ssh", nodeId } }} />}
+
         {native || Boolean(scenario && node) ? (
           <>
             <div className="button-row">
@@ -382,7 +259,7 @@ function SshServerActionView() {
                 <button
                   className="action-button"
                   disabled={
-                    !native || pendingCommand !== null || Boolean(backgroundJob)
+                    !native || checkingSetup || pendingCommand !== null || Boolean(backgroundJob)
                   }
                   key={item.command}
                   onClick={() => void handleCommand(item.command)}
@@ -396,24 +273,29 @@ function SshServerActionView() {
               <button
                 className="action-button"
                 disabled={
-                  !native || pendingCommand !== null || Boolean(backgroundJob)
+                  !native || !stopped || checkingSetup || pendingCommand !== null || Boolean(backgroundJob)
                 }
+                aria-describedby={!stopped ? "ssh-setup-status" : undefined}
                 onClick={() => void handleSetup()}
                 type="button"
               >
-                {setupState.isRunning ? "Setting up…" : "Download and set up"}
+                {checkingSetup ? "Checking server…" : setupState.isRunning ? "Setting up…" : "Download and set up"}
               </button>
-              <button
+              {!consoleConnected && <button
                 className="action-button action-button-secondary"
                 disabled={
-                  !native || consoleConnecting || Boolean(backgroundJob)
+                  !native || checkingSetup || consoleConnecting || Boolean(backgroundJob)
                 }
                 onClick={() => void handleConnect()}
                 type="button"
               >
                 {consoleConnecting ? "Connecting console…" : "Connect console"}
-              </button>
+              </button>}
             </div>
+
+            {native && !stopped && <p id="ssh-setup-status" className="panel-copy">{current?.runtimeRunning || current?.state === "online"
+              ? "Stop the server before downloading or setting it up."
+              : "Setup is available after the server is confirmed offline."}</p>}
 
             {displayedJob ? (
               <section
@@ -431,9 +313,9 @@ function SshServerActionView() {
               </section>
             ) : null}
 
-            {error ? (
+            {error || sshConsole.error ? (
               <div className="status-banner status-banner-error" role="alert">
-                {error}
+                {error ?? sshConsole.error}
               </div>
             ) : null}
 
@@ -460,6 +342,13 @@ function SshServerActionView() {
                   connected={consoleConnected}
                   output={consoleOutput}
                 />
+                {consoleConnected ? (
+                  <button className="action-button action-button-secondary" type="button" onClick={() => void sshConsole.disconnect()}>
+                    Disconnect console
+                  </button>
+                ) : null}
+                <p className="panel-copy">Disconnecting the console leaves the game server running.</p>
+                {sshConsole.delivered ? <p className="panel-copy" role="status">Command sent. Check the console for a response.</p> : null}
                 <div className="command-input-row">
                   <label
                     className="config-editor-label"
@@ -492,7 +381,7 @@ function SshServerActionView() {
                       onClick={() => void handleConsoleLine()}
                       type="button"
                     >
-                      Send line
+                      {consoleSending ? "Sending…" : "Send line"}
                     </button>
                   </div>
                 </div>

@@ -1,6 +1,7 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { getModuleArtwork } from "./moduleArtwork";
+import { useGameArtwork } from "./gamePictures";
 
 const shelfGames = [
   { id: "minecraft.vanilla", title: "Minecraft", genre: "Sandbox" },
@@ -17,17 +18,19 @@ export function LibraryGameShelf() {
         <Link to="/games">Browse all games <ArrowRight size={16} aria-hidden="true" /></Link>
       </div>
       <div className="shelf-games">
-        {shelfGames.map(({ id, title, genre }) => {
-          const art = getModuleArtwork({ id, namespace: null });
-          return (
-            <Link className="shelf-game" key={id} to={`/games?${new URLSearchParams({ q: title })}`}>
-              <img alt="" src={art.src} style={{ objectPosition: art.objectPosition }} />
-              <span className="shelf-game-info"><small>{genre}</small><strong>{title}</strong></span>
-              <ArrowUpRight className="shelf-game-arrow" size={19} aria-hidden="true" />
-            </Link>
-          );
-        })}
+        {shelfGames.map(game => <ShelfGame key={game.id} {...game} />)}
       </div>
+      <MinecraftNotice ids={shelfGames.map(game => game.id)} />
     </section>
   );
+}
+
+function ShelfGame({ id, title, genre }: typeof shelfGames[number]) {
+  const art = useGameArtwork({ id, namespace: null });
+  return <Link className="shelf-game" to={`/games?${new URLSearchParams({ q: title })}`}>
+    <img alt="" src={art.src} style={{ objectPosition: art.objectPosition }} />
+    {art.logoSrc && <img className={art.officialLogoLightBackground ? "shelf-logo game-logo-light" : "shelf-logo"} src={art.logoSrc} alt="" />}
+    <span className="shelf-game-info"><small>{genre}</small><strong>{title}</strong></span>
+    <ArrowUpRight className="shelf-game-arrow" size={19} aria-hidden="true" />
+  </Link>;
 }

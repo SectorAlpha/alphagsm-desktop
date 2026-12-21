@@ -53,13 +53,15 @@ export function useJobStream() {
     [startJob],
   );
   const startCreateJob = useCallback(
-    (serverId: string, moduleId: string, runSetup: boolean, serverName?: string, eulaAccepted?: boolean, setupValues?: import("../setup/gameRequirementsApi").GameSetupValues) =>
+    (serverId: string, moduleId: string, runSetup: boolean, serverName?: string, eulaAccepted?: boolean, setupValues?: import("../setup/gameRequirementsApi").GameSetupValues, installDirectory?: string) =>
       startJob("create", serverId, serverName, (jobId) =>
-        setupValues !== undefined
+        installDirectory !== undefined
+          ? createLocalServerStreaming(jobId, serverId, moduleId, runSetup, eulaAccepted, setupValues, installDirectory)
+          : setupValues !== undefined
           ? createLocalServerStreaming(jobId, serverId, moduleId, runSetup, eulaAccepted, setupValues)
           : eulaAccepted === undefined
           ? createLocalServerStreaming(jobId, serverId, moduleId, runSetup)
-          : createLocalServerStreaming(jobId, serverId, moduleId, runSetup, eulaAccepted), { transport: "local" }, { moduleId, runSetup }),
+          : createLocalServerStreaming(jobId, serverId, moduleId, runSetup, eulaAccepted), { transport: "local" }, { moduleId, runSetup, ...(installDirectory !== undefined ? { installDirectory } : {}) }),
     [startJob],
   );
   return { state, startJob, startServerJob, startCreateJob, selectJob, cleanup };

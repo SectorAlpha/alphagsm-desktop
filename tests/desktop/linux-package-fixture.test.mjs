@@ -17,14 +17,14 @@ function makePackage({ includeHelper = true } = {}) {
   const release = path.join(directory, "target/release");
   const packageDirectory = path.join(release, "bundle/deb");
   const source = path.join(directory, "package-source");
-  const helperDirectory = path.join(source, "usr/lib/AlphaGSM Ops/resources/scripts");
+  const helperDirectory = path.join(source, "usr/lib/alphagsm-desktop/resources/scripts");
   for (const subdirectory of [packageDirectory, path.join(source, "DEBIAN"), path.join(source, "usr/bin"), helperDirectory]) {
     mkdirSync(subdirectory, { recursive: true });
   }
   writeFileSync(path.join(source, "DEBIAN/control"), "Package: alphagsm-desktop\nVersion: 0.1.0\nArchitecture: all\nMaintainer: AlphaGSM test\nDescription: Owned desktop packaging fixture\n");
   writeFileSync(path.join(source, "usr/bin/alphagsm-desktop"), "packaged executable");
   if (includeHelper) writeFileSync(path.join(helperDirectory, "game_requirements_helper.py"), "# packaged helper\n");
-  const archive = path.join(packageDirectory, "AlphaGSM Ops_0.1.0_all.deb");
+  const archive = path.join(packageDirectory, "alphagsm-desktop_0.1.0_all.deb");
   const built = spawnSync("dpkg-deb", ["--build", "--root-owner-group", source, archive], { encoding: "utf8" });
   assert.equal(built.status, 0, built.stderr);
   const application = path.join(release, "alphagsm-desktop");
@@ -57,7 +57,7 @@ describe("Linux installed-package GUI fixture", { skip: process.platform !== "li
 
   it("can validate an explicitly selected debug Debian package", () => {
     const { directory, application } = makePackage();
-    const archive = path.join(path.dirname(application), "bundle/deb/AlphaGSM Ops_0.1.0_all.deb");
+    const archive = path.join(path.dirname(application), "bundle/deb/alphagsm-desktop_0.1.0_all.deb");
     const debugApplication = path.join(directory, "target/debug/alphagsm-desktop");
     const prepared = prepareLinuxDesktopApplication(debugApplication, directory, archive);
     assert.notEqual(prepared.application, debugApplication);
