@@ -31,3 +31,9 @@ Running the desktop GUI itself in Docker is a separate deployment option, docume
 ## Browser and preview
 
 Appearance remains available in the browser. Machine folder, Docker, update status, and preference-saving operations require the desktop app outside screenshot preview mode. The page provides an explanation instead of invoking native operations or reporting simulated saves.
+
+## Shared server access
+
+**Server access** opens imported, restricted profiles for servers shared with
+you. See [Shared server access](server-access.md) for profile storage, granted
+actions, sharing, revocation and node requirements.
