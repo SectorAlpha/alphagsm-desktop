@@ -86,3 +86,23 @@ class ProviderArtifactPermissionTests(unittest.TestCase):
         self.assertIn('    permissions:\n      contents: read\n      actions: read\n', build)
         self.assertNotIn('actions: write', candidate)
         self.assertNotIn('actions: write', build)
+
+class UpstreamToolOwnershipTests(unittest.TestCase):
+    def test_a_project_dll_cannot_be_excluded_by_spoofing_an_sdk_basename(self):
+        import importlib
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        native = importlib.import_module('windows-native-signing')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dll = root / 'app-resources/System.dll'
+            dll.parent.mkdir()
+            dll.write_bytes(b'owned helper fixture')
+            state_dir = root / 'state'
+            native.save(state_dir / 'state.json', {'appPath': str(root / 'app.exe'),
+                'artifactPath': str(root / 'installer.msi'), 'format': 'msi',
+                'target': 'windows-x86_64', 'applicationSha256': '0' * 64,
+                'upstreamPlugins': ['System.dll']})
+            with patch.object(native, 'ROOT', root):
+                with self.assertRaisesRegex(ValueError, 'Unknown project binary'):
+                    native.hook(state_dir, dll)
