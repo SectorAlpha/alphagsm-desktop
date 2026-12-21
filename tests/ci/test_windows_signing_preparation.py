@@ -61,3 +61,16 @@ class ExactProviderInventoryTests(unittest.TestCase):
             self.assertNotIn('private-token', str(error.exception))
         with self.assertRaises(ValueError):
             release.require_native_signing(release.ReleasePolicy('unexpected'))
+
+class SigningCredentialIsolationTests(unittest.TestCase):
+    def test_native_tool_processes_do_not_inherit_provider_or_updater_secrets(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import importlib
+        native = importlib.import_module('windows-native-signing')
+        with patch.dict(os.environ, {'SIGNPATH_API_TOKEN': 'provider-secret', 'TAURI_SIGNING_PRIVATE_KEY': 'updater-secret'}):
+            with patch.object(native.subprocess, 'run') as runner:
+                native.run(['pwsh', '-NoProfile'])
+                environment = runner.call_args.kwargs['env']
+                self.assertNotIn('SIGNPATH_API_TOKEN', environment)
+                self.assertNotIn('TAURI_SIGNING_PRIVATE_KEY', environment)

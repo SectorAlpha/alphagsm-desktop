@@ -19,6 +19,9 @@ spec.loader.exec_module(release)
 
 def run(command, *, timeout=600, **kwargs):
     try:
+        environment = kwargs.pop('env', os.environ)
+        kwargs['env'] = {key: value for key, value in environment.items()
+                         if not key.startswith(('SIGNPATH_', 'TAURI_SIGNING_'))}
         return subprocess.run([str(arg) for arg in command], check=True, capture_output=True,
                               text=True, timeout=timeout, **kwargs)
     except (subprocess.SubprocessError, OSError) as error:
@@ -133,7 +136,7 @@ def hook(state_dir, path):
     if state['format'] != 'nsis' or (state_dir / 'uninstaller-accepted.json').exists():
         raise ValueError('Unknown project binary requested native signing')
     roots = [Path(value).resolve() for key in ('RUNNER_TEMP', 'TEMP', 'TMP') if (value := os.environ.get(key))]
-    roots.append((ROOT / 'src-tauri/target/release').resolve())
+    roots.extend((ROOT / 'src-tauri/target/release' / relative).resolve() for relative in ('nsis', 'bundle/nsis'))
     if not any(path.is_relative_to(root) for root in roots):
         raise ValueError('Generated uninstaller must belong to this runner/build temporary surface')
     metadata = json.loads(run(['pwsh', '-NoProfile', '-Command',

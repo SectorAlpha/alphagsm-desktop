@@ -20,6 +20,10 @@ parser.add_argument('--state', type=Path, required=True)
 parser.add_argument('--skip-window', action='store_true', help='Only for isolated signing-hook fixtures')
 args = parser.parse_args()
 state = native.load(args.state)
+# Installed code and OS installer processes never inherit signing authority.
+for name in list(os.environ):
+    if name.startswith(('SIGNPATH_', 'TAURI_SIGNING_')):
+        os.environ.pop(name, None)
 if args.skip_window and not state['testCertificate']:
     raise ValueError('Production native acceptance cannot skip the installed GUI')
 if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
