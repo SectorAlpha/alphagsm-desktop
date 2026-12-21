@@ -9,6 +9,13 @@ mod webview_automation;
 use tauri::Manager;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--release-format-receipt") {
+        let bundle = tauri::utils::platform::bundle_type().map(|kind| kind.to_string());
+        let target = commands::desktop_update_policy::exact_target(
+            std::env::consts::OS, std::env::consts::ARCH, bundle.as_deref());
+        println!("{}", serde_json::json!({"bundleType": bundle, "updaterTarget": target}));
+        return;
+    }
     #[cfg(target_os = "linux")]
     linux_webview::configure();
     #[allow(unused_mut)]

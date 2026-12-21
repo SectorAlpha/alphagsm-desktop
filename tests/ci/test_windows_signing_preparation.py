@@ -29,7 +29,7 @@ class NativePolicyTests(unittest.TestCase):
         text = workflow.read_text()
         for item in ['windows-x86_64', 'windows-aarch64', 'msi', 'nsis', 'verify-windows-signing-lifecycle.py']:
             self.assertIn(item, text)
-        production = (ROOT / '.github/workflows/windows-native-signing.yml').read_text()
+        production = (ROOT / '.github/actions/windows-native-signing/action.yml').read_text()
         self.assertIn('signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb', production)
         self.assertIn('github-artifact-id:', production)
         self.assertIn('uninstaller', production)

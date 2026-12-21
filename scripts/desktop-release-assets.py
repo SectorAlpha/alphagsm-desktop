@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from typing import NamedTuple
 
 TARGETS = {
     "windows-x86_64": ("Windows", "x64"),
@@ -24,6 +25,42 @@ TARGETS = {
 }
 CHECKSUMS = "SHA256SUMS.txt"
 UPDATER_PROVENANCE = "updater-provenance.json"
+
+
+class SigningUnavailable(ValueError):
+    """Required native signing authority is unavailable; never fall back."""
+
+
+class ReleasePolicy(NamedTuple):
+    mode: str
+    publisher: str | None = None
+
+
+def policy_for(target, *, release=True):
+    if target not in TARGETS:
+        raise ValueError("Unsupported native signing target")
+    root = Path(__file__).resolve().parents[1]
+    document = json.loads((root / "release/native-signing-policy.json").read_text())
+    system = target.split("-")[0]
+    record = document.get(system, {})
+    allowed = {"windows": ("unsigned-bootstrap", "signpath-required"),
+               "macos": ("unsigned-disclosed",), "linux": ("not-applicable",)}
+    if document.get("schemaVersion") != 1 or record.get("mode") not in allowed[system]:
+        raise ValueError("Unsupported reviewed native signing policy")
+    if system == "windows" and not release:
+        return ReleasePolicy("unsigned-bootstrap")
+    return ReleasePolicy(record["mode"], record.get("publisher"))
+
+
+def require_native_signing(policy):
+    if policy.mode != "signpath-required":
+        return
+    if (not policy.publisher or any(c in policy.publisher for c in "\r\n\x00")
+            or any(not os.environ.get(name, "").strip() for name in
+                   ("SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG",
+                    "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_APPLICATION_CONFIGURATION",
+                    "SIGNPATH_UNINSTALLER_CONFIGURATION", "SIGNPATH_NSIS_CONFIGURATION", "SIGNPATH_MSI_CONFIGURATION"))):
+        raise SigningUnavailable("Required native signing provider configuration or approved publisher is unavailable")
 
 
 def updater_target(target):
@@ -232,6 +269,26 @@ def stage(target, version, bundle, receipts, output, *, signed=False):
         files.append((asset, name))
         hashes[name] = sha
         reports[fmt] = report
+    native_evidence = {}
+    if policy_for(target).mode == "signpath-required":
+        import importlib
+        native = importlib.import_module("windows-native-signing")
+        for fmt, relative, name in packages(target, version):
+            state_dir = Path("native-signing") / fmt
+            receipt = json.loads((state_dir / "native-signing.json").read_text())
+            installed = json.loads((state_dir / "installed-lifecycle.json").read_text())
+            if (receipt.get("status") != "authenticode" or receipt.get("provider") != "signpath"
+                    or receipt.get("target") != target or receipt.get("format") != fmt
+                    or receipt.get("installerSha256") != hashes[name]
+                    or receipt.get("applicationSha256") != reports[fmt].get("installedSha256")
+                    or installed.get("passed") is not True or installed.get("uninstallPassed") is not True
+                    or installed.get("applicationSha256") != receipt.get("applicationSha256")
+                    or installed.get("bundleType") != fmt or installed.get("updaterTarget") != manifest_target(target, fmt)):
+                raise SigningUnavailable("Required native installed acceptance is missing or mismatched")
+            native.verify(bundle / relative, native.load(state_dir), "installer")
+            native_evidence[fmt] = {"installerSha256": receipt["installerSha256"],
+                                    "applicationSha256": receipt["applicationSha256"],
+                                    "bundleType": fmt, "updaterTarget": installed["updaterTarget"], "uninstallPassed": True}
     provenance = None
     if signed:
         proofs = []
@@ -268,7 +325,7 @@ def stage(target, version, bundle, receipts, output, *, signed=False):
             hashes[name + ".sig"] = signature_sha
             proofs.append({"file": name, "sha256": sha,
                            "signatureSha256": signature_sha, "launch": launch})
-        provenance = {"target": target, "version": version, "artifacts": proofs}
+        provenance = {"target": target, "version": version, "artifacts": proofs, "nativeEvidence": native_evidence}
     output.mkdir(parents=True)
     for source, name in files:
         shutil.copyfile(source, output / name)
@@ -308,6 +365,17 @@ def assemble(version, inputs, output, *, public_key=None, repository=None):
             if (provenance.get("target") != target or provenance.get("version") != version
                     or len(proofs) != len(updates)):
                 raise ValueError(f"Updater provenance mismatch in {folder.name}")
+            if policy_for(target).mode == "signpath-required":
+                native = provenance.get("nativeEvidence", {})
+                if set(native) != {"msi", "nsis"}:
+                    raise SigningUnavailable("Required native signing evidence is absent")
+                for fmt, _, name in packages(target, version):
+                    item = native[fmt]
+                    if (item.get("installerSha256") != hashes[name] or item.get("bundleType") != fmt
+                            or item.get("updaterTarget") != manifest_target(target, fmt)
+                            or item.get("uninstallPassed") is not True
+                            or not re.fullmatch("[0-9a-f]{64}", item.get("applicationSha256", ""))):
+                        raise SigningUnavailable("Required native signing evidence is inconsistent")
             for (update_format, _, update_name), proof in zip(updates, proofs):
                 launch_format = "dmg" if update_format == "app" else update_format
                 launch_name = next(name for fmt, _, name in packages(target, version) if fmt == launch_format)
@@ -339,9 +407,8 @@ PUBLIC_PROOF = "release-manifest.sigstore.json"
 
 
 def native_signing_status():
-    return {target: {"status": "not-applicable" if target.startswith("linux-") else
-                     "unsigned-disclosed" if target.startswith("macos-") else "unsigned-bootstrap",
-                     "provider": None} for target in TARGETS}
+    return {target: {"status": "authenticode" if policy_for(target).mode == "signpath-required" else policy_for(target).mode,
+                     "provider": "signpath" if policy_for(target).mode == "signpath-required" else None} for target in TARGETS}
 
 
 def public_names(version, signed):
@@ -437,6 +504,8 @@ def main():
     commands.add_parser("require-signing-key")
     commands.add_parser("verify-signing-key")
     commands.add_parser("verify-release-tag")
+    native = commands.add_parser("native-policy")
+    native.add_argument("--require-provider", action="store_true")
     public = commands.add_parser("verify-public-downloads")
     public.add_argument("--directory", type=Path, required=True)
     public.add_argument("--source-ref", required=True)
@@ -457,7 +526,15 @@ def main():
     validate_release_versions(Path("."), version)
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
         raise ValueError(f"Invalid desktop installer version in {config}")
-    if args.command == "signing-mode":
+    if args.command == "native-policy":
+        policy = policy_for("windows-x86_64", release=os.environ.get("SIGNED_UPDATERS") == "true")
+        if args.require_provider:
+            require_native_signing(policy)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+                handle.write("mode=" + policy.mode + "\n")
+        print(policy.mode)
+    elif args.command == "signing-mode":
         signed = signed_release(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"],
                                 os.getenv("PUBLISH_DRAFT") == "true", os.environ["DEFAULT_BRANCH"])
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:

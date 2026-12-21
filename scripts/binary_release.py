@@ -57,6 +57,13 @@ def identity(version, revision):
         raise ValueError("Expected the full core source revision")
 
 
+def release_version_key(version):
+    identity(version, "0" * 40)
+    base, separator, pre = version.partition("-")
+    fields = tuple((0, int(item)) if item.isdigit() else (1, item) for item in pre.split(".")) if separator else ()
+    return (*map(int, base.split(".")), 0 if separator else 1, fields)
+
+
 def archive_name(version, target):
     if target not in TARGETS:
         raise ValueError("Unsupported core target")
@@ -228,9 +235,13 @@ def output_lock(destination):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def write_json(destination, payload):
+def write_json(destination, payload, *, reject_older=False):
     destination = Path(destination)
     with output_lock(destination):
+        if reject_older and destination.exists():
+            previous = read_lock(destination)
+            if release_version_key(payload["version"]) < release_version_key(previous["version"]):
+                raise ValueError("Refusing an older authenticated core release (rollback)")
         fd, name = tempfile.mkstemp(prefix="." + destination.name, dir=destination.parent)
         temporary = Path(name)
         try:

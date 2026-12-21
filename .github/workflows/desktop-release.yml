@@ -49,6 +49,7 @@ jobs:
       matrix: ${{ steps.targets.outputs.matrix }}
       tag: ${{ steps.version.outputs.tag }}
       signed: ${{ steps.signing.outputs.signed }}
+      native_windows_mode: ${{ steps.native.outputs.mode }}
       core_revision: ${{ steps.core.outputs.core_revision }}
       core_version: ${{ steps.core.outputs.core_version }}
       core_available: ${{ steps.core.outputs.core_available }}
@@ -83,6 +84,11 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: python3 -B scripts/desktop-release-assets.py signing-mode
+      - name: Resolve reviewed Windows native signing policy
+        id: native
+        env:
+          SIGNED_UPDATERS: ${{ steps.signing.outputs.signed }}
+        run: python3 scripts/desktop-release-assets.py native-policy
 
   signing-authority:
     name: Verify protected updater authority
@@ -315,7 +321,7 @@ jobs:
         run: npm run desktop:build -- --verbose
 
       - name: Build signed desktop release and native updater artifacts
-        if: needs.select-targets.outputs.signed == 'true'
+        if: needs.select-targets.outputs.signed == 'true' && (runner.os != 'Windows' || needs.select-targets.outputs.native_windows_mode != 'signpath-required')
         shell: bash
         env:
           ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
@@ -323,6 +329,65 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run desktop:build -- --verbose --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - name: Build owned Windows app before native signing, without bundling
+        if: runner.os == 'Windows' && needs.select-targets.outputs.native_windows_mode == 'signpath-required'
+        env:
+          ALPHAGSM_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+          ALPHAGSM_RELEASE_LOCK: ${{ github.workspace }}/scripts/alphagsm-release-lock.v1.json
+        run: npm run desktop:build -- --no-bundle
+      - name: Sign and accept Windows MSI app and installer lane
+        if: runner.os == 'Windows' && needs.select-targets.outputs.native_windows_mode == 'signpath-required'
+        uses: ./.github/actions/windows-native-signing
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_APPLICATION_CONFIGURATION: ${{ vars.SIGNPATH_APPLICATION_CONFIGURATION }}
+          SIGNPATH_UNINSTALLER_CONFIGURATION: ${{ vars.SIGNPATH_UNINSTALLER_CONFIGURATION }}
+          SIGNPATH_NSIS_CONFIGURATION: ${{ vars.SIGNPATH_NSIS_CONFIGURATION }}
+          SIGNPATH_MSI_CONFIGURATION: ${{ vars.SIGNPATH_MSI_CONFIGURATION }}
+        with:
+          format: msi
+          target: ${{ matrix.target }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          application-configuration: ${{ vars.SIGNPATH_APPLICATION_CONFIGURATION }}
+          uninstaller-configuration: ${{ vars.SIGNPATH_UNINSTALLER_CONFIGURATION }}
+          installer-configuration: ${{ vars.SIGNPATH_MSI_CONFIGURATION }}
+      - name: Sign and accept Windows NSIS app and installer lane
+        if: runner.os == 'Windows' && needs.select-targets.outputs.native_windows_mode == 'signpath-required'
+        uses: ./.github/actions/windows-native-signing
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_APPLICATION_CONFIGURATION: ${{ vars.SIGNPATH_APPLICATION_CONFIGURATION }}
+          SIGNPATH_UNINSTALLER_CONFIGURATION: ${{ vars.SIGNPATH_UNINSTALLER_CONFIGURATION }}
+          SIGNPATH_NSIS_CONFIGURATION: ${{ vars.SIGNPATH_NSIS_CONFIGURATION }}
+          SIGNPATH_MSI_CONFIGURATION: ${{ vars.SIGNPATH_MSI_CONFIGURATION }}
+        with:
+          format: nsis
+          target: ${{ matrix.target }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          application-configuration: ${{ vars.SIGNPATH_APPLICATION_CONFIGURATION }}
+          uninstaller-configuration: ${{ vars.SIGNPATH_UNINSTALLER_CONFIGURATION }}
+          installer-configuration: ${{ vars.SIGNPATH_NSIS_CONFIGURATION }}
+      - name: Sign updater packages only after final native installer bytes are accepted
+        if: runner.os == 'Windows' && needs.select-targets.outputs.native_windows_mode == 'signpath-required'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          python scripts/sign-final-windows-updaters.py
+          if ($LASTEXITCODE -ne 0) { throw 'Final native-byte updater signing failed' }
 
       - name: Install desktop test driver
         if: runner.os == 'Linux' || matrix.target == 'windows-x86_64'
@@ -455,6 +520,9 @@ jobs:
           name: desktop-bundle-${{ matrix.target }}
           path: |
             installed-launch/
+            native-signing/*/native-signing.json
+            native-signing/*/installed-lifecycle.json
+            native-signing/*/uninstaller-accepted.json
             runtime-pack/manifest.json
             runtime-pack/*.zip
             runtime-pack/process-verification.json
@@ -480,6 +548,9 @@ jobs:
           name: desktop-failure-evidence-${{ matrix.target }}
           path: |
             installed-launch/
+            native-signing/*/native-signing.json
+            native-signing/*/installed-lifecycle.json
+            native-signing/*/uninstaller-accepted.json
             runtime-pack/process-verification.json
             windows-native-unit-results.xml
             windows-real-game.json*

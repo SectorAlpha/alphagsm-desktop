@@ -70,7 +70,7 @@ def pin_release(tag, revision, output, *, fetch=fetch_url, source_ref="refs/head
                           "bundleSha256": hashlib.sha256(proof_bytes[proof_names[1]]).hexdigest(),
                           "sourceRef": source_ref, "workflow": "SectorAlpha/AlphaGSM/.github/workflows/release.yml"}
     validate_lock(lock)
-    write_json(output, lock)
+    write_json(output, lock, reject_older=True)
     return lock
 
 
