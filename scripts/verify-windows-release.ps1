@@ -8,9 +8,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $artifact = Get-Item -LiteralPath $ArtifactPath
 if ($artifact.PSIsContainer -or ($artifact.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'A regular native artifact is required' }
-$tools = @(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName)
-if ($tools.Count -eq 0) { throw 'Windows SDK SignTool is required' }
-& $tools[-1].FullName verify /pa /all /tw /v $artifact.FullName *> $null
+$architectures = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { @('arm64','x64','x86') } else { @('x64','x86') }
+$tool = $null
+foreach ($architecture in $architectures) {
+  $tools = @(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$architecture\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName)
+  if ($tools.Count -gt 0) { $tool = $tools[-1].FullName; break }
+}
+if (-not $tool) { throw 'Windows SDK SignTool is required' }
+& $tool verify /pa /all /tw /v $artifact.FullName *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Native release trust verification failed' }
 $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName
 if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { throw 'Trusted timestamped native signing is required' }

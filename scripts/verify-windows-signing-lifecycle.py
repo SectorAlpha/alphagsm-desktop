@@ -47,6 +47,10 @@ with tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.env
                 capture_output=True, timeout=180)
             if production.returncode == 0:
                 raise ValueError('A fixture certificate was accepted by production trust policy')
+            diagnostic = production.stderr.decode('utf-8', errors='replace')
+            if not any(message in diagnostic for message in
+                       ('Native release trust verification failed', 'Trusted timestamped native signing is required')):
+                raise ValueError('Production verifier did not reach the expected native certificate rejection gate')
             report['productionRejectedTestCertificate'] = True
         observation = json.loads(native.run([binary, '--release-format-receipt'], timeout=30).stdout)
         target = state['target'] + ('-msi' if state['format'] == 'msi' else '')
