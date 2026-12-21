@@ -21,7 +21,12 @@ def run(command, *, timeout=600, **kwargs):
     try:
         return subprocess.run([str(arg) for arg in command], check=True, capture_output=True,
                               text=True, timeout=timeout, **kwargs)
-    except (subprocess.SubprocessError, OSError):
+    except (subprocess.SubprocessError, OSError) as error:
+        # Fixture diagnostics contain no production credentials. Production errors
+        # remain fixed public text; no provider environment/output is persisted.
+        if (os.environ.get('ALPHAGSM_TEST_CERT_THUMBPRINT') and not os.environ.get('SIGNPATH_API_TOKEN')
+                and not os.environ.get('TAURI_SIGNING_PRIVATE_KEY')):
+            print(str(getattr(error, 'stderr', ''))[-8000:], file=sys.stderr)
         raise RuntimeError('Native signing lifecycle command failed; inspect public stage/role evidence') from None
 
 

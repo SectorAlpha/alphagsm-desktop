@@ -272,7 +272,7 @@ def stage(target, version, bundle, receipts, output, *, signed=False):
         hashes[name] = sha
         reports[fmt] = report
     native_evidence = {}
-    if policy_for(target).mode == "signpath-required":
+    if policy_for(target, release=signed).mode == "signpath-required":
         import importlib
         native = importlib.import_module("windows-native-signing")
         for fmt, relative, name in packages(target, version):
@@ -367,7 +367,7 @@ def assemble(version, inputs, output, *, public_key=None, repository=None):
             if (provenance.get("target") != target or provenance.get("version") != version
                     or len(proofs) != len(updates)):
                 raise ValueError(f"Updater provenance mismatch in {folder.name}")
-            if policy_for(target).mode == "signpath-required":
+            if policy_for(target, release=signed).mode == "signpath-required":
                 native = provenance.get("nativeEvidence", {})
                 if set(native) != {"msi", "nsis"}:
                     raise SigningUnavailable("Required native signing evidence is absent")
