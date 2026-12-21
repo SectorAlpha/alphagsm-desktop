@@ -108,3 +108,18 @@ verifier, includes both Windows installer formats, and writes the eight-entry
 `latest.json` only after the full six-platform package set passes its checks.
 The workflow attaches the result to a draft release; publishing it remains an
 explicit maintainer action.
+
+
+The updater now reports **Downloading → Verifying → Ready to install** separately.
+Closing the prompt leaves server controls available. A verification failure offers
+a retry or matching official manual download, with no bypass. Native installation
+rechecks the signature and authenticated version immediately before replacement.
+The maintained updater requires the signed version to match feed metadata;
+release signatures are produced by the pinned Tauri CLI with version binding.
+The existing embedded updater public key remains unchanged.
+
+Release provenance and native publisher status are distinct. macOS is not signed
+with Apple Developer ID or notarized. Windows remains explicitly unsigned bootstrap
+until the free provider is approved and all native signing lanes pass. See the
+[public signing policy](releases/code-signing-policy.md) and
+[recovery runbook](releases/release-recovery.md).

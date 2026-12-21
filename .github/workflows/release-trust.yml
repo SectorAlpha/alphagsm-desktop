@@ -55,3 +55,35 @@ jobs:
       - run: bash scripts/install-provenance-verifier.sh
       - name: Check official pinned verifier version and required identity policy flags
         run: python -c 'import sys; sys.path.insert(0, "scripts"); from core_provenance import require_gh; require_gh()'
+  standard-bundle-interoperability:
+    # Harmless branch fixtures have this test workflow identity. No release key,
+    # provider token, production signer identity or Release API mutation is used.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-provenance-verifier.sh
+      - name: Create harmless interoperability subjects
+        run: |
+          mkdir provenance-fixture
+          printf 'AlphaGSM provenance interoperability fixture\n' > provenance-fixture/fixture.dat
+          printf '{"fixtureOnly":true}\n' > provenance-fixture/manifest.json
+      - name: Produce standard GitHub Sigstore bundle
+        id: fixture
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-path: provenance-fixture/*
+      - name: Verify real bundle and reject wrong identities and changed bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXTURE_BUNDLE: ${{ steps.fixture.outputs.bundle-path }}
+        run: |
+          cp "$FIXTURE_BUNDLE" provenance-fixture/proof.sigstore.json
+          python tests/desktop/verify-provenance-fixture.py

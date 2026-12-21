@@ -12,7 +12,7 @@ Store its private counterpart only in the protected release environment and an
 encrypted offline backup with named owners and tested recovery access. Never send
 private keys or passwords through chat, commits, issues or release assets.
 
-Protected CI should sign a harmless challenge with the configured private key and
+Protected CI signs a harmless challenge with the configured private key and
 verify it against the embedded public key before release work. A mismatch must
 stop publication; changing the public key to make the check pass is not recovery.
 
