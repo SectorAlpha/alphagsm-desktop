@@ -29,6 +29,7 @@ pub struct DesktopUpdateAvailable {
 }
 #[derive(Clone, Serialize)]
 pub struct DownloadProgress {
+    phase: &'static str,
     downloaded: u64,
     total: Option<u64>,
 }
@@ -165,8 +166,11 @@ pub async fn download_desktop_update(
     let mut downloaded = 0u64;
     let bytes = update.download(|chunk, total| {
         downloaded = downloaded.saturating_add(chunk as u64);
-        let _ = app.emit(PROGRESS_EVENT, DownloadProgress { downloaded, total });
-    }, || {}).await.map_err(|error| format!("Desktop update download or signature verification failed: {error}. Retry the download or use GitHub Releases."))?;
+        let _ = app.emit(PROGRESS_EVENT, DownloadProgress { phase: "downloading", downloaded, total });
+    }, || {
+        // The plugin calls download-finished immediately before mandatory signature verification.
+        let _ = app.emit(PROGRESS_EVENT, DownloadProgress { phase: "verifying", downloaded: 0, total: None });
+    }).await.map_err(|error| format!("Desktop update download or signature verification failed: {error}. Retry the download or use GitHub Releases."))?;
     // Update::download returns bytes only after the configured signature verifies.
     pending.verified_bytes = Some(bytes);
     Ok(())

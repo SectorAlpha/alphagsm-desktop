@@ -8,7 +8,7 @@ export type DesktopUpdateStatus = {
   busyReason: string | null;
 };
 export type DesktopUpdate = { version: string; notes: string | null };
-export type UpdateProgress = { downloaded: number; total: number | null };
+export type UpdateProgress = { phase: "downloading" | "verifying"; downloaded: number; total: number | null };
 export const getDesktopUpdateStatus = () => invoke<DesktopUpdateStatus>("desktop_update_status");
 export const checkDesktopUpdate = () => invoke<DesktopUpdate | null>("check_desktop_update");
 export const downloadDesktopUpdate = () => invoke<void>("download_desktop_update");

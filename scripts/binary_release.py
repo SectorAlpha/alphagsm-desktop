@@ -63,6 +63,39 @@ def archive_name(version, target):
     return f"alphagsm-{version}-{target}.zip"
 
 
+def validate_release_manifest(document, version, revision):
+    """Accept only the upstream complete six-target final-byte inventory."""
+    expected = set()
+    for target in TARGETS:
+        system, arch = target.split("-")
+        stem = f"alphagsm-{version}-{system}-{'X64' if arch == 'x86_64' else 'ARM64'}"
+        raw = stem + (".exe" if system == "windows" else "")
+        archive = archive_name(version, target)
+        expected.update((raw, raw + ".sha256", stem + ".dependencies.txt", archive, archive + ".sha256"))
+    if (not isinstance(document, dict) or document.get("schemaVersion") != 1
+            or document.get("version") != version or document.get("revision") != revision
+            or document.get("targets") != sorted(TARGETS)
+            or not isinstance(document.get("files"), list) or len(document["files"]) != 30):
+        raise ValueError("Release manifest identity or complete inventory is invalid")
+    names = set()
+    for record in document["files"]:
+        if (not isinstance(record, dict) or record.get("name") not in expected
+                or record["name"] in names or not re.fullmatch("[0-9a-f]{64}", record.get("sha256", ""))
+                or type(record.get("size")) is not int or not 0 < record["size"] <= MAX_BYTES):
+            raise ValueError("Release manifest file inventory is invalid")
+        names.add(record["name"])
+    signing = document.get("nativeSigning", {})
+    if not isinstance(signing, dict) or set(signing) != TARGETS:
+        raise ValueError("Release manifest native signing inventory is invalid")
+    for target, receipt in signing.items():
+        allowed = ({("not-applicable", None)} if target.startswith("linux-") else
+                   {("unsigned-disclosed", None)} if target.startswith("macos-") else
+                   {("unsigned-bootstrap", None), ("authenticode", "signpath")})
+        if not isinstance(receipt, dict) or (receipt.get("status"), receipt.get("provider")) not in allowed:
+            raise ValueError("Release manifest native signing policy is invalid")
+    return document
+
+
 def validate_lock(lock):
     if not isinstance(lock, dict) or lock.get("schemaVersion") != 1 or lock.get("repository") != REPOSITORY:
         raise ValueError("Unsupported published-release lock")
@@ -81,6 +114,13 @@ def validate_lock(lock):
                 or not re.fullmatch("[0-9a-f]{64}", asset.get("sha256", ""))
                 or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_BYTES):
             raise ValueError("Invalid pinned release asset: " + target)
+    provenance = lock.get("provenance", {})
+    if (not isinstance(provenance, dict)
+            or provenance.get("workflow") != REPOSITORY + "/.github/workflows/release.yml"
+            or provenance.get("sourceRef") not in ("refs/heads/master", "refs/tags/" + lock["tag"])
+            or any(not re.fullmatch("[0-9a-f]{64}", provenance.get(key, ""))
+                   for key in ("manifestSha256", "bundleSha256"))):
+        raise ValueError("A verified release manifest and provenance proof are required in the release lock")
     return lock
 
 

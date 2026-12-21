@@ -18,6 +18,28 @@ class PinTrustTests(PublishedBinaryTests):
             load('pin-alphagsm-release').pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
         self.assertEqual(output.read_bytes(), b'previous authenticated lock')
 
+    def test_any_failed_identity_verification_preserves_previous_lock(self):
+        self.add_provenance()
+        output = self.root / 'release-lock.json'
+        output.write_bytes(b'previous authenticated lock')
+        pin = load('pin-alphagsm-release')
+        for reason in ('workflow', 'repository', 'source SHA', 'ref', 'missing proof'):
+            with self.subTest(reason=reason), patch.object(pin, 'verify_subject', side_effect=ValueError('provenance ' + reason)):
+                with self.assertRaises(ValueError):
+                    pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
+                self.assertEqual(output.read_bytes(), b'previous authenticated lock')
+
+    def test_archive_subject_failure_after_verified_manifest_preserves_lock(self):
+        self.add_provenance()
+        output = self.root / 'release-lock.json'
+        output.write_bytes(b'previous authenticated lock')
+        pin = load('pin-alphagsm-release')
+        with patch.object(pin, 'verify_subject', side_effect=[None, ValueError('archive provenance rejected')]) as verify:
+            with self.assertRaises(ValueError):
+                pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
+            self.assertEqual(verify.call_count, 2)
+        self.assertEqual(output.read_bytes(), b'previous authenticated lock')
+
 class VerifierContractTests(unittest.TestCase):
     def module(self):
         self.assertTrue((ROOT / 'scripts/core_provenance.py').is_file(), 'Maintained GitHub provenance adapter is required')

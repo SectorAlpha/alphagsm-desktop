@@ -54,7 +54,9 @@ class CoreReadinessTests(unittest.TestCase):
             targets = [f"{system}-{arch}" for system in ("linux", "macos", "windows") for arch in ("x86_64", "aarch64")]
             lock = {"schemaVersion": 1, "repository": "SectorAlpha/AlphaGSM", "version": version,
                     "revision": revision, "tag": "v" + version, "protocolVersion": 1,
-                    "releaseUrl": origin + "/releases/tag/v" + version, "assets": {}}
+                    "releaseUrl": origin + "/releases/tag/v" + version, "assets": {},
+                    "provenance": {"manifestSha256": "c" * 64, "bundleSha256": "d" * 64,
+                                   "sourceRef": "refs/heads/master", "workflow": "SectorAlpha/AlphaGSM/.github/workflows/release.yml"}}
             for target in targets:
                 name = f"alphagsm-{version}-{target}.zip"
                 lock["assets"][target] = {"name": name, "url": origin + "/releases/download/v" + version + "/" + name,
