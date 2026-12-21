@@ -54,7 +54,7 @@ jobs:
       core_available: ${{ steps.core.outputs.core_available }}
     steps:
       - name: Check out CI configuration
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Check published core readiness before dispatching installers
@@ -84,22 +84,53 @@ jobs:
           PUBLISH_DRAFT: ${{ inputs.publish_draft }}
         run: python3 -B scripts/desktop-release-assets.py signing-mode
 
-  build-desktop-bundles:
+  signing-authority:
+    name: Verify protected updater authority
     needs: select-targets
-    if: needs.select-targets.outputs.core_available == 'true'
+    if: needs.select-targets.outputs.signed == 'true' && needs.select-targets.outputs.core_available == 'true'
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require reviewed default-branch source history
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Verify existing updater key against embedded public key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: python3 scripts/desktop-release-assets.py verify-signing-key
+
+  build-desktop-bundles:
+    needs: [select-targets, signing-authority]
+    if: >-
+      always() && needs.select-targets.result == 'success' &&
+      needs.select-targets.outputs.core_available == 'true' &&
+      (needs.signing-authority.result == 'success' || needs.signing-authority.result == 'skipped')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    environment: ${{ needs.select-targets.outputs.signed == 'true' && 'desktop-release' || 'desktop-validation' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
 
       # Legacy source-pack fixtures validate compatibility with the old pinned exporter.
       - name: Checkout legacy AlphaGSM source for compatibility fixtures
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SectorAlpha/AlphaGSM
           ref: 96655ed1f40632a1e95552fb4652336b63b82889
@@ -107,13 +138,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
 
       - name: Set up build-only Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
           architecture: ${{ contains(matrix.target, 'aarch64') && 'arm64' || 'x64' }}
@@ -128,10 +159,10 @@ jobs:
         run: python scripts/desktop-release-assets.py require-signing-key
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
 
       - name: Cache native build dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.target }}
@@ -159,7 +190,7 @@ jobs:
         run: python -m unittest discover -s tests/desktop -p "test_*runtime*.py"
 
       - name: Checkout published AlphaGSM source for native compatibility checks
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SectorAlpha/AlphaGSM
           ref: ${{ needs.select-targets.outputs.core_revision }}
@@ -409,7 +440,7 @@ jobs:
         run: python scripts/desktop-release-assets.py stage "${{ matrix.target }}"
 
       - name: Upload downloads for this OS and processor
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-installers-${{ matrix.target }}
           path: release-installers/
@@ -419,7 +450,7 @@ jobs:
       - name: Upload runtime and native acceptance evidence
         # The opt-in game run above contributes only its evidence, never the
         # downloaded Valve payload or the disposable server directories.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-bundle-${{ matrix.target }}
           path: |
@@ -444,7 +475,7 @@ jobs:
 
       - name: Preserve acceptance evidence on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-failure-evidence-${{ matrix.target }}
           path: |
@@ -471,10 +502,10 @@ jobs:
     if: needs.select-targets.outputs.core_available == 'true' && (github.event_name != 'workflow_dispatch' || inputs.validation_target == 'all')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: desktop-installers-*
           path: native-downloads
@@ -489,7 +520,7 @@ jobs:
         run: python3 scripts/desktop-release-assets.py assemble
       - name: Preserve the verified asset set for the release job
         if: startsWith(github.ref, 'refs/tags/') || inputs.publish_draft
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-desktop-release
           path: verified-release/
@@ -501,22 +532,41 @@ jobs:
     needs: [select-targets, assemble-downloads]
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft)
     runs-on: ubuntu-24.04
+    environment: desktop-release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     concurrency:
       group: desktop-publish-${{ needs.select-targets.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Verify the release tag points to the tested commit if it exists
         env:
           TAG: ${{ needs.select-targets.outputs.tag }}
         run: python3 scripts/desktop-release-assets.py verify-release-tag
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: verified-desktop-release
           path: verified-release
+      - name: Install reviewed provenance verifier
+        run: bash scripts/install-provenance-verifier.sh
+      - name: Install the standard updater verifier
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Authenticate all final download bytes and inventory
+        id: provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-path: verified-release/assets/*
+      - name: Export standard public proof and independently verify staged bytes
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROVENANCE_BUNDLE" verified-release/assets/release-manifest.sigstore.json
+          python3 scripts/desktop-release-assets.py verify-public-downloads --directory verified-release/assets --source-ref "$GITHUB_REF"
       - name: Attach the checked installers to a single draft
         shell: bash
         env:
@@ -534,3 +584,10 @@ jobs:
             gh release create "$TAG" verified-release/assets/* --draft --target "$GITHUB_SHA" \
               --title "alphagsm-desktop $TAG" --notes-file verified-release/release-notes.md --repo "$GITHUB_REPOSITORY"
           fi
+      - name: Download draft assets and verify the exact public-ready inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.select-targets.outputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded-draft
+          python3 scripts/desktop-release-assets.py verify-public-downloads --directory downloaded-draft --source-ref "$GITHUB_REF"

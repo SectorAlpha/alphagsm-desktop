@@ -94,7 +94,9 @@ def verify_signature(asset, encoded, public_key):
         path.write_text(signature, encoding="utf-8")
         try:
             subprocess.run(["minisign", "-Vm", str(asset), "-P", key, "-x", str(path)],
-                           check=True, capture_output=True, text=True, timeout=300)
+                           check=True, capture_output=True, text=True, timeout=300,
+                           env={key: value for key, value in os.environ.items()
+                                if not key.startswith(("TAURI_SIGNING_", "SIGNPATH_"))})
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
             raise ValueError(f"Updater signature verification failed for {asset.name}") from error
 
@@ -123,6 +125,23 @@ def require_signing_key(public_key, version):
         raise ValueError("Signed release requires the TAURI_SIGNING_PRIVATE_KEY GitHub secret")
     public_key_text(public_key)
     release_base_url(version, "SectorAlpha/alphagsm-desktop")
+
+
+def verify_signing_key(public_key, version):
+    """Sign harmless fixed bytes; the embedded key must authenticate the result."""
+    require_signing_key(public_key, version)
+    with tempfile.TemporaryDirectory(prefix="alphagsm-key-challenge-") as directory:
+        challenge = Path(directory) / "updater-key-challenge.txt"
+        challenge.write_bytes(b"AlphaGSM Desktop protected updater signing key challenge v1\n")
+        cli = Path("node_modules/.bin/tauri" + (".cmd" if os.name == "nt" else ""))
+        try:
+            subprocess.run([str(cli.absolute()), "signer", "sign", "--app-version", version, str(challenge)],
+                           check=True, capture_output=True, text=True, timeout=90)
+            signature = Path(str(challenge) + ".sig").read_text(encoding="utf-8").strip()
+            verify_signature(challenge, signature, public_key)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            raise ValueError("Protected updater signing key challenge failed") from None
+    print("Updater key challenge verified; embedded public-key SHA-256: " + hashlib.sha256(public_key.encode()).hexdigest())
 
 
 def validate_release_versions(root, version):
@@ -411,6 +430,7 @@ def main():
     commands.add_parser("version")
     commands.add_parser("signing-mode")
     commands.add_parser("require-signing-key")
+    commands.add_parser("verify-signing-key")
     commands.add_parser("verify-release-tag")
     public = commands.add_parser("verify-public-downloads")
     public.add_argument("--directory", type=Path, required=True)
@@ -439,6 +459,8 @@ def main():
             handle.write(f"signed={'true' if signed else 'false'}\n")
     elif args.command == "require-signing-key":
         require_signing_key(settings.get("plugins", {}).get("updater", {}).get("pubkey", ""), version)
+    elif args.command == "verify-signing-key":
+        verify_signing_key(settings.get("plugins", {}).get("updater", {}).get("pubkey", ""), version)
     elif args.command == "version":
         tag = runtime_tag(version, os.environ["GITHUB_REF"], os.getenv("REQUESTED_VERSION", ""),
                           os.getenv("PUBLISH_DRAFT") == "true", os.environ["GITHUB_SHA"])
