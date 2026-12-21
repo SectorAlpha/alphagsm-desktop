@@ -433,3 +433,22 @@ class PublicTrustInventoryTests(DesktopReleaseTests):
             next(self.downloads.glob('*.dmg')).write_bytes(b'modified')
             with self.assertRaisesRegex(ValueError, 'inventory'):
                 release.verify_public_downloads(self.downloads, self.version, 'a' * 40, 'refs/heads/main')
+
+class ProtectedSigningTests(DesktopReleaseTests):
+    def test_challenge_checks_embedded_key_and_sanitizes_signer_failure(self):
+        from unittest.mock import patch
+        self.assertTrue(hasattr(release, 'verify_signing_key'), 'Protected key-pair challenge is required')
+        with patch.dict('os.environ', {'TAURI_SIGNING_PRIVATE_KEY': 'private-value'}):
+            with patch.object(release.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, ['signer'], stderr='private-value')):
+                with self.assertRaisesRegex(ValueError, 'challenge') as error:
+                    release.verify_signing_key(self.public_key(), self.version)
+                self.assertNotIn('private-value', str(error.exception))
+
+    def test_release_workflow_attests_and_rechecks_downloaded_draft(self):
+        workflow = (SCRIPT.parent.parent / '.github/workflows/desktop-release.yml').read_text()
+        self.assertIn('actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a', workflow)
+        self.assertIn('release-manifest.sigstore.json', workflow)
+        self.assertIn('verify-public-downloads', workflow)
+        self.assertIn('gh release download', workflow)
+        self.assertIn('verify-signing-key', workflow)
+        self.assertNotIn('--no-binary-patching', workflow)
