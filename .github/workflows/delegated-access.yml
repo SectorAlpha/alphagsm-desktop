@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SectorAlpha/AlphaGSM
-          ref: cb126886f23dc7f4c0e22ef43d681124849c94e4
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
           path: AlphaGSM
           persist-credentials: false
       - uses: actions/setup-node@v4
