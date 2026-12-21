@@ -2,9 +2,9 @@ name: Windows signing lifecycle preparation
 on:
   push:
     branches: ['codex/**']
-    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
+    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', '.github/actions/windows-native-signing/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
   pull_request:
-    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
+    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', '.github/actions/windows-native-signing/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,6 +44,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
           key: windows-native-preparation-${{ matrix.target }}
+          cache-on-failure: true
       - run: npm ci
       - name: Build explicitly source-only signing fixture, never a release candidate
         env:

@@ -52,6 +52,7 @@ class ExactProviderInventoryTests(unittest.TestCase):
         self.assertEqual(owned['application'], 'alphagsm-desktop.exe')
         self.assertEqual(owned['helpers'], [])
         self.assertEqual(owned['generatedUninstaller'], 'uninstall.exe')
+        self.assertEqual(set(owned['upstreamWixPlugins']), {'WixUIExtension.dll', 'WixUtilExtension.dll'})
 
     def test_provider_rejection_and_missing_approval_cannot_be_bootstrap_success(self):
         self.assertTrue(hasattr(release, 'ReleasePolicy'))

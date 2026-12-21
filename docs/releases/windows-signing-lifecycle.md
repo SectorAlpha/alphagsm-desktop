@@ -15,7 +15,7 @@ native verifier checks chain, timestamp, publisher, product/version and machine.
 The returned app replaces the source executable without recompilation.
 
 Only then does the same format rebundle with binary patching disabled. The custom
-hook verifies the accepted app hash, preserves the enumerated upstream NSIS DLLs,
+hook verifies the accepted app hash, preserves the enumerated upstream NSIS and WiX extension DLLs,
 and records the generated uninstaller. A bounded rendezvous pauses NSIS while a
 separate immutable GitHub artifact goes through the official signing action. The
 hook resumes only after the workflow explicitly releases a verified returned

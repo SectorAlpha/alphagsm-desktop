@@ -3,6 +3,16 @@
   "application": "alphagsm-desktop.exe",
   "helpers": [],
   "generatedUninstaller": "uninstall.exe",
-  "upstreamNsisPlugins": ["NSISdl.dll", "StartMenu.dll", "System.dll", "nsDialogs.dll", "nsis_tauri_utils.dll"],
-  "note": "No compiled Desktop helper is shipped in current binary-resource mode. Core archives and Microsoft/NSIS components retain their own signatures. Adding an owned helper requires an explicit path and provider configuration change."
+  "upstreamNsisPlugins": [
+    "NSISdl.dll",
+    "StartMenu.dll",
+    "System.dll",
+    "nsDialogs.dll",
+    "nsis_tauri_utils.dll"
+  ],
+  "note": "No compiled Desktop helper is shipped in current binary-resource mode. Core archives and Microsoft/NSIS components retain their own signatures. Adding an owned helper requires an explicit path and provider configuration change.",
+  "upstreamWixPlugins": [
+    "WixUIExtension.dll",
+    "WixUtilExtension.dll"
+  ]
 }

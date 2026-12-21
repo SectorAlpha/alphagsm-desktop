@@ -103,7 +103,7 @@ def prepare(state_dir, target, fmt, *, test_certificate=False):
     artifact.unlink()
     state = {'target': target, 'format': fmt, 'version': version, 'appPath': str(app),
              'artifactPath': str(artifact), 'testCertificate': test_certificate,
-             'ownedHelpers': [], 'upstreamPlugins': owned['upstreamNsisPlugins']}
+             'ownedHelpers': [], 'upstreamPlugins': owned['upstreamNsisPlugins'] + owned['upstreamWixPlugins']}
     save(state_dir / 'state.json', state)
     (state_dir / 'application').mkdir(parents=True)
     shutil.copyfile(app, state_dir / 'application/alphagsm-desktop.exe')
