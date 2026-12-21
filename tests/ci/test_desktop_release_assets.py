@@ -404,7 +404,10 @@ class DesktopReleaseTests(unittest.TestCase):
         self.assertIn('version mismatch', result.stderr)
         self.assertFalse(output.exists())
 
-class PublicTrustInventoryTests(DesktopReleaseTests):
+class PublicTrustInventoryTests(unittest.TestCase):
+    setUp = DesktopReleaseTests.setUp
+    make_target = DesktopReleaseTests.make_target
+    stage_all = DesktopReleaseTests.stage_all
     def test_final_inventory_binds_every_download_and_discloses_native_status(self):
         self.stage_all()
         release.assemble(self.version, self.packages, self.downloads)
@@ -438,7 +441,9 @@ class PublicTrustInventoryTests(DesktopReleaseTests):
             with self.assertRaisesRegex(ValueError, 'inventory'):
                 release.verify_public_downloads(self.downloads, self.version, 'a' * 40, 'refs/heads/main')
 
-class ProtectedSigningTests(DesktopReleaseTests):
+class ProtectedSigningTests(unittest.TestCase):
+    setUp = DesktopReleaseTests.setUp
+    public_key = DesktopReleaseTests.public_key
     def test_challenge_checks_embedded_key_and_sanitizes_signer_failure(self):
         from unittest.mock import patch
         self.assertTrue(hasattr(release, 'verify_signing_key'), 'Protected key-pair challenge is required')

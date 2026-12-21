@@ -8,9 +8,14 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests/desktop'))
-from test_binary_release_runtime import PublishedBinaryTests, load
+import test_binary_release_runtime as fixtures
+load = fixtures.load
 
-class PinTrustTests(PublishedBinaryTests):
+class PinTrustTests(unittest.TestCase):
+    setUp = fixtures.PublishedBinaryTests.setUp
+    make_archive = fixtures.PublishedBinaryTests.make_archive
+    fetch = fixtures.PublishedBinaryTests.fetch
+    add_provenance = fixtures.PublishedBinaryTests.add_provenance
     def test_missing_public_proof_preserves_previous_lock(self):
         output = self.root / 'release-lock.json'
         output.write_bytes(b'previous authenticated lock')
@@ -39,6 +44,30 @@ class PinTrustTests(PublishedBinaryTests):
                 pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
             self.assertEqual(verify.call_count, 2)
         self.assertEqual(output.read_bytes(), b'previous authenticated lock')
+
+    def test_manifest_coverage_identity_and_archive_hash_rejections_are_transactional(self):
+        import json
+        self.add_provenance()
+        base = 'https://github.com/SectorAlpha/AlphaGSM/releases/download/v' + self.version + '/'
+        original = json.loads(self.payloads[base + 'release-manifest.json'])
+        output = self.root / 'release-lock.json'
+        output.write_bytes(b'previous authenticated lock')
+        pin = load('pin-alphagsm-release')
+        for damage in ('revision', 'target', 'extra', 'archive hash', 'native status'):
+            document = json.loads(json.dumps(original))
+            if damage == 'revision': document['revision'] = '0' * 40
+            elif damage == 'target': document['targets'].pop()
+            elif damage == 'extra': document['files'].append(document['files'][0])
+            elif damage == 'archive hash':
+                next(record for record in document['files'] if record['name'].endswith('.zip'))['sha256'] = '0' * 64
+            else: document['nativeSigning']['macos-aarch64']['status'] = 'authenticode'
+            data = json.dumps(document).encode()
+            self.payloads[base + 'release-manifest.json'] = data
+            next(asset for asset in self.release['assets'] if asset['name'] == 'release-manifest.json')['size'] = len(data)
+            with self.subTest(damage=damage), patch.object(pin, 'verify_subject'):
+                with self.assertRaises(ValueError):
+                    pin.pin_release('v' + self.version, self.revision, output, fetch=self.fetch)
+                self.assertEqual(output.read_bytes(), b'previous authenticated lock')
 
 class VerifierContractTests(unittest.TestCase):
     def module(self):
