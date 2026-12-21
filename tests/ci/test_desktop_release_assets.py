@@ -399,3 +399,37 @@ class DesktopReleaseTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('version mismatch', result.stderr)
         self.assertFalse(output.exists())
+
+class PublicTrustInventoryTests(DesktopReleaseTests):
+    def test_final_inventory_binds_every_download_and_discloses_native_status(self):
+        self.stage_all()
+        release.assemble(self.version, self.packages, self.downloads)
+        self.assertTrue(hasattr(release, 'write_public_inventory'), 'Public provenance inventory is required')
+        release.write_public_inventory(self.downloads, self.version, 'a' * 40)
+        inventory = json.loads((self.downloads / 'release-manifest.json').read_text())
+        self.assertEqual(inventory['targets'], sorted(release.TARGETS))
+        self.assertEqual(len(inventory['files']), 13)
+        for record in inventory['files']:
+            data = (self.downloads / record['name']).read_bytes()
+            self.assertEqual(record['sha256'], hashlib.sha256(data).hexdigest())
+            self.assertEqual(record['size'], len(data))
+        self.assertEqual(inventory['nativeSigning']['macos-aarch64']['status'], 'unsigned-disclosed')
+        self.assertEqual(inventory['nativeSigning']['windows-x86_64']['status'], 'unsigned-bootstrap')
+        self.assertIn('Not signed with Apple Developer ID or notarized.', release.release_notes(self.version, 'SectorAlpha/alphagsm-desktop'))
+
+    def test_download_verification_rejects_modified_and_extra_assets(self):
+        self.stage_all()
+        release.assemble(self.version, self.packages, self.downloads)
+        self.assertTrue(hasattr(release, 'write_public_inventory'), 'Public provenance inventory is required')
+        release.write_public_inventory(self.downloads, self.version, 'a' * 40)
+        with (self.downloads / 'release-manifest.sigstore.json').open('w') as proof:
+            proof.write('{}')
+        with unittest.mock.patch.object(release, 'verify_public_subject'):
+            release.verify_public_downloads(self.downloads, self.version, 'a' * 40, 'refs/heads/main')
+            (self.downloads / 'unexpected.exe').write_bytes(b'other')
+            with self.assertRaisesRegex(ValueError, 'inventory'):
+                release.verify_public_downloads(self.downloads, self.version, 'a' * 40, 'refs/heads/main')
+            (self.downloads / 'unexpected.exe').unlink()
+            next(self.downloads.glob('*.dmg')).write_bytes(b'modified')
+            with self.assertRaisesRegex(ValueError, 'inventory'):
+                release.verify_public_downloads(self.downloads, self.version, 'a' * 40, 'refs/heads/main')
