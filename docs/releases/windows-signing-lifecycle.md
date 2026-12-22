@@ -18,7 +18,8 @@ native verifier checks chain, timestamp, publisher, product/version and machine.
 The returned app replaces the source executable without recompilation.
 
 Only then does the same format rebundle with binary patching disabled. The custom
-hook verifies the accepted app hash, preserves the enumerated upstream NSIS and WiX extension DLLs,
+hook verifies the accepted app hash, preserves the enumerated upstream NSIS and
+WiX extension DLLs only at their exact per-format tool-copy paths,
 and records the generated uninstaller. A bounded rendezvous pauses NSIS while a
 separate immutable GitHub artifact goes through the official signing action. The
 hook resumes only after the workflow explicitly releases a verified returned
@@ -49,3 +50,6 @@ hook mechanics, never SignPath approval or a production-trusted publisher.
 main with the protected environment, activated policy and genuine core lock. It
 executes the same composite provider lane. Its failure remains a failed candidate;
 there is no provider bypass or paid-service fallback.
+
+Provider caller jobs grant `actions: read` so the official action can resolve
+immutable GitHub artifact IDs. They grant no Actions write permission.

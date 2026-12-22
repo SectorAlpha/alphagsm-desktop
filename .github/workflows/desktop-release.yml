@@ -118,6 +118,9 @@ jobs:
         run: python3 scripts/desktop-release-assets.py verify-signing-key
 
   build-desktop-bundles:
+    permissions:
+      contents: read
+      actions: read
     needs: [select-targets, signing-authority]
     if: >-
       always() && needs.select-targets.result == 'success' &&

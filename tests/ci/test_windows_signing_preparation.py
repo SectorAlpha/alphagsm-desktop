@@ -106,3 +106,27 @@ class UpstreamToolOwnershipTests(unittest.TestCase):
             with patch.object(native, 'ROOT', root):
                 with self.assertRaisesRegex(ValueError, 'Unknown project binary'):
                     native.hook(state_dir, dll)
+
+    def test_reviewed_vendor_dlls_are_preserved_only_in_exact_native_tool_paths(self):
+        import importlib
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        native = importlib.import_module('windows-native-signing')
+        for target, arch in [('windows-x86_64', 'x64'), ('windows-aarch64', 'arm64')]:
+            for fmt, relative in [('msi', f'wix/{arch}/wix/WixUIExtension.dll'),
+                                  ('nsis', f'nsis/{arch}/Plugins/x86-unicode/System.dll'),
+                                  ('nsis', f'nsis/{arch}/Plugins/x86-unicode/additional/nsis_tauri_utils.dll')]:
+                with self.subTest(target=target, relative=relative), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    dll = root / 'src-tauri/target/release' / relative
+                    dll.parent.mkdir(parents=True)
+                    dll.write_bytes(b'upstream tool fixture')
+                    state_dir = root / 'state'
+                    native.save(state_dir / 'state.json', {'appPath': str(root / 'app.exe'),
+                        'artifactPath': str(root / 'installer'), 'format': fmt,
+                        'target': target, 'upstreamPlugins': [dll.name]})
+                    with patch.object(native, 'ROOT', root):
+                        native.hook(state_dir, dll)
+                    report = json.loads((state_dir / ('upstream-' + dll.name + '.json')).read_text())
+                    self.assertFalse(report['signedByDesktop'])
+                    self.assertEqual(report['sha256'], native.digest(dll))

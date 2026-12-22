@@ -98,7 +98,7 @@ def prepare(state_dir, target, fmt, *, test_certificate=False):
     artifact = ROOT / 'src-tauri/target/release/bundle' / next(relative for kind, relative, _ in release.packages(target, version) if kind == fmt)
     state = {'target': target, 'format': fmt, 'version': version, 'appPath': str(app),
              'artifactPath': str(artifact), 'testCertificate': test_certificate,
-             'ownedHelpers': [], 'upstreamPlugins': owned['upstreamNsisPlugins'] + owned['upstreamWixPlugins']}
+             'ownedHelpers': [], 'upstreamPlugins': owned['upstreamWixPlugins' if fmt == 'msi' else 'upstreamNsisPlugins']}
     save(state_dir / 'state.json', state)
     (state_dir / 'application').mkdir(parents=True)
     # The supported signCommand hook runs after per-format patching. Tauri
@@ -141,7 +141,19 @@ def hook(state_dir, path):
     if path == Path(state['artifactPath']).resolve():
         # Final outer installer signing is an explicit later origin-verified action.
         return
-    if path.suffix.lower() == '.dll' and path.name in state['upstreamPlugins']:
+    # Tauri copies these vendor tools into exact per-format build paths. An
+    # application DLL cannot become a vendor exclusion by borrowing a basename.
+    arch = {'windows-x86_64': 'x64', 'windows-aarch64': 'arm64'}[state['target']]
+    build = ROOT / 'src-tauri/target/release'
+    if state['format'] == 'msi':
+        upstream_path = build / 'wix' / arch / 'wix' / path.name
+    else:
+        upstream_path = build / 'nsis' / arch / 'Plugins/x86-unicode'
+        if path.name == 'nsis_tauri_utils.dll':
+            upstream_path /= 'additional'
+        upstream_path /= path.name
+    if (path.suffix.lower() == '.dll' and path.name in state['upstreamPlugins']
+            and path == upstream_path.resolve()):
         save(state_dir / ('upstream-' + path.name + '.json'), {'name': path.name, 'sha256': digest(path), 'signedByDesktop': False})
         return
     if state['format'] != 'nsis' or (state_dir / 'uninstaller-accepted.json').exists():
