@@ -55,7 +55,8 @@ with tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.env
         observation = json.loads(native.run([binary, '--release-format-receipt'], timeout=30).stdout)
         target = state['target'] + ('-msi' if state['format'] == 'msi' else '')
         if observation != {'bundleType': state['format'], 'updaterTarget': target}:
-            raise ValueError('Installed package lost its format-specific updater identity')
+            native.save(args.state / 'installed-lifecycle.json', {**report, 'observation': observation})
+            raise ValueError('Installed package lost its format-specific updater identity: ' + json.dumps(observation))
         owned = {'alphagsm-desktop.exe'}
         if state['format'] == 'nsis':
             uninstaller = binary.parent / 'uninstall.exe'

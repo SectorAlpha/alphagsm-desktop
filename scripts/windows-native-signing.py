@@ -95,18 +95,29 @@ def prepare(state_dir, target, fmt, *, test_certificate=False):
     if owned['application'] != 'alphagsm-desktop.exe' or owned['helpers']:
         raise ValueError('Owned-helper additions require reviewed exact provider configurations before signing')
     app = ROOT / 'src-tauri/target/release/alphagsm-desktop.exe'
-    # The preliminary bundle stamps this exact format, then is discarded. No rebuild follows signing.
-    run(cli('bundle', '--bundles', fmt, '--no-sign', '--config', '{"bundle":{"createUpdaterArtifacts":false}}'), timeout=900, env={key: value for key, value in os.environ.items() if not key.startswith('SIGNPATH_')})
     artifact = ROOT / 'src-tauri/target/release/bundle' / next(relative for kind, relative, _ in release.packages(target, version) if kind == fmt)
-    if not artifact.is_file():
-        raise ValueError('Preliminary bundle did not produce the exact expected installer')
-    artifact.unlink()
     state = {'target': target, 'format': fmt, 'version': version, 'appPath': str(app),
              'artifactPath': str(artifact), 'testCertificate': test_certificate,
              'ownedHelpers': [], 'upstreamPlugins': owned['upstreamNsisPlugins'] + owned['upstreamWixPlugins']}
     save(state_dir / 'state.json', state)
     (state_dir / 'application').mkdir(parents=True)
-    shutil.copyfile(app, state_dir / 'application/alphagsm-desktop.exe')
+    # The supported signCommand hook runs after per-format patching. Tauri
+    # restores its input EXE when bundling returns, so capture at that hook,
+    # without signing anything in this disposable preliminary bundle.
+    config = {'bundle': {'createUpdaterArtifacts': False, 'windows': {'signCommand': {
+        'cmd': sys.executable, 'args': [str(Path(__file__).resolve()), 'capture-stamped', '--state', str(state_dir.resolve()), '%1']}}}}
+    run(cli('bundle', '--bundles', fmt, '--config', json.dumps(config)), timeout=900)
+    candidate = state_dir / 'application/alphagsm-desktop.exe'
+    if not artifact.is_file() or not candidate.is_file():
+        raise ValueError('Preliminary bundle did not capture its exact stamped application')
+    observed = json.loads(run([candidate, '--release-format-receipt'], timeout=30).stdout)
+    expected_target = target + ('-msi' if fmt == 'msi' else '')
+    if observed != {'bundleType': fmt, 'updaterTarget': expected_target}:
+        raise ValueError('Preliminary capture did not retain the requested format: ' + json.dumps(observed))
+    state['preliminaryObservation'] = observed
+    save(state_dir / 'state.json', state)
+    print('Captured unsigned per-format app before Tauri restoration: ' + json.dumps(observed))
+    artifact.unlink()
 
 
 def accept_application(state_dir, signed_dir):
@@ -192,7 +203,7 @@ def wait(state_dir, request=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('prepare', 'accept-application', 'hook', 'bundle-worker', 'start-bundle', 'wait-request', 'wait-bundle', 'accept-installer', 'release-uninstaller', 'test-sign', 'stop'))
+    parser.add_argument('operation', choices=('prepare', 'capture-stamped', 'accept-application', 'hook', 'bundle-worker', 'start-bundle', 'wait-request', 'wait-bundle', 'accept-installer', 'release-uninstaller', 'test-sign', 'stop'))
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--target')
     parser.add_argument('--format')
@@ -202,6 +213,10 @@ def main():
     args = parser.parse_args()
     state_dir = args.state.resolve()
     if args.operation == 'prepare': prepare(state_dir, args.target, args.format, test_certificate=args.test_certificate)
+    elif args.operation == 'capture-stamped':
+        state = load(state_dir)
+        if args.artifact.resolve() == Path(state['appPath']).resolve():
+            shutil.copyfile(args.artifact, state_dir / 'application/alphagsm-desktop.exe')
     elif args.operation == 'accept-application': accept_application(state_dir, args.signed)
     elif args.operation == 'hook': hook(state_dir, args.artifact)
     elif args.operation == 'test-sign': test_sign(args.artifact)
