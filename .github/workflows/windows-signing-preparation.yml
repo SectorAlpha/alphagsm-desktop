@@ -92,6 +92,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Fixture final installer acceptance failed' }
             python scripts/verify-windows-signing-lifecycle.py --state "native-signing/$format" --skip-window
             if ($LASTEXITCODE -ne 0) { throw 'Fixture installed format/signature/uninstaller verification failed' }
+            python scripts/windows-native-signing.py restore-source --state "native-signing/$format"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture unsigned source restoration failed' }
           }
       - name: Remove only isolated test certificate trust
         if: always() && steps.certificate.outputs.thumbprint != ''

@@ -99,7 +99,9 @@ def prepare(state_dir, target, fmt, *, test_certificate=False):
     state = {'target': target, 'format': fmt, 'version': version, 'appPath': str(app),
              'artifactPath': str(artifact), 'testCertificate': test_certificate,
              'ownedHelpers': [], 'upstreamPlugins': owned['upstreamWixPlugins' if fmt == 'msi' else 'upstreamNsisPlugins']}
+    state['unsignedSourceSha256'] = digest(app)
     save(state_dir / 'state.json', state)
+    shutil.copyfile(app, state_dir / 'unsigned-source.exe')
     (state_dir / 'application').mkdir(parents=True)
     # The supported signCommand hook runs after per-format patching. Tauri
     # restores its input EXE when bundling returns, so capture at that hook,
@@ -215,7 +217,7 @@ def wait(state_dir, request=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('prepare', 'capture-stamped', 'accept-application', 'hook', 'bundle-worker', 'start-bundle', 'wait-request', 'wait-bundle', 'accept-installer', 'release-uninstaller', 'test-sign', 'stop'))
+    parser.add_argument('operation', choices=('prepare', 'capture-stamped', 'accept-application', 'hook', 'bundle-worker', 'start-bundle', 'wait-request', 'wait-bundle', 'accept-installer', 'release-uninstaller', 'test-sign', 'restore-source', 'stop'))
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--target')
     parser.add_argument('--format')
@@ -231,6 +233,12 @@ def main():
             shutil.copyfile(args.artifact, state_dir / 'application/alphagsm-desktop.exe')
     elif args.operation == 'accept-application': accept_application(state_dir, args.signed)
     elif args.operation == 'hook': hook(state_dir, args.artifact)
+    elif args.operation == 'restore-source':
+        state = load(state_dir)
+        backup = state_dir / 'unsigned-source.exe'
+        if digest(backup) != state['unsignedSourceSha256']:
+            raise ValueError('Unsigned source backup changed during native signing')
+        shutil.copyfile(backup, state['appPath'])
     elif args.operation == 'test-sign': test_sign(args.artifact)
     elif args.operation == 'bundle-worker': bundle_worker(state_dir)
     elif args.operation == 'start-bundle':

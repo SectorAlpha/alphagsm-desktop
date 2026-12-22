@@ -148,3 +148,15 @@ runs:
       env:
         NATIVE_FORMAT: ${{ inputs.format }}
       run: python scripts/windows-native-signing.py stop --state "native-signing/$env:NATIVE_FORMAT"
+
+    - name: Restore the original compiled source for the next format lane
+      if: always()
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        $state = "native-signing/$env:NATIVE_FORMAT/state.json"
+        if (Test-Path $state) {
+          python scripts/windows-native-signing.py restore-source --state "native-signing/$env:NATIVE_FORMAT"
+          if ($LASTEXITCODE -ne 0) { throw 'Native source restoration failed' }
+        }

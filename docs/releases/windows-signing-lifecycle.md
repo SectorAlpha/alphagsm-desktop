@@ -15,7 +15,9 @@ before that restore, without signing the preliminary output. The captured app
 must report the exact format and updater target. An exact GitHub artifact contains the stamped
 application. The official pinned SignPath action signs its artifact ID, and the
 native verifier checks chain, timestamp, publisher, product/version and machine.
-The returned app replaces the source executable without recompilation.
+The returned app replaces the source executable without recompilation. After
+installed acceptance, each lane restores its hash-bound original compiled input
+so the next format starts with an unstamped executable.
 
 Only then does the same format rebundle with binary patching disabled. The custom
 hook verifies the accepted app hash, preserves the enumerated upstream NSIS and
