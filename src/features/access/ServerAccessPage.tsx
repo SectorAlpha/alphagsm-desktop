@@ -8,6 +8,25 @@ import "./access.css";
 
 const failureMessage = (failure: unknown) => failure instanceof Error ? failure.message : "Server access is unavailable.";
 const grantTime = (value: number) => new Date(value * 1000).toLocaleString();
+const STALE_ACCESS = "Access could not be refreshed. Saved server data has been cleared.";
+/** Minimum gap between the starts of two `access.list` refreshes. Refreshes never overlap. */
+const ACCESS_POLL_MS = 2_000;
+/**
+ * Display-staleness bound: how long a reply keeps the page's servers, logs and job visible, measured from
+ * when its request started. It must outlast the 12 s native request timeout (a remote profile opens a
+ * fresh SSH connection per refresh), or slow but healthy refreshes would keep wiping the page. It only
+ * limits what stays on screen; the broker re-authorizes every operation server-side.
+ */
+const ACCESS_FRESHNESS_MS = 15_000;
+
+/**
+ * The parts of an access list that decide what this client may see or do. Runtime fields that change when
+ * a server is started or restarted (its container and incarnation) are left out so they do not wipe the page.
+ */
+function accessSignature(access: AccessList): string {
+  const resources = access.resources.map(({ containerId, incarnation, ...rest }) => rest);
+  return JSON.stringify({ resources, grants: access.grants, issuedGrants: access.issuedGrants ?? null });
+}
 
 export function ServerAccessPage() {
   const scenario = useScreenshotScenario();
@@ -54,37 +73,35 @@ function AccessWorkspace() {
   useEffect(() => {
     clearSensitive(); setAccessError(null);
     if (!profileId) return;
-    let active = true; let pending = false; let expiry: ReturnType<typeof setTimeout> | undefined;
+    let active = true; let expiry: ReturnType<typeof setTimeout> | undefined; let poll: ReturnType<typeof setTimeout> | undefined;
     let previous = "";
+    function expire() { previous = ""; clearTimeout(expiry); invalidate(new Error(STALE_ACCESS)); }
     async function refresh() {
-      if (pending) return;
-      pending = true;
+      const started = Date.now();
       const version = generation.current;
-      const requestDeadline = Date.now() + 4000;
+      const requestDeadline = started + ACCESS_FRESHNESS_MS;
       try {
         const next = await requestControl<AccessList>(profileId, "access.list", {});
-        if (!active || version !== generation.current) return;
-        const remaining = requestDeadline - Date.now();
-        if (remaining <= 0) {
-          previous = ""; clearTimeout(expiry);
-          invalidate(new Error("Access could not be refreshed. Saved server data has been cleared."));
-          return;
+        if (active && version === generation.current) {
+          const remaining = requestDeadline - Date.now();
+          if (remaining <= 0) expire();
+          else {
+            const signature = accessSignature(next);
+            if (signature !== previous) { clearSensitive(); previous = signature; }
+            setAccess(next); setAccessError(null); validUntil.current = requestDeadline;
+            clearTimeout(expiry);
+            // A stalled request cannot keep cached permissions, logs or job results visible.
+            expiry = setTimeout(() => { if (active) expire(); }, remaining);
+          }
         }
-        const signature = JSON.stringify(next);
-        if (signature !== previous) { clearSensitive(); previous = signature; }
-        setAccess(next); setAccessError(null); validUntil.current = requestDeadline;
-        clearTimeout(expiry);
-        // A stalled request cannot keep cached permissions, logs or job results visible.
-        expiry = setTimeout(() => {
-          if (!active) return;
-          previous = ""; invalidate(new Error("Access could not be refreshed. Saved server data has been cleared."));
-        }, remaining);
       } catch (failure) {
         if (active && version === generation.current) { previous = ""; clearTimeout(expiry); invalidate(failure); }
-      } finally { pending = false; }
+      }
+      // Refresh sequentially: the next request starts once this one settles, at most every ACCESS_POLL_MS.
+      if (active) poll = setTimeout(() => void refresh(), Math.max(0, started + ACCESS_POLL_MS - Date.now()));
     }
-    void refresh(); const timer = setInterval(() => void refresh(), 2000);
-    return () => { active = false; clearInterval(timer); clearTimeout(expiry); generation.current += 1; validUntil.current = 0; };
+    void refresh();
+    return () => { active = false; clearTimeout(poll); clearTimeout(expiry); generation.current += 1; validUntil.current = 0; };
     // State returned by a request must not recreate the polling lifecycle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileId, revision]);

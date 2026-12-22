@@ -1,4 +1,5 @@
-use crate::alphagsm::control_access::{self as access, ControlProfile, ControlTransport, ProfileMetadata, ProfileStore, StoredProfile, UNAVAILABLE};
+use crate::alphagsm::control_access::{self as access, ControlProfile, ControlTransport, ProfileMetadata, UNAVAILABLE};
+use crate::alphagsm::control_access_store::{SecretSlots, SlotProfileStore, TOO_LARGE, WINDOWS_ENTRY_LIMIT_UTF16_BYTES};
 use crate::alphagsm::{console, control_process, discovery::DiscoveryContext, runtime_paths, ssh_nodes, ssh_target};
 use keyring::Entry;
 use serde_json::Value;
@@ -9,31 +10,26 @@ use std::time::Duration;
 use tauri::Manager;
 
 const SERVICE: &str = "net.sector-alpha.alphagsm-desktop.control-access";
-const ACCOUNT: &str = "delegated-profiles-v1";
-struct KeyringProfiles;
-impl ProfileStore for KeyringProfiles {
-    fn read(&self) -> Result<Vec<StoredProfile>, String> {
-        let entry = Entry::new(SERVICE, ACCOUNT).map_err(|_| UNAVAILABLE)?;
-        match entry.get_password() {
-            Ok(raw) => {
-                if raw.len() > 1_048_576 { return Err(UNAVAILABLE.into()); }
-                let profiles: Vec<StoredProfile> = serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?;
-                if profiles.len() > 64 { return Err(UNAVAILABLE.into()); }
-                for entry in &profiles { access::validate_profile(&entry.profile)?; }
-                Ok(profiles)
-            }
-            Err(keyring::Error::NoEntry) => Ok(Vec::new()), Err(_) => Err(UNAVAILABLE.into()),
+struct KeyringSlots;
+impl SecretSlots for KeyringSlots {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        match Entry::new(SERVICE, account).map_err(|_| UNAVAILABLE)?.get_password() {
+            Ok(raw) => Ok(Some(raw)), Err(keyring::Error::NoEntry) => Ok(None), Err(_) => Err(UNAVAILABLE.into()),
         }
     }
-    fn write(&self, profiles: &[StoredProfile]) -> Result<(), String> {
-        let entry = Entry::new(SERVICE, ACCOUNT).map_err(|_| UNAVAILABLE)?;
-        if profiles.is_empty() {
-            return match entry.delete_password() { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(_) => Err(UNAVAILABLE.into()) };
+    fn set(&self, account: &str, value: &str) -> Result<(), String> {
+        Entry::new(SERVICE, account).map_err(|_| UNAVAILABLE)?.set_password(value).map_err(|_| UNAVAILABLE.into())
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        match Entry::new(SERVICE, account).map_err(|_| UNAVAILABLE)?.delete_password() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(_) => Err(UNAVAILABLE.into()),
         }
-        let raw = serde_json::to_string(profiles).map_err(|_| UNAVAILABLE)?;
-        entry.set_password(&raw).map_err(|_| UNAVAILABLE.into())
+    }
+    fn max_entry_utf16_bytes(&self) -> Option<usize> {
+        if cfg!(windows) { Some(WINDOWS_ENTRY_LIMIT_UTF16_BYTES) } else { None }
     }
 }
+const KEYRING_PROFILES: SlotProfileStore<KeyringSlots> = SlotProfileStore { slots: KeyringSlots };
 fn store_lock() -> &'static Mutex<()> { static LOCK: OnceLock<Mutex<()>> = OnceLock::new(); LOCK.get_or_init(|| Mutex::new(())) }
 
 struct NativeTransport { node_dir: PathBuf, context: DiscoveryContext }
@@ -68,25 +64,29 @@ fn control_ssh_args(target: &ssh_target::SshTarget, known_hosts: &Path, socket_p
 #[tauri::command]
 pub fn list_control_profiles() -> Result<Vec<ProfileMetadata>, String> {
     let _guard = store_lock().lock().map_err(|_| UNAVAILABLE)?;
-    access::list_with(&KeyringProfiles).map_err(|error| access::public_error(&error))
+    access::list_with(&KEYRING_PROFILES).map_err(|error| access::public_error(&error))
 }
 #[tauri::command]
 pub fn import_control_profile(name: String, profile_json: String) -> Result<ProfileMetadata, String> {
     let _guard = store_lock().lock().map_err(|_| UNAVAILABLE)?;
     // Import failures are fixed messages; serde errors can contain the secret input.
-    access::import_with(&KeyringProfiles, &name, &profile_json).map_err(|_| "The access profile could not be saved. Check its version and unlock your system keyring.".into())
+    access::import_with(&KEYRING_PROFILES, &name, &profile_json).map_err(|error| import_error(&error))
+}
+/// Only fixed, non-secret messages leave an import; anything else could echo the secret input.
+fn import_error(error: &str) -> String {
+    if error == TOO_LARGE { TOO_LARGE.into() } else { "The access profile could not be saved. Check its version and unlock your system keyring.".into() }
 }
 #[tauri::command]
 pub fn remove_control_profile(profile_id: String) -> Result<(), String> {
     let _guard = store_lock().lock().map_err(|_| UNAVAILABLE)?;
-    access::remove_with(&KeyringProfiles, &profile_id).map_err(|_| UNAVAILABLE.into())
+    access::remove_with(&KEYRING_PROFILES, &profile_id).map_err(|_| UNAVAILABLE.into())
 }
 #[tauri::command]
 pub async fn request_control_access(app: tauri::AppHandle, profile_id: String, operation: String, params: Value) -> Result<Value, String> {
     let node_dir = app.path().app_config_dir().map_err(|_| UNAVAILABLE)?;
     tauri::async_runtime::spawn_blocking(move || {
         let context = DiscoveryContext::from_system().map_err(|_| UNAVAILABLE)?;
-        access::request_with(&KeyringProfiles, &NativeTransport { node_dir, context }, &profile_id, &operation, params)
+        access::request_with(&KEYRING_PROFILES, &NativeTransport { node_dir, context }, &profile_id, &operation, params)
             .map_err(|error| access::public_error(&error))
     }).await.map_err(|_| UNAVAILABLE)?
 }
@@ -94,6 +94,13 @@ pub async fn request_control_access(app: tauri::AppHandle, profile_id: String, o
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_errors_surface_only_the_fixed_too_large_message() {
+        assert_eq!(import_error(TOO_LARGE), TOO_LARGE);
+        let masked = import_error("invalid type: string \"private-profile-secret\"");
+        assert!(!masked.contains("private-profile-secret"));
+        assert!(masked.contains("could not be saved"));
+    }
     #[test]
     #[cfg(unix)]
     fn fake_local_cli_receives_only_control_request_arguments_and_stdin() {

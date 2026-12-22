@@ -57,16 +57,19 @@ describe("Server access", () => {
     await waitFor(() => expect(mock.request).toHaveBeenCalledWith("profile-one", "grant.issue", expect.objectContaining({ recipient: "friend", resources: ["resource-one"], actions: ["status"], parentId: "grant-one", canDelegate: false, depth: 1 })));
     expect(screen.queryByRole("checkbox", { name: "Stop server" })).not.toBeInTheDocument();
   });
-  it("expires visible data within four seconds when the access refresh stalls", async () => {
+  it("expires visible data once the freshness window passes when the access refresh stalls", async () => {
     vi.useFakeTimers();
     await act(async () => { view(); });
     expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "View logs" })); });
     expect(screen.getByText("server ready")).toBeVisible();
     mock.request.mockImplementation(() => new Promise(() => undefined));
-    await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_500); });
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
     expect(screen.queryByText("server ready")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be refreshed/);
   });
   it("measures cached access lifetime from request start rather than response receipt", async () => {
     vi.useFakeTimers();
@@ -74,11 +77,13 @@ describe("Server access", () => {
     expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
     let finish!: (value: typeof access) => void;
     mock.request.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1900); finish(access); });
+    // The second poll starts at 2 s and answers at 13 s, inside the 12 s native timeout.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); finish(access); });
     expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
     mock.request.mockImplementation(() => new Promise(() => undefined));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    // Valid until 2 s + 15 s = 17 s, not 13 s + 15 s.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
     expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
   });
   it("discards an authorization response that arrives after its request deadline", async () => {
@@ -86,8 +91,69 @@ describe("Server access", () => {
     let finish!: (value: typeof access) => void;
     mock.request.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     await act(async () => { view(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(4500); finish(access); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_500); finish(access); });
     expect(screen.queryByRole("heading", { name: "Valheim" })).not.toBeInTheDocument();
+  });
+  it("keeps access usable across several refreshes that each take three seconds", async () => {
+    vi.useFakeTimers();
+    mock.request.mockImplementation((_id: string, operation: string) => operation === "access.list"
+      ? new Promise(resolve => { setTimeout(() => resolve(access), 3_000); })
+      : Promise.resolve(operation === "server.logs" ? { text: "server ready" } : { id: "job-one", status: "completed" }));
+    await act(async () => { view(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "View logs" })); });
+    for (let second = 0; second < 20; second += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+      expect(screen.queryByText(/could not be refreshed/)).not.toBeInTheDocument();
+      expect(screen.getByText("server ready")).toBeVisible();
+    }
+    expect(mock.request.mock.calls.filter(call => call[1] === "access.list").length).toBeGreaterThanOrEqual(5);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
+    expect(mock.request).toHaveBeenCalledWith("profile-one", "server.start", { resourceId: "resource-one", grantId: "grant-one" });
+    expect(screen.getByText(/Job job-one: completed/)).toBeVisible();
+  });
+  it("keeps the job and logs when only a server's runtime container changes", async () => {
+    vi.useFakeTimers();
+    const runtime = (containerId: string, incarnation: number) => ({ ...access, resources: access.resources.map(resource => ({ ...resource, containerId, incarnation })) });
+    let current = runtime("a".repeat(64), 1);
+    let finishStart!: (value: { id: string; status: string }) => void;
+    mock.request.mockImplementation((_id: string, operation: string) => operation === "access.list" ? Promise.resolve(current)
+      : operation === "server.logs" ? Promise.resolve({ text: "server ready" })
+      : operation === "server.start" ? new Promise(resolve => { finishStart = resolve; })
+      : Promise.resolve({ id: "job-one", status: "completed" }));
+    await act(async () => { view(); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "View logs" })); });
+    expect(screen.getByText("server ready")).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
+    // Starting the server replaces its container while the start request is still answering.
+    current = runtime("b".repeat(64), 2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    await act(async () => { finishStart({ id: "job-one", status: "completed" }); });
+    expect(screen.getByText(/Job job-one: completed/)).toBeVisible();
+    expect(screen.getByText("server ready")).toBeVisible();
+    current = runtime("c".repeat(64), 3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(screen.getByText(/Job job-one: completed/)).toBeVisible();
+    expect(screen.getByText("server ready")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Valheim" })).toBeVisible();
+  });
+  it("clears the job and logs when a grant disappears between refreshes", async () => {
+    vi.useFakeTimers();
+    let current: unknown = access;
+    mock.request.mockImplementation((_id: string, operation: string) => Promise.resolve(operation === "access.list" ? current
+      : operation === "server.logs" ? { text: "server ready" } : { id: "job-one", status: "completed" }));
+    await act(async () => { view(); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "View logs" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
+    expect(screen.getByText(/Job job-one: completed/)).toBeVisible();
+    expect(screen.getByText("server ready")).toBeVisible();
+    current = { resources: [{ ...access.resources[0], grants: [] }], grants: [] };
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(screen.queryByText(/Job job-one/)).not.toBeInTheDocument();
+    expect(screen.queryByText("server ready")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
   });
   it("can revoke an issued child grant without treating it as a grant to operate servers", async () => {
     mock.request.mockImplementation(async (_id: string, operation: string) => operation === "access.list" ? { ...access, issuedGrants: [{ ...grant, id: "child", issuer: "me", recipient: "friend", parentId: "grant-one", canDelegate: false, depth: 1 }] } : { revoked: true });

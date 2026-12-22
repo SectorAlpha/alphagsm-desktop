@@ -5,6 +5,7 @@ pub mod config;
 pub mod console;
 pub mod console_session;
 pub mod control_access;
+pub mod control_access_store;
 pub mod control_process;
 pub mod create;
 pub(crate) mod desktop_cli;
