@@ -33,8 +33,9 @@ receipt = json.loads((args.state / 'native-signing.json').read_text())
 if native.digest(artifact) != receipt['installerSha256']:
     raise ValueError('Installer changed after final signing')
 report = {'target': state['target'], 'format': state['format'], 'status': receipt['status'], 'passed': False}
-with tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.environ['RUNNER_TEMP']) as directory:
-    root = Path(directory)
+temporary = tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.environ['RUNNER_TEMP'])
+try:
+    root = Path(temporary.name)
     with installer.install_windows(artifact, state['format'], root) as binary:
         if native.digest(binary) != state['applicationSha256']:
             raise ValueError('Installed application differs from accepted stamped/signed bytes')
@@ -72,6 +73,10 @@ with tempfile.TemporaryDirectory(prefix='alphagsm-signed-installed-', dir=os.env
         if not args.skip_window:
             report['window'] = installer.launch(binary, state['format'], state['target'], root)
     report['uninstallPassed'] = True
+finally:
+    # Reuse the normal installed-app harness's bounded retries for a transient
+    # Windows uninstaller image lock; persistent/unrelated cleanup errors fail.
+    installer.cleanup_temporary(temporary)
 report['passed'] = True
 native.save(args.state / 'installed-lifecycle.json', report)
 print('Installed format, exact signed app/uninstaller bytes, updater routing and uninstall verified; status=' + receipt['status'])
