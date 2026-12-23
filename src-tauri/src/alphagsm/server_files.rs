@@ -850,7 +850,7 @@ mod tests {
     use std::fs;
 
     #[cfg(unix)]
-    fn link_test_folders(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    fn link_test_folders(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let temporary = std::env::temp_dir().join(format!("alphagsm-{name}-{}-{unique}", std::process::id()));
         let root = temporary.join("server");
@@ -872,8 +872,8 @@ mod tests {
         symlink(outside.join("id_ed25519"), root.join("world/key-file")).unwrap();
 
         archive_server_path(&root, "world", "world.zip").expect("archive");
-        let mut archive = zip::ZipArchive::new(fs::File::open(root.join("world.zip")).unwrap()).unwrap();
-        let names: Vec<String> = (0..archive.len()).map(|index| archive.by_index(index).unwrap().name().to_string()).collect();
+        let archive = zip::ZipArchive::new(fs::File::open(root.join("world.zip")).unwrap()).unwrap();
+        let names: Vec<String> = archive.file_names().map(|name| name.unwrap().to_string()).collect();
         assert!(names.contains(&"world/level.dat".to_string()), "{names:?}");
         assert!(names.iter().all(|name| !name.contains("keys") && !name.contains("key-file")), "{names:?}");
         fs::remove_dir_all(temporary).unwrap();
