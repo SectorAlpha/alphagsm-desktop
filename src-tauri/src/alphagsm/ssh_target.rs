@@ -90,7 +90,16 @@ pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<Strin
     }
     let null_device = null_device();
     let mut args = Vec::with_capacity(18);
-    push_pair(&mut args, "-F", null_device);
+    // OpenSSH runs a second ssh for -J and passes it only -l, -p and -F: never -o or -i.
+    // With a jump, -F names a generated file holding the same trust settings, so the
+    // jump hop is also checked against the pinned known_hosts and never prompts.
+    match target.jump.as_deref() {
+        Some(_) => {
+            let config = write_jump_config(known_hosts, target.identity_file.as_deref())?;
+            push_pair(&mut args, "-F", &config.display().to_string());
+        }
+        None => push_pair(&mut args, "-F", null_device),
+    }
     push_pair(&mut args, "-o", "BatchMode=yes");
     push_pair(&mut args, "-o", "StrictHostKeyChecking=yes");
     push_pair(&mut args, "-o", "UpdateHostKeys=no");
@@ -176,7 +185,66 @@ pub fn ssh_bounded_exec_args(
     Ok(args)
 }
 
+/// The OpenSSH client config used for both hops of a jump connection.
+fn jump_config_text(known_hosts: &Path, identity: Option<&Path>) -> Result<String, String> {
+    let known_hosts_value = quote_openssh_config_value(&known_hosts.display().to_string())?;
+    let mut text = String::from(
+        "# Written by AlphaGSM Desktop for SSH jump connections. Rewritten before each use.\n\
+         Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UpdateHostKeys no\n",
+    );
+    text.push_str(&format!("  UserKnownHostsFile {known_hosts_value}\n"));
+    text.push_str(&format!("  GlobalKnownHostsFile {}\n", null_device()));
+    if let Some(identity) = identity {
+        let display = identity.display().to_string();
+        if display.contains('"') || display.chars().any(char::is_control) {
+            return Err("SSH identity file must not contain quotes or control characters.".to_string());
+        }
+        text.push_str(&format!("  IdentityFile \"{display}\"\n  IdentitiesOnly yes\n"));
+    }
+    Ok(text)
+}
+
+/// Write the jump config beside the pinned known_hosts, named by its contents.
+fn write_jump_config(known_hosts: &Path, identity: Option<&Path>) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let text = jump_config_text(known_hosts, identity)?;
+    let digest = Sha256::digest(text.as_bytes());
+    let name: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let dir = known_hosts
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| "SSH known hosts file has no folder.".to_string())?;
+    let path = dir.join(format!("ssh-jump-{name}.conf"));
+    if std::fs::symlink_metadata(&path).map(|meta| meta.is_file()).unwrap_or(false)
+        && std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str())
+    {
+        return Ok(path);
+    }
+    let temporary = dir.join(format!(".ssh-jump-{name}.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(|_| "Could not write the SSH jump settings.".to_string())?;
+    Ok(path)
+}
+
 fn quote_openssh_config_value(value: &str) -> Result<String, String> {
+    if value.chars().any(char::is_control) {
+        return Err("SSH known hosts path must not contain control characters.".to_string());
+    }
     if value.contains('"') {
         return Err("SSH known hosts path must not contain a double quote.".to_string());
     }
@@ -478,8 +546,11 @@ mod tests {
         input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
         input.remote_bin = Some("/usr/local/bin/alphagsm".into());
         let target = parse_ssh_target(input).unwrap();
-        let args = ssh_console_args(&target, Path::new("/tmp/known_hosts"), "cs2").unwrap();
-        assert_eq!(&args[..4], ["-F", "/dev/null", "-tt", "-o"]);
+        let known_hosts = jump_test_known_hosts("console");
+        let args = ssh_console_args(&target, &known_hosts, "cs2").unwrap();
+        assert_eq!(args[0], "-F");
+        assert!(args[1].contains("ssh-jump-"), "{}", args[1]);
+        assert_eq!(&args[2..4], ["-tt", "-o"]);
         assert!(args
             .windows(2)
             .any(|pair| pair == ["-J", "bastion@jump.example:2222"]));
@@ -663,7 +734,7 @@ mod tests {
         input.jump = Some("bastion@jump.example:2222".into());
         input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
         let target = parse_ssh_target(input).unwrap();
-        let args = ssh_base_args(&target, Path::new("/tmp/known_hosts")).unwrap();
+        let args = ssh_base_args(&target, &jump_test_known_hosts("flags")).unwrap();
         assert_eq!(
             &args[args.len() - 8..],
             [
@@ -678,6 +749,69 @@ mod tests {
             ]
         );
         assert!(!args.iter().any(|arg| arg == "-T" || arg == "-N"));
+    }
+
+    fn jump_test_known_hosts(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "alphagsm-ssh-jump-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("known_hosts")
+    }
+
+    #[test]
+    fn jump_hop_gets_the_pinned_trust_settings_through_its_config_file() {
+        // OpenSSH hands the jump's ssh only -l, -p and -F, so -o and -i never reach it.
+        let mut input = sample_input();
+        input.jump = Some("bastion@jump.example:2222".into());
+        input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
+        let target = parse_ssh_target(input).unwrap();
+        let known_hosts = jump_test_known_hosts("config");
+        let args = ssh_base_args(&target, &known_hosts).unwrap();
+        assert_eq!(args[0], "-F");
+        let config = std::fs::read_to_string(&args[1]).unwrap();
+        let known_hosts_line = format!("  UserKnownHostsFile \"{}\"", known_hosts.display());
+        let global_line = format!("  GlobalKnownHostsFile {}", null_device());
+        let expected: [&str; 8] = [
+            "Host *",
+            "  BatchMode yes",
+            "  StrictHostKeyChecking yes",
+            "  UpdateHostKeys no",
+            known_hosts_line.as_str(),
+            global_line.as_str(),
+            "  IdentityFile \"/home/operator/.ssh/id_ed25519\"",
+            "  IdentitiesOnly yes",
+        ];
+        for line in expected {
+            assert!(config.lines().any(|candidate| candidate == line), "{line}\n{config}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&args[1]).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "config must be private: {mode:o}");
+        }
+        // The same settings reuse the same file.
+        assert_eq!(ssh_base_args(&target, &known_hosts).unwrap()[1], args[1]);
+    }
+
+    #[test]
+    fn direct_connections_still_ignore_every_ssh_config() {
+        let args = ssh_base_args(&sample_target(), Path::new("/tmp/known_hosts")).unwrap();
+        assert_eq!(&args[..2], ["-F", null_device()]);
+    }
+
+    #[test]
+    fn jump_config_refuses_values_that_would_add_config_lines() {
+        let mut target = sample_target();
+        target.jump = Some("bastion@jump.example".into());
+        target.identity_file = Some(PathBuf::from("/home/operator/key\n  ProxyCommand evil"));
+        let error = ssh_base_args(&target, &jump_test_known_hosts("inject")).unwrap_err();
+        assert!(error.contains("control characters"), "{error}");
+        target.identity_file = None;
+        let error = ssh_base_args(&target, Path::new("/tmp/known\nhosts")).unwrap_err();
+        assert!(error.contains("control characters"), "{error}");
     }
 
     #[test]
