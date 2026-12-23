@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
@@ -96,10 +97,32 @@ class PublishedBinaryTests(unittest.TestCase):
         assert len(data) <= limit
         return data
 
+    def add_provenance(self):
+        names = []
+        for target in self.targets:
+            system, arch = target.split("-")
+            stem = f"alphagsm-{self.version}-{system}-{'X64' if arch == 'x86_64' else 'ARM64'}"
+            raw = stem + (".exe" if system == "windows" else "")
+            archive = f"alphagsm-{self.version}-{target}.zip"
+            names.extend([raw, raw + ".sha256", stem + ".dependencies.txt", archive, archive + ".sha256"])
+        base = "https://github.com/SectorAlpha/AlphaGSM/releases/download/v" + self.version + "/"
+        files = [{"name": name, "size": len(self.payloads.get(base + name, b"fixture")),
+                  "sha256": hashlib.sha256(self.payloads.get(base + name, b"fixture")).hexdigest()} for name in names]
+        manifest = {"schemaVersion": 1, "version": self.version, "revision": self.revision,
+                    "targets": sorted(self.targets), "files": files,
+                    "nativeSigning": {target: {"status": "not-applicable" if target.startswith("linux-") else "unsigned-disclosed" if target.startswith("macos-") else "unsigned-bootstrap", "provider": None} for target in self.targets}}
+        for name, data in (("release-manifest.json", json.dumps(manifest).encode()), ("release-manifest.sigstore.json", b"fixture external verifier proof")):
+            self.payloads[base + name] = data
+            self.release["assets"] = [asset for asset in self.release["assets"] if asset["name"] != name]
+            self.release["assets"].append({"name": name, "size": len(data), "browser_download_url": base + name})
+
     def pin(self):
         pin = load("pin-alphagsm-release")
         output = self.root / "release-lock.json"
-        pin.pin_release("v" + self.version, self.revision, output, fetch=self.fetch)
+        self.add_provenance()
+        with patch.object(pin, "verify_subject") as verify:
+            pin.pin_release("v" + self.version, self.revision, output, fetch=self.fetch)
+        self.assertEqual(verify.call_count, 7)
         return output
 
     def test_pin_verifies_all_six_published_archives_and_uses_core_version(self):

@@ -1,0 +1,116 @@
+name: Windows signing lifecycle preparation
+on:
+  push:
+    branches: ['codex/**']
+    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', '.github/actions/windows-native-signing/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
+  pull_request:
+    paths: ['scripts/windows-native-signing.py', 'scripts/verify-windows-signing-lifecycle.py', 'scripts/verify-windows-release.ps1', 'release/**', 'package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', '.github/actions/windows-native-signing/**', 'src-tauri/src/main.rs', '.github/workflows/windows-signing-preparation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-signing-preparation-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, target: windows-x86_64}
+          - {os: windows-11-arm, target: windows-aarch64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: 96655ed1f40632a1e95552fb4652336b63b82889
+          path: AlphaGSM
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.target == 'windows-aarch64' && 'arm64' || 'x64' }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: src-tauri -> target
+          key: windows-native-preparation-${{ matrix.target }}
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build explicitly source-only signing fixture, never a release candidate
+        env:
+          ALPHAGSM_SOURCE_ONLY_TEST_BUILD: '1'
+        run: |
+          npm run desktop:stage-resources -- --source-only
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture resource staging failed' }
+          npm run desktop:build -- --no-bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture app build failed' }
+      - name: Create isolated ephemeral test certificate
+        id: certificate
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          Write-Output 'Creating a disposable CI certificate'
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=AlphaGSM CI TEST CERTIFICATE - NOT A RELEASE PUBLISHER' -CertStoreLocation Cert:\CurrentUser\My
+          $public = Join-Path $env:RUNNER_TEMP 'native-fixture.cer'
+          Export-Certificate -Cert $certificate -FilePath $public | Out-Null
+          Write-Output 'Importing only this public CI certificate into disposable machine trust'
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          Write-Output 'Disposable fixture trust is ready'
+          "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+      - name: Prove separate MSI and NSIS stamping, hooks, installed routing and uninstall
+        env:
+          ALPHAGSM_TEST_CERT_THUMBPRINT: ${{ steps.certificate.outputs.thumbprint }}
+          NATIVE_TARGET: ${{ matrix.target }}
+        run: |
+          foreach ($format in @('msi','nsis')) {
+            python scripts/windows-native-signing.py prepare --state "native-signing/$format" --target "$env:NATIVE_TARGET" --format $format --test-certificate
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture preliminary stamp failed' }
+            python scripts/windows-native-signing.py test-sign --state "native-signing/$format" "native-signing/$format/application/alphagsm-desktop.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture app signing failed' }
+            python scripts/windows-native-signing.py accept-application --state "native-signing/$format" --signed "native-signing/$format/application"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture app acceptance failed' }
+            python scripts/windows-native-signing.py bundle-worker --state "native-signing/$format"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture final rebundle failed' }
+            $state = Get-Content "native-signing/$format/state.json" -Raw | ConvertFrom-Json
+            New-Item -ItemType Directory -Force "native-signing/$format/test-installer" | Out-Null
+            $artifact = Join-Path "native-signing/$format/test-installer" (Split-Path $state.artifactPath -Leaf)
+            Copy-Item -LiteralPath $state.artifactPath -Destination $artifact
+            python scripts/windows-native-signing.py test-sign --state "native-signing/$format" $artifact
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture outer installer signing failed' }
+            python scripts/windows-native-signing.py accept-installer --state "native-signing/$format" --signed "native-signing/$format/test-installer"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture final installer acceptance failed' }
+            python scripts/verify-windows-signing-lifecycle.py --state "native-signing/$format" --skip-window
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture installed format/signature/uninstaller verification failed' }
+            python scripts/windows-native-signing.py restore-source --state "native-signing/$format"
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture unsigned source restoration failed' }
+          }
+      - name: Remove only isolated test certificate trust
+        if: always() && steps.certificate.outputs.thumbprint != ''
+        env:
+          TEST_CERTIFICATE: ${{ steps.certificate.outputs.thumbprint }}
+        run: |
+          Remove-Item "Cert:\CurrentUser\My\$env:TEST_CERTIFICATE" -ErrorAction SilentlyContinue
+          foreach ($store in @('Root','TrustedPublisher')) {
+            Remove-Item "Cert:\LocalMachine\$store\$env:TEST_CERTIFICATE" -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: test-certificate-format-evidence-${{ matrix.target }}
+          path: |
+            native-signing/*/native-signing.json
+            native-signing/*/installed-lifecycle.json
+            native-signing/*/uninstaller-accepted.json
+            native-signing/*/bundle.log
+          if-no-files-found: warn

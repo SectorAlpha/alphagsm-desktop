@@ -295,3 +295,7 @@ Bundled dependencies and game artwork retain their own license and attribution n
 Separate workflow-quality, unit-test and native-integration pipelines provide fast feedback.
 Release validation builds Windows, Linux and macOS packages on both supported architectures.
 See [CI and release checks](docs/ci.md) for manual platform selection and validation scope.
+
+Shared servers can use [restricted access profiles](docs/server-access.md), with
+credentials stored in the OS keyring and the same node-local enforcing protocol
+used by AlphaGSM and development tools.

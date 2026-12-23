@@ -32,6 +32,7 @@ function Settings({ destination, onDestination, fleet, scenario, local }: Catalo
   }
   return <section className="panel page-stack general-settings">
     <header><p className="eyebrow">Preferences</p><h2>General settings</h2><p className="panel-copy">Choose where new servers are installed and how the app works for you.</p></header>
+    <section className="detail-card page-stack" aria-label="Server access"><h3>Server access</h3><p className="panel-copy">Operate servers shared with you and manage access profiles saved in your system keyring.</p><Link to="/settings/server-access">Manage server access</Link></section>
     <section className="detail-card page-stack" aria-label="Machine settings">
       <h3>Game library</h3><p className="panel-copy">Each machine keeps its own default installation folder. Individual games can use a different folder during installation.</p>
       {native && <DestinationSelect destination={destination} onDestination={onDestination} fleet={fleet} />}

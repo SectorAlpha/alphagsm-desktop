@@ -1,0 +1,8 @@
+.server-access { max-width: 1100px; }
+.server-access summary { cursor: pointer; font-weight: 600; padding: .25rem 0; }
+.server-access details form { margin-top: 1rem; }
+.server-access fieldset { border: 1px solid var(--border, #29434e); padding: .9rem; display: grid; gap: .6rem; }
+.server-access legend { color: var(--muted); padding: 0 .35rem; }
+.access-import { min-height: 7rem; width: 100%; resize: vertical; -webkit-text-security: disc; }
+.access-log { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 24rem; background: var(--bg); padding: 1rem; color: var(--text); }
+.access-grant { border-top: 1px solid var(--border, #29434e); padding-top: .75rem; }

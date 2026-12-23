@@ -9,6 +9,13 @@ mod webview_automation;
 use tauri::Manager;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--release-format-receipt") {
+        let bundle = tauri::utils::platform::bundle_type().map(|kind| kind.to_string());
+        let target = commands::desktop_update_policy::exact_target(
+            std::env::consts::OS, std::env::consts::ARCH, bundle.as_deref());
+        println!("{}", serde_json::json!({"bundleType": bundle, "updaterTarget": target}));
+        return;
+    }
     #[cfg(target_os = "linux")]
     linux_webview::configure();
     #[allow(unused_mut)]
@@ -25,6 +32,10 @@ fn main() {
         .manage(alphagsm::console_session::ConsoleSessionManager::default())
         .manage(alphagsm::ssh_session::SshConsoleSession::default())
         .invoke_handler(tauri::generate_handler![
+            commands::control_access::list_control_profiles,
+            commands::control_access::import_control_profile,
+            commands::control_access::remove_control_profile,
+            commands::control_access::request_control_access,
             commands::desktop_updates::desktop_update_status,
             commands::desktop_updates::open_desktop_release_page,
             commands::desktop_updates::check_desktop_update,

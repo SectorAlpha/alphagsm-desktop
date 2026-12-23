@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "windows": {"mode": "unsigned-bootstrap", "publisher": null},
+  "macos": {"mode": "unsigned-disclosed", "publisher": null},
+  "linux": {"mode": "not-applicable", "publisher": null}
+}

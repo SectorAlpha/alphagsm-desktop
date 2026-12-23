@@ -11,7 +11,7 @@ import {
 } from "./updateApi";
 import "./desktopUpdates.css";
 
-type Phase = "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "current" | "error";
+type Phase = "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing" | "current" | "error";
 const DISMISSED = "alphagsm.dismissedDesktopUpdate";
 function dismissedVersion() {
   try { return localStorage.getItem(DISMISSED); } catch { return null; }
@@ -27,7 +27,7 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<UpdateProgress>({ downloaded: 0, total: null });
+  const [progress, setProgress] = useState<UpdateProgress>({ phase: "downloading", downloaded: 0, total: null });
   const alive = useRef(false);
   const operating = useRef(false);
   const checked = useRef(false);
@@ -75,7 +75,7 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
     if (!enabled) return;
     const requested = () => {
       setOpen(true);
-      if (!["available", "ready", "downloading", "checking", "installing"].includes(phase)) void check(true);
+      if (!["available", "ready", "downloading", "verifying", "checking", "installing"].includes(phase)) void check(true);
     };
     window.addEventListener(CHECK_DESKTOP_UPDATES, requested);
     return () => window.removeEventListener(CHECK_DESKTOP_UPDATES, requested);
@@ -83,10 +83,10 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
 
   async function download() {
     if (operating.current || status?.installationMode !== "automatic") return;
-    operating.current = true; setError(null); setPhase("downloading"); setProgress({ downloaded: 0, total: null });
+    operating.current = true; setError(null); setPhase("downloading"); setProgress({ phase: "downloading", downloaded: 0, total: null });
     try {
       const dispose = await listenDesktopUpdateProgress(value => {
-        if (alive.current) setProgress(value);
+        if (alive.current) { setProgress(value); setPhase(value.phase === "verifying" ? "verifying" : "downloading"); }
       });
       if (!alive.current) { dispose(); return; }
       disposeProgress.current = dispose;
@@ -131,7 +131,7 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
       aria-expanded={open} aria-controls="desktop-update-panel"
       onClick={() => {
         setOpen(true);
-        if (!["available", "ready", "downloading", "checking", "installing"].includes(phase)) void check(true);
+        if (!["available", "ready", "downloading", "verifying", "checking", "installing"].includes(phase)) void check(true);
       }}>
       <RefreshCw size={17} aria-hidden="true" />Check for updates
       {update && <span className="desktop-update-dot" aria-label="Update available" />}
@@ -146,9 +146,10 @@ export function DesktopUpdates({ enabled }: { enabled: boolean }) {
       {phase === "available" && status?.installationMode === "automatic" && <p>Download the signed update from GitHub, then choose when to restart.</p>}
       {update && status?.installationMode === "manual" && <p>This installation uses a separate package. Download the matching installer from GitHub or use your package manager to upgrade.</p>}
       {phase === "downloading" && <div role="status">
-        <p>Downloading and verifying update… {percent !== null ? `${percent}%` : ""}</p>
+        <p>Downloading update… {percent !== null ? `${percent}%` : ""}</p>
         <progress aria-label="Update download" max={100} value={percent ?? undefined} />
       </div>}
+      {phase === "verifying" && <p role="status">Verifying update…</p>}
       {phase === "ready" && <p>Update verified and ready. Restarting the desktop client leaves your game servers running.</p>}
       {phase === "ready" && busyReason && <p role="status">{busyReason}</p>}
       {phase === "installing" && <p role="status">Installing update and restarting…</p>}

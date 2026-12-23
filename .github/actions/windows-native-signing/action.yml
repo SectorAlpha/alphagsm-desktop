@@ -1,0 +1,162 @@
+name: Sign a stamped Windows Desktop format
+description: Sign owned app, generated uninstaller and final installer through origin-verified artifacts.
+inputs:
+  target:
+    required: true
+    description: Native Windows target
+  format:
+    required: true
+    description: MSI or NSIS lane
+  api-token:
+    required: true
+    description: Protected SignPath token
+  organization-id:
+    required: true
+    description: Approved organization
+  project-slug:
+    required: true
+    description: Approved Desktop project
+  signing-policy-slug:
+    required: true
+    description: Approved production policy
+  application-configuration:
+    required: true
+    description: Exact application configuration
+  uninstaller-configuration:
+    required: true
+    description: Exact uninstaller configuration
+  installer-configuration:
+    required: true
+    description: Exact format installer configuration
+runs:
+  using: composite
+  steps:
+    - name: Stamp format in disposable preliminary bundle
+      id: prepare
+      shell: pwsh
+      env:
+        NATIVE_TARGET: ${{ inputs.target }}
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        python scripts/windows-native-signing.py prepare --state "native-signing/$env:NATIVE_FORMAT" --target "$env:NATIVE_TARGET" --format "$env:NATIVE_FORMAT"
+        if ($LASTEXITCODE -ne 0) { throw 'Native stamping failed' }
+        $state = Get-Content "native-signing/$env:NATIVE_FORMAT/state.json" -Raw | ConvertFrom-Json
+        "version=$($state.version)" >> $env:GITHUB_OUTPUT
+        "filename=$(Split-Path $state.artifactPath -Leaf)" >> $env:GITHUB_OUTPUT
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      id: application
+      with:
+        name: native-application-${{ inputs.target }}-${{ inputs.format }}
+        path: native-signing/${{ inputs.format }}/application/alphagsm-desktop.exe
+        if-no-files-found: error
+    - name: Sign exact stamped application
+      uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+      with:
+        api-token: ${{ inputs.api-token }}
+        organization-id: ${{ inputs.organization-id }}
+        project-slug: ${{ inputs.project-slug }}
+        signing-policy-slug: ${{ inputs.signing-policy-slug }}
+        artifact-configuration-slug: ${{ inputs.application-configuration }}
+        github-artifact-id: ${{ steps.application.outputs.artifact-id }}
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 600
+        output-artifact-directory: native-signing/${{ inputs.format }}/signed-application
+        parameters: |
+          version: ${{ toJSON(steps.prepare.outputs.version) }}
+    - name: Verify accepted native app and start matching rebundle
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        python scripts/windows-native-signing.py accept-application --state "native-signing/$env:NATIVE_FORMAT" --signed "native-signing/$env:NATIVE_FORMAT/signed-application"
+        if ($LASTEXITCODE -ne 0) { throw 'Accepted native app verification failed' }
+        python scripts/windows-native-signing.py start-bundle --state "native-signing/$env:NATIVE_FORMAT"
+        if ($LASTEXITCODE -ne 0) { throw 'Native rebundle failed' }
+    - name: Wait for exact generated NSIS uninstaller
+      if: inputs.format == 'nsis'
+      shell: pwsh
+      run: python scripts/windows-native-signing.py wait-request --state native-signing/nsis
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: inputs.format == 'nsis'
+      id: uninstaller
+      with:
+        name: native-uninstaller-${{ inputs.target }}
+        path: native-signing/nsis/uninstaller-request/uninstaller.exe
+        if-no-files-found: error
+    - name: Sign exact generated uninstaller
+      if: inputs.format == 'nsis'
+      uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+      with:
+        api-token: ${{ inputs.api-token }}
+        organization-id: ${{ inputs.organization-id }}
+        project-slug: ${{ inputs.project-slug }}
+        signing-policy-slug: ${{ inputs.signing-policy-slug }}
+        artifact-configuration-slug: ${{ inputs.uninstaller-configuration }}
+        github-artifact-id: ${{ steps.uninstaller.outputs.artifact-id }}
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 600
+        output-artifact-directory: native-signing/nsis/uninstaller-response
+        parameters: |
+          version: ${{ toJSON(steps.prepare.outputs.version) }}
+    - name: Release verified uninstaller to the blocked native bundler
+      if: inputs.format == 'nsis'
+      shell: pwsh
+      run: python scripts/windows-native-signing.py release-uninstaller --state native-signing/nsis
+    - name: Wait for native rebundle and stage exact final installer
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        python scripts/windows-native-signing.py wait-bundle --state "native-signing/$env:NATIVE_FORMAT"
+        if ($LASTEXITCODE -ne 0) { throw 'Native rebundle did not preserve signed app identity' }
+        $state = Get-Content "native-signing/$env:NATIVE_FORMAT/state.json" -Raw | ConvertFrom-Json
+        New-Item -ItemType Directory -Force "native-signing/$env:NATIVE_FORMAT/installer" | Out-Null
+        Copy-Item -LiteralPath $state.artifactPath -Destination "native-signing/$env:NATIVE_FORMAT/installer/"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      id: installer
+      with:
+        name: native-installer-${{ inputs.target }}-${{ inputs.format }}
+        path: native-signing/${{ inputs.format }}/installer/*
+        if-no-files-found: error
+    - name: Sign exact final outer installer
+      uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+      with:
+        api-token: ${{ inputs.api-token }}
+        organization-id: ${{ inputs.organization-id }}
+        project-slug: ${{ inputs.project-slug }}
+        signing-policy-slug: ${{ inputs.signing-policy-slug }}
+        artifact-configuration-slug: ${{ inputs.installer-configuration }}
+        github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 600
+        output-artifact-directory: native-signing/${{ inputs.format }}/signed-installer
+        parameters: |
+          version: ${{ toJSON(steps.prepare.outputs.version) }}
+          filename: ${{ toJSON(steps.prepare.outputs.filename) }}
+    - name: Verify final trusted publisher and installed signed inventory
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        python scripts/windows-native-signing.py accept-installer --state "native-signing/$env:NATIVE_FORMAT" --signed "native-signing/$env:NATIVE_FORMAT/signed-installer"
+        if ($LASTEXITCODE -ne 0) { throw 'Final native signing verification failed' }
+        python scripts/verify-windows-signing-lifecycle.py --state "native-signing/$env:NATIVE_FORMAT"
+        if ($LASTEXITCODE -ne 0) { throw 'Installed native signing lifecycle failed' }
+    - name: Stop only this lane's owned background worker
+      if: always()
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: python scripts/windows-native-signing.py stop --state "native-signing/$env:NATIVE_FORMAT"
+
+    - name: Restore the original compiled source for the next format lane
+      if: always()
+      shell: pwsh
+      env:
+        NATIVE_FORMAT: ${{ inputs.format }}
+      run: |
+        $state = "native-signing/$env:NATIVE_FORMAT/state.json"
+        if (Test-Path $state) {
+          python scripts/windows-native-signing.py restore-source --state "native-signing/$env:NATIVE_FORMAT"
+          if ($LASTEXITCODE -ne 0) { throw 'Native source restoration failed' }
+        }

@@ -88,6 +88,21 @@ describe("desktop updates", () => {
     expect(screen.getByRole("button", { name: "Restart to update" })).toBeVisible();
     expect(dispose).toHaveBeenCalledOnce();
   });
+  it("shows verification separately before enabling installation", async () => {
+    let complete!: () => void;
+    api.download.mockImplementation(() => new Promise<void>(resolve => { complete = resolve; }));
+    await openUpdate(); fireEvent.click(screen.getByRole("button", { name: "Download update" }));
+    await waitFor(() => expect(api.download).toHaveBeenCalledOnce());
+    act(() => api.listen.mock.calls[0][0]({ phase: "verifying", downloaded: 100, total: 100 }));
+    expect(screen.getByText("Verifying update…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Restart to update" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    await act(async () => { window.dispatchEvent(new CustomEvent(CHECK_DESKTOP_UPDATES)); });
+    expect(screen.getByText("Verifying update…")).toBeVisible();
+    expect(api.check).toHaveBeenCalledOnce();
+    await act(async () => complete());
+    expect(screen.getByRole("button", { name: "Restart to update" })).toBeVisible();
+  });
   it("preserves the downloaded update if saving state fails before restart", async () => {
     api.persist.mockRejectedValueOnce(new Error("Unable to save pending server jobs."));
     await openUpdate(); fireEvent.click(screen.getByRole("button", { name: "Download update" }));
