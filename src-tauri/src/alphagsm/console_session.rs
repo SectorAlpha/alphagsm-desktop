@@ -179,6 +179,8 @@ fn spawn_console_process_with_context(
         command.env_remove("PYTHONPATH");
         command.env("PYTHONNOUSERSITE", "1");
     }
+    command.env("PYTHONUNBUFFERED", "1");
+    command.env("PYTHONIOENCODING", "utf-8");
     command.arg(server_id);
     command.arg("connect");
 
