@@ -317,7 +317,7 @@ describe("OverviewPage", () => {
 
 describe("OverviewPage discovery issues", () => {
   const issues = [
-    "AlphaGSM was found but can't run: it did not answer within 10 seconds. Repair or reinstall AlphaGSM, then refresh discovery.",
+    "AlphaGSM was found but can't run: it didn't respond within 30 seconds. Refresh discovery to try again.",
     "Docker runtime is configured but Docker isn't available: Docker was not found. Install Docker, then refresh discovery.",
     "Some server definitions can't be read: tf2-main, valheim",
     "AlphaGSM was found only on PATH (/usr/bin/alphagsm), so the app can't locate its installation folder.",

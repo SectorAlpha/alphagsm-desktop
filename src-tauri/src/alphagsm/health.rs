@@ -6,7 +6,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
-pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const DOCKER_TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_TAIL: usize = 16 * 1024;
 const REASON_LIMIT: usize = 300;
@@ -29,10 +28,14 @@ pub(crate) fn cli_issue(context: &DiscoveryContext, timeout: Duration) -> Option
     command.arg("--version");
     let reason = match run(&mut command, timeout) {
         Ok(_) => return None,
-        Err(ProbeError::Start(error)) => format!("it could not be started ({error})"),
+        // Slow is not proven broken, so this one does not ask for a repair.
         Err(ProbeError::TimedOut) => {
-            format!("it did not answer within {} seconds", timeout.as_secs())
+            return Some(format!(
+                "AlphaGSM was found but can't run: it didn't respond within {} seconds. Refresh discovery to try again.",
+                timeout.as_secs()
+            ))
         }
+        Err(ProbeError::Start(error)) => format!("it could not be started ({error})"),
         Err(ProbeError::Failed {
             code,
             stdout,

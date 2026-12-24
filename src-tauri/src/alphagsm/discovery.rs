@@ -83,7 +83,7 @@ pub(crate) fn report_local_environment_with_context(
     context: &DiscoveryContext,
 ) -> io::Result<LocalEnvironmentDiscovery> {
     let mut environment = discover_local_environment_with_context(context)?;
-    let mut issues: Vec<String> = health::cli_issue(context, health::VERSION_TIMEOUT)
+    let mut issues: Vec<String> = health::cli_issue(context, super::desktop_cli::COLD_START_TIMEOUT)
         .into_iter()
         .collect();
     if environment.runtime_backend == "docker" {
@@ -604,7 +604,10 @@ mod tests {
         let issue = super::health::cli_issue(&install.context, std::time::Duration::from_secs(1))
             .expect("a hung CLI is a problem");
 
-        assert!(issue.starts_with("AlphaGSM was found but can't run: it did not answer within 1 seconds"), "{issue}");
+        assert_eq!(
+            issue,
+            "AlphaGSM was found but can't run: it didn't respond within 1 seconds. Refresh discovery to try again."
+        );
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
         let pid: libc::pid_t = fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
         // The killed helper is reaped by init shortly after.
