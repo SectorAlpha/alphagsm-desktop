@@ -20,4 +20,7 @@ pub struct RunnerLineEvent {
 pub struct RunnerFinishEvent {
     pub job_id: String,
     pub exit_code: Option<i32>,
+    /// The user cancelled the job; it did not fail.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
 }

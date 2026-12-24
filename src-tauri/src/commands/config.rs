@@ -5,28 +5,34 @@ use crate::alphagsm::config::{
 use crate::alphagsm::discovery::{resolve_config_paths, DiscoveryContext};
 
 #[tauri::command]
-pub fn read_local_config(scope: String) -> Result<LocalConfigFile, String> {
-    let scope = ConfigScope::parse(&scope)?;
-    let path = resolve_scope_path(scope)?;
-    read_config_file(&path, scope).map_err(|error| error.to_string())
+pub async fn read_local_config(scope: String) -> Result<LocalConfigFile, String> {
+    super::blocking(move || {
+        let scope = ConfigScope::parse(&scope)?;
+        let path = resolve_scope_path(scope)?;
+        read_config_file(&path, scope).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// Saves a config file. `expected_modified_ms` is the modified time from the last read; the save
 /// is refused if the file changed since. Problems in the contents come back as warnings and do
 /// not stop the save.
 #[tauri::command]
-pub fn write_local_config(
+pub async fn write_local_config(
     scope: String,
     contents: String,
     expected_modified_ms: Option<u64>,
 ) -> Result<WriteConfigResult, String> {
-    let _activity = super::update_activity::begin_job()?;
-    let scope = ConfigScope::parse(&scope)?;
-    let path = resolve_scope_path(scope)?;
-    let warnings = validate_config_contents(&contents);
-    let file = write_config_file(&path, scope, &contents, expected_modified_ms)
-        .map_err(|error| error.to_string())?;
-    Ok(WriteConfigResult { file, warnings })
+    super::blocking(move || {
+        let _activity = super::update_activity::begin_job()?;
+        let scope = ConfigScope::parse(&scope)?;
+        let path = resolve_scope_path(scope)?;
+        let warnings = validate_config_contents(&contents);
+        let file = write_config_file(&path, scope, &contents, expected_modified_ms)
+            .map_err(|error| error.to_string())?;
+        Ok(WriteConfigResult { file, warnings })
+    })
+    .await
 }
 
 fn resolve_scope_path(scope: ConfigScope) -> Result<std::path::PathBuf, String> {

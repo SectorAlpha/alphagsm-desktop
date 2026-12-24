@@ -822,7 +822,18 @@ export type JobLineEvent = {
 export type JobFinishEvent = {
   jobId: string;
   exitCode: number | null;
+  /** The user cancelled this job; it is not a failure. */
+  cancelled?: boolean;
 };
+
+/**
+ * Stop a running local job. Start and restart are refused, because stopping
+ * them part-way could stop the game server they launched.
+ */
+export async function cancelLocalJob(jobId: string): Promise<void> {
+  assertDesktopRuntime();
+  await invoke<void>("cancel_local_job", { jobId });
+}
 
 /**
  * Start a server command as a streaming job.

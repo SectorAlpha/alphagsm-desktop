@@ -2,7 +2,7 @@ import { persistDeviceState } from "../setup/deviceState";
 import { getLocalJobState, type LocalJobState } from "../setup/setupApi";
 import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "../../platform/runtime";
-import { JOB_FINISH_EVENT, JOB_LINE_EVENT, type JobFinishEvent, type JobLineEvent } from "../local/api";
+import { cancelLocalJob, JOB_FINISH_EVENT, JOB_LINE_EVENT, type JobFinishEvent, type JobLineEvent } from "../local/api";
 import {
   appendJobLine, createJobRecord, finalizeJobRecord, loadJobHistory, saveJobHistory,
   loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
@@ -22,6 +22,7 @@ export type StreamingJobDependencies = {
   loadPending?: () => JobRecord[];
   savePending?: (jobs: readonly JobRecord[]) => void;
   reconcile?: (jobId: string) => Promise<LocalJobState>;
+  cancel?: (jobId: string) => Promise<void>;
   loadHistory?: () => JobRecord[];
   saveHistory?: (jobs: JobRecord[]) => void;
 };
@@ -97,7 +98,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     history = [job, ...history.filter((entry) => entry.id !== job.id)].slice(0, MAX_HISTORY_SIZE);
     persist(history);
   }
-  function settle(collector: Collector, exitCode: number | null, error?: string, summary?: JobFailureSummary) {
+  function settle(collector: Collector, exitCode: number | null, error?: string, summary?: JobFailureSummary, cancelled = false) {
     if (collector.settled) return;
     collector.settled = true;
     // A summary is presentation of output already in rawLines, so it is not appended as another output line.
@@ -112,7 +113,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
         : appendJobLine(collector.job, error)),
       error,
     } : collector.job;
-    collector.job = immutableJob(finalizeJobRecord(job, exitCode));
+    collector.job = immutableJob(finalizeJobRecord(job, exitCode, cancelled));
     active.delete(job.id);
     for (const dispose of collector.disposers.splice(0)) {
       try { dispose(); } catch { /* Release the remaining listeners even if one disposer fails. */ }
@@ -136,6 +137,11 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
       if (collector.settled) return id;
       acquired(collector, await dependencies.listenFinish((event) => {
         if (event.jobId !== id) return;
+        // Cancelled is not failed: there is no failure reason to summarize.
+        if (event.cancelled) {
+          settle(collector, event.exitCode, undefined, undefined, true);
+          return;
+        }
         if (event.exitCode === 0) {
           settle(collector, 0);
           return;
@@ -175,6 +181,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
         if (!collector.settled) {
           if (current.status === "running") publish();
           else if (current.status === "completed") settle(collector, 0);
+          else if (current.status === "cancelled") settle(collector, current.exitCode, undefined, undefined, true);
           else {
             // The native job state does not separate streams; summarize its lines as one stream.
             const tail = newTail();
@@ -214,6 +221,11 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
       const completion = Promise.resolve().then(() => collect(collector, invoke));
       return { jobId: job.id, completion };
     },
+    /** Ask the desktop to stop a running job; the finish event then reports it as cancelled. */
+    cancelJob: async (jobId: string): Promise<void> => {
+      if (!dependencies.cancel) throw new Error("This job can't be cancelled.");
+      await dependencies.cancel(jobId);
+    },
     addHistoryJob: (job: JobRecord) => {
       if (active.has(job.id)) return;
       archive(immutableJob(job));
@@ -236,6 +248,7 @@ export const streamingJobRegistry = createStreamingJobRegistry({
   loadPending: loadPendingJobs,
   savePending: savePendingJobs,
   reconcile: getLocalJobState,
+  cancel: (jobId) => cancelLocalJob(jobId),
   listenLine: (handler) => listen<JobLineEvent>(JOB_LINE_EVENT, (event) => handler(event.payload)),
   listenFinish: (handler) => listen<JobFinishEvent>(JOB_FINISH_EVENT, (event) => handler(event.payload)),
 });

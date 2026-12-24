@@ -85,15 +85,27 @@ export function appendJobLine(
 export function finalizeJobRecord(
   job: JobRecord,
   exitCode: number | null,
+  cancelled = false,
 ): JobRecord {
   // A missing exit code means the process was interrupted, never that it succeeded.
-  const status: JobStatus = exitCode === 0 ? "completed" : "failed";
+  const status: JobStatus = cancelled ? "cancelled" : exitCode === 0 ? "completed" : "failed";
   return {
     ...job,
     status,
     exitCode,
     finishedAt: Date.now(),
   };
+}
+
+/** Commands that may launch a game server; cancelling them part-way could stop it. */
+const UNCANCELLABLE_COMMANDS = new Set(["start", "restart"]);
+
+/** Whether the desktop can cancel this job: a running local server job that cannot start a game server. */
+export function isCancellableJob(job: JobRecord): boolean {
+  return (job.status === "running" || job.status === "queued")
+    && job.target?.transport === "local"
+    && job.serverId !== null
+    && !UNCANCELLABLE_COMMANDS.has(job.command);
 }
 
 export function getLatestJobProgress(job: JobRecord): JobProgress | null {

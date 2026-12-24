@@ -102,6 +102,7 @@ fn main() {
             commands::server::remove_local_server_desired_mod_command,
             commands::server::run_local_server_command,
             commands::jobs::run_local_server_job,
+            commands::jobs::cancel_local_job,
             commands::jobs::run_local_server_job_streaming,
             commands::jobs::list_local_server_backup_archives,
             commands::jobs::create_local_server_streaming,

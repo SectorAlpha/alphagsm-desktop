@@ -11,6 +11,7 @@ const native = vi.hoisted(() => ({
   listen: vi.fn(),
   run: vi.fn(),
   create: vi.fn(),
+  cancel: vi.fn(),
 }));
 vi.mock("../../platform/runtime", () => ({ isTauriRuntime: () => native.enabled }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
@@ -18,9 +19,10 @@ vi.mock("../local/api", () => ({
   JOB_LINE_EVENT: "job:line", JOB_FINISH_EVENT: "job:finish",
   runLocalServerJobStreaming: native.run,
   createLocalServerStreaming: native.create,
+  cancelLocalJob: native.cancel,
 }));
 
-type Handler = (event: { payload: { jobId: string; line?: string; exitCode?: number | null } }) => void;
+type Handler = (event: { payload: { jobId: string; line?: string; exitCode?: number | null; cancelled?: boolean } }) => void;
 let handlers: Map<string, Set<Handler>>;
 let unlisteners: ReturnType<typeof vi.fn>[];
 function emit(name: string, payload: Parameters<Handler>[0]["payload"]) {
@@ -42,6 +44,7 @@ beforeEach(() => {
   });
   native.run.mockReset().mockImplementation(async (id: string) => id);
   native.create.mockReset().mockImplementation(async (id: string) => id);
+  native.cancel.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   cleanup();
@@ -171,6 +174,38 @@ describe("useJobStream ownership", () => {
     expect(native.create).toHaveBeenCalledWith(second, "rust-east", "rust", false);
     expect(hook.result.current.state.job?.install).toEqual({ moduleId: "rust", runSetup: false });
     act(() => emit("job:finish", { jobId: second!, exitCode: 0 }));
+  });
+
+  it("cancel button calls cancel_local_job and job becomes cancelled", async () => {
+    const hook = renderHook(() => useJobStream());
+    let id: string | null = null;
+    await act(async () => { id = await hook.result.current.startServerJob("main", "backup", "Main"); });
+    render(<MemoryRouter><JobsPage /></MemoryRouter>);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+    expect(native.cancel).toHaveBeenCalledWith(id);
+    expect(screen.getByRole("button", { name: "Cancelling…" })).toBeDisabled();
+    act(() => emit("job:finish", { jobId: id!, exitCode: null, cancelled: true }));
+    expect(hook.result.current.state.job?.status).toBe("cancelled");
+    expect(hook.result.current.state.error).toBeNull();
+    expect(screen.getByText("Cancelled", { selector: ".job-entry-phase" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
+  it("shows why a job could not be cancelled and offers no cancel for start", async () => {
+    native.cancel.mockRejectedValueOnce("This job has already finished.");
+    const hook = renderHook(() => useJobStream());
+    let start: string | null = null;
+    await act(async () => {
+      start = await hook.result.current.startServerJob("main", "start", "Main");
+      await hook.result.current.startServerJob("other", "backup", "Other");
+    });
+    render(<MemoryRouter><JobsPage /></MemoryRouter>);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("This job has already finished.");
+    await act(async () => { await hook.result.current.cancel(start!); });
+    expect(native.cancel).toHaveBeenCalledWith(start);
   });
 
   it("does not register listeners or invoke commands in the browser", async () => {

@@ -657,6 +657,7 @@ pub async fn install_windows_terraria_prerequisite(
             super::runner::RunnerFinishEvent {
                 job_id,
                 exit_code: Some(code),
+                cancelled: false,
             },
         );
     });

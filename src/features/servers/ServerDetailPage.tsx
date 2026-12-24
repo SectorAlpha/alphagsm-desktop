@@ -6,6 +6,8 @@ import { GamePictureControls } from "./GamePictureControls";
 import { useServerDisplayNames } from "./serverNames";
 import { ServerJoinPanel } from "./ServerJoinPanel";
 import { FirstStartWorld } from "./FirstStartWorld";
+import { JobTimeline } from "../../components/JobTimeline";
+import { useJobStream } from "../jobs/useJobStream";
 import { useServerConnection } from "./useServerConnection";
 import { listen } from "@tauri-apps/api/event";
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
@@ -89,6 +91,9 @@ const SERVER_ACTIONS: Array<{
   { command: "stop", label: "Stop" },
   { command: "restart", label: "Restart" },
 ];
+
+/** Local commands that run as tracked jobs, so they appear in Downloads & Activity. */
+const JOB_SERVER_COMMANDS: ReadonlySet<MirroredServerCommandName> = new Set(["start", "stop", "restart"]);
 
 const MOD_ACTIONS = [
   { value: "list", label: "List Mods" },
@@ -731,6 +736,16 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
     serverId,
     Boolean(localServer && !isRemoteDetail && !screenshotScenario),
   );
+  const { state: actionJobState, startServerJob } = useJobStream();
+  const actionJob = actionJobState.job?.serverId === serverId ? actionJobState.job : null;
+  const actionJobRunning = actionJobState.isRunning && actionJob !== null;
+  const actionBusy = commandStatus === "running" || actionJobRunning;
+  const checkedActionJob = useRef<string | null>(null);
+  useEffect(() => {
+    if (!actionJob || actionJobRunning || checkedActionJob.current === actionJob.id) return;
+    checkedActionJob.current = actionJob.id;
+    if (actionJob.status === "completed" || actionJob.status === "failed") void checkServerConnection();
+  }, [actionJob, actionJobRunning, checkServerConnection]);
   const [sendInput, setSendInput] = useState("");
   const [settingsStatus, setSettingsStatus] = useState<"idle" | "loading" | "error">(
     isRemoteDetail ? "idle" : "loading",
@@ -1619,6 +1634,15 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
     }
 
     if (screenshotScenario) return;
+    if (!isRemoteDetail && isTauriRuntime() && JOB_SERVER_COMMANDS.has(command)) {
+      startTransition(() => {
+        setCommandError(null);
+        setCommandResult(null);
+      });
+      // The job's own panel shows its progress, output and failure reason.
+      await startServerJob(serverId, command, visualServerName ?? serverId);
+      return;
+    }
     startTransition(() => {
       setCommandStatus("running");
       setCommandError(null);
@@ -2599,7 +2623,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               {SERVER_ACTIONS.map((action) => (
                 action.command === "start" && localServer && !isRemoteDetail && !screenshotScenario ?
                 <FirstStartWorld key={`first-start:${serverId}:${localServer.path}`} serverId={serverId}
-                  serverName={visualServerName ?? undefined} disabled={!mirroredCommandsAvailable || commandStatus === "running"}
+                  serverName={visualServerName ?? undefined} disabled={!mirroredCommandsAvailable || actionBusy}
                   onStart={() => void handleServerCommand("start")} onStarted={() => void checkServerConnection()} /> :
                 <button
                   className={action.command === "stop" || action.command === "restart"
@@ -2607,7 +2631,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                     : action.command === "start"
                       ? "action-button"
                       : "action-button action-button-secondary"}
-                  disabled={!mirroredCommandsAvailable || commandStatus === "running" || Boolean(screenshotScenario && !screenshotScenario.commandResults?.[action.command])}
+                  disabled={!mirroredCommandsAvailable || actionBusy || Boolean(screenshotScenario && !screenshotScenario.commandResults?.[action.command])}
                   key={action.command}
                   onClick={() => void handleServerCommand(action.command)}
                   type="button"
@@ -2624,7 +2648,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               <div className="command-input-actions">
                 <input
                   className="command-input"
-                  disabled={!mirroredCommandsAvailable || commandStatus === "running"}
+                  disabled={!mirroredCommandsAvailable || actionBusy}
                   id="console-send-input"
                   onChange={(event) => setSendInput(event.target.value)}
                   placeholder="status or say server maintenance in 5"
@@ -2649,15 +2673,19 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               <div className="command-output-header">
                 <p className="eyebrow">Command Output</p>
                 <span className="panel-copy">
-                  {commandStatus === "running"
+                  {actionBusy
                     ? "Running..."
+                    : actionJob && !commandResult
+                      ? `${actionJob.command} (${actionJob.status})`
                     : commandResult
                       ? `${commandResult.command} (${commandResult.success ? "ok" : failedLabel(commandResult.exitCode)})`
                       : "No command run yet"}
                 </span>
               </div>
 
-              {commandResult ? (
+              {actionJob && !commandResult ? (
+                <JobTimeline jobs={[actionJob]} />
+              ) : commandResult ? (
                 <>
                   <p className="command-preview">{commandResult.commandPreview}</p>
                   <pre className="command-output-block">{commandResult.stdout || "(no stdout)"}</pre>
@@ -2842,7 +2870,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         <RegisteredServerDownload serverId={serverId} moduleId={serverDetails?.module} serverName={visualServerName ?? serverId} />}
       {localServer && !isRemoteDetail && !screenshotScenario ? <ServerJoinPanel
         report={connectionReport} moduleId={serverDetails?.module}
-        startRequested={commandResult?.command === "start" && commandResult.success}
+        startRequested={(commandResult?.command === "start" && commandResult.success)
+          || (!commandResult && actionJob?.command === "start" && actionJob.status === "completed")}
         onCheck={checkServerConnection} checking={connectionChecking} error={connectionError}
         onLogs={() => void handleServerCommand("logs")}
       /> : null}

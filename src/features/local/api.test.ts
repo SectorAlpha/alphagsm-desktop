@@ -786,10 +786,12 @@ describe("local api", () => {
 describe("backup archive bridge", () => {
  it("binds listing and restore to the selected server and exact archive filename", async () => {
   isTauriRuntimeMock.mockReturnValue(true);
-  const {listLocalServerBackupArchives, runLocalServerJobStreaming} = await import("./api");
+  const {listLocalServerBackupArchives, runLocalServerJobStreaming, cancelLocalJob} = await import("./api");
   await listLocalServerBackupArchives("friday.vanilla");
   expect(invokeMock).toHaveBeenCalledWith("list_local_server_backup_archives", {serverId:"friday.vanilla"});
   await runLocalServerJobStreaming("restore-job","friday.vanilla","restore","full 2026.zip");
   expect(invokeMock).toHaveBeenCalledWith("run_local_server_job_streaming", {jobId:"restore-job",serverId:"friday.vanilla",command:"restore",archive:"full 2026.zip"});
+  await cancelLocalJob("restore-job");
+  expect(invokeMock).toHaveBeenCalledWith("cancel_local_job", {jobId:"restore-job"});
  });
 });

@@ -3,6 +3,7 @@ import {
   appendJobLine,
   createJobRecord,
   finalizeJobRecord,
+  isCancellableJob,
   getLatestJobProgress,
   getOverallPercent,
   loadJobHistory,
@@ -80,6 +81,25 @@ describe("appendJobLine", () => {
 });
 
 describe("finalizeJobRecord", () => {
+  it("marks a cancelled job cancelled whatever its exit code", () => {
+    expect(finalizeJobRecord(createJobRecord("backup"), null, true).status).toBe("cancelled");
+    expect(finalizeJobRecord(createJobRecord("backup"), 0, true).status).toBe("cancelled");
+    expect(finalizeJobRecord(createJobRecord("backup"), null).status).toBe("failed");
+  });
+
+  it("offers cancel only for running local server jobs that cannot start a game server", () => {
+    const local = { serverId: "friday", target: { transport: "local" as const } };
+    for (const command of ["backup", "restore", "stop", "create", "setup", "status"]) {
+      expect(isCancellableJob(createJobRecord(command, local))).toBe(true);
+    }
+    // Stopping start or restart part-way could stop the game server they launched.
+    expect(isCancellableJob(createJobRecord("start", local))).toBe(false);
+    expect(isCancellableJob(createJobRecord("restart", local))).toBe(false);
+    expect(isCancellableJob(createJobRecord("setup", { serverId: "friday", target: { transport: "ssh", nodeId: "n1" } }))).toBe(false);
+    expect(isCancellableJob(createJobRecord("prepare-computer", { target: { transport: "local" } }))).toBe(false);
+    expect(isCancellableJob(finalizeJobRecord(createJobRecord("backup", local), 0))).toBe(false);
+  });
+
   it("marks the job completed on exit code 0", () => {
     const job = finalizeJobRecord(createJobRecord("start"), 0);
     expect(job.status).toBe("completed");

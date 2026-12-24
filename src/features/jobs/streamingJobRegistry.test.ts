@@ -34,9 +34,11 @@ function fixture() {
     disposers.push(dispose);
     return dispose;
   });
-  const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish });
+  const cancel = vi.fn(async (_jobId: string) => undefined);
+  const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish, cancel });
   return {
-    registry, listenLine, listenFinish, disposers,
+    registry, listenLine, listenFinish, disposers, cancel,
+    finishEvent: (event: JobFinishEvent) => { for (const handler of [...finishHandlers]) handler(event); },
     line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout", replace?: boolean) => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream, replace }); },
     finish: (jobId: string, exitCode: number | null = 0) => { for (const handler of [...finishHandlers]) handler({ jobId, exitCode }); },
   };
@@ -389,5 +391,38 @@ describe("streaming job registry", () => {
     expect(listenLine).not.toHaveBeenCalled();
     expect(listenFinish).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
+  });
+  it("reports a cancelled job as cancelled, never as a failure", async () => {
+    const f = fixture();
+    const started = f.registry.startJob("backup", "friday", "Friday", async (id) => id, { transport: "local" })!;
+    await started.completion;
+    f.line(started.jobId, "Error: something printed while stopping", "stderr");
+    f.finishEvent({ jobId: started.jobId, exitCode: null, cancelled: true });
+    const job = f.registry.getSnapshot().history[0]!;
+    expect(job.status).toBe("cancelled");
+    expect(job.error ?? null).toBeNull();
+    expect(job.errorHint ?? null).toBeNull();
+    expect(job.failureKind ?? null).toBeNull();
+  });
+
+  it("asks the desktop bridge to cancel a running job", async () => {
+    const f = fixture();
+    const started = f.registry.startJob("backup", "friday", "Friday", async (id) => id, { transport: "local" })!;
+    await started.completion;
+    await f.registry.cancelJob(started.jobId);
+    expect(f.cancel).toHaveBeenCalledWith(started.jobId);
+  });
+
+  it("reconciles a cancelled native job as cancelled after reopening", async () => {
+    const pending = createJobRecord("setup", { serverId: "friday", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true,
+      listenLine: async () => () => undefined,
+      listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "cancelled", exitCode: null, lines: ["Downloading"] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("cancelled"));
+    expect(registry.getSnapshot().history[0]?.error ?? null).toBeNull();
   });
 });

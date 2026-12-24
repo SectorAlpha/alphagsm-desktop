@@ -32,7 +32,7 @@ pub async fn setup_local_alphagsm_streaming(job_id: String, app: tauri::AppHandl
             }
         };
         super::job_state::finish(&job_id, Some(code));
-        let _ = app.emit(super::jobs::JOB_FINISH_EVENT, RunnerFinishEvent { job_id, exit_code: Some(code) });
+        let _ = app.emit(super::jobs::JOB_FINISH_EVENT, RunnerFinishEvent { job_id, exit_code: Some(code), cancelled: false });
     });
     Ok(accepted)
 }

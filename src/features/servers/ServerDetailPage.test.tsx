@@ -4,6 +4,33 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerDetailPage } from "./ServerDetailPage";
 import unknownStart from "../jobs/__fixtures__/alphagsm/unknown-start.txt?raw";
+import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
+
+const jobBridge = vi.hoisted(() => ({
+  tauri: false,
+  run: vi.fn(),
+  finishHandlers: new Set<(event: { payload: { jobId: string; exitCode: number | null } }) => void>(),
+}));
+vi.mock("../../platform/runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../platform/runtime")>();
+  return { ...actual, isTauriRuntime: () => jobBridge.tauri };
+});
+vi.mock("@tauri-apps/api/event", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/event")>();
+  return {
+    ...actual,
+    listen: async (name: string, handler: (event: { payload: { jobId: string; exitCode: number | null } }) => void) => {
+      if (!jobBridge.tauri) return actual.listen(name, handler);
+      if (name !== "job:finish") return () => undefined;
+      jobBridge.finishHandlers.add(handler);
+      return () => { jobBridge.finishHandlers.delete(handler); };
+    },
+  };
+});
+vi.mock("../setup/deviceState", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../setup/deviceState")>(),
+  persistDeviceState: async () => undefined,
+}));
 
 afterEach(cleanup);
 
@@ -174,6 +201,10 @@ vi.mock("../local/api", () => ({
   readLocalServerModState: readLocalServerModStateMock,
   removeLocalServerDesiredMod: removeLocalServerDesiredModMock,
   runLocalServerModuleCommand: runLocalServerModuleCommandMock,
+  runLocalServerJobStreaming: jobBridge.run,
+  cancelLocalJob: vi.fn(),
+  JOB_LINE_EVENT: "job:line",
+  JOB_FINISH_EVENT: "job:finish",
 }));
 
 vi.mock("../../platform/remoteApi", () => ({
@@ -365,6 +396,25 @@ describe("ServerDetailPage", () => {
     expect(alert).not.toHaveTextContent("exit code");
     expect(screen.getByText("start (failed, exit code 1)")).toBeInTheDocument();
     expect(screen.getByText(/Top-level commands/)).toBeInTheDocument();
+  });
+
+  it("detail Start appears in Activity", async () => {
+    jobBridge.tauri = true;
+    jobBridge.run.mockReset().mockImplementation(async (jobId: string) => jobId);
+    try {
+      await renderLocalDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      await waitFor(() => expect(jobBridge.run).toHaveBeenCalledWith(expect.any(String), "tf2-main", "start"));
+      expect(runLocalServerCommandMock).not.toHaveBeenCalledWith("tf2-main", "start", expect.anything());
+      const job = streamingJobRegistry.getSnapshot().activeJobs.find((entry) => entry.serverId === "tf2-main");
+      expect(job).toMatchObject({ command: "start", target: { transport: "local" } });
+      expect(await screen.findByRole("progressbar", { name: "Job progress" })).toBeInTheDocument();
+      for (const handler of [...jobBridge.finishHandlers]) handler({ payload: { jobId: job!.id, exitCode: 0 } });
+      await waitFor(() => expect(streamingJobRegistry.getSnapshot().history[0]).toMatchObject({ id: job!.id, status: "completed" }));
+    } finally {
+      jobBridge.tauri = false;
+      streamingJobRegistry.clearHistory();
+    }
   });
 
   it("leads a failed mod command with its reason", async () => {
