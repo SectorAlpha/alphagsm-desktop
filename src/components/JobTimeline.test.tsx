@@ -50,7 +50,7 @@ describe("JobTimeline job attribution and progress", () => {
   });
 
   it("still displays saved records without target and error metadata", () => {
-    render(<JobTimeline jobs={[finalizeJobRecord(createJobRecord("old operation"), null)]} />);
+    render(<JobTimeline jobs={[finalizeJobRecord(createJobRecord("old operation"), 0)]} />);
     expect(screen.getByText("old operation")).toBeInTheDocument();
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.queryByText("Job output")).not.toBeInTheDocument();

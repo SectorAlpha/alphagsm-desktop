@@ -93,9 +93,9 @@ describe("finalizeJobRecord", () => {
     expect(job.exitCode).toBe(1);
   });
 
-  it("marks the job completed on null exit code", () => {
+  it("marks the job failed on null exit code because it was interrupted", () => {
     const job = finalizeJobRecord(createJobRecord("start"), null);
-    expect(job.status).toBe("completed");
+    expect(job.status).toBe("failed");
     expect(job.exitCode).toBeNull();
   });
 });
@@ -220,9 +220,22 @@ describe("bounded attributed job records", () => {
       ...finalizeJobRecord(createJobRecord("create", { target: { transport: "ssh" as const, nodeId: "west" } }), 1),
       error: "SSH authentication failed",
     };
-    saveJobHistory([job, finalizeJobRecord(createJobRecord("status"), null)]);
+    saveJobHistory([job, finalizeJobRecord(createJobRecord("status"), 0)]);
     expect(loadJobHistory()[0]).toMatchObject({ target: job.target, error: job.error });
     expect(loadJobHistory()[1]?.status).toBe("completed");
+  });
+
+  it("round-trips the failure hint and kind", () => {
+    const job = {
+      ...finalizeJobRecord(createJobRecord("start", { serverId: "mc1" }), 3),
+      error: "This server isn't set up yet.",
+      errorHint: "Run Download & set up first.",
+      failureKind: "not-set-up",
+    };
+    saveJobHistory([job]);
+    expect(loadJobHistory()[0]).toMatchObject({
+      error: job.error, errorHint: job.errorHint, failureKind: job.failureKind,
+    });
   });
 });
 
@@ -243,6 +256,8 @@ describe("persisted history validation", () => {
       { ...old, progress: [{ status: "running", step: "preparing", message: {} }] },
       { ...old, rawLines: [{}] },
       { ...old, error: {} },
+      { ...old, errorHint: 4 },
+      { ...old, failureKind: {} },
       { ...old, target: { transport: "ssh", nodeId: {} } },
       { ...old, command: {} },
       attributed,

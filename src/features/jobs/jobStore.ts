@@ -29,6 +29,10 @@ export type JobRecord = {
   target?: JobTarget;
   install?: InstallIntent;
   error?: string | null;
+  /** Next step for the user when the job failed, from summarizeJobFailure. */
+  errorHint?: string | null;
+  /** JobFailureSummary kind, e.g. "not-set-up"; absent on older records. */
+  failureKind?: string | null;
 };
 
 const HISTORY_STORAGE_KEY = "alphagsm.jobHistory";
@@ -73,8 +77,8 @@ export function finalizeJobRecord(
   job: JobRecord,
   exitCode: number | null,
 ): JobRecord {
-  const status: JobStatus =
-    exitCode === null || exitCode === 0 ? "completed" : "failed";
+  // A missing exit code means the process was interrupted, never that it succeeded.
+  const status: JobStatus = exitCode === 0 ? "completed" : "failed";
   return {
     ...job,
     status,
@@ -121,7 +125,8 @@ export function readStoredJob(value: unknown): JobRecord | null {
     || !(value.exitCode === null || (typeof value.exitCode === "number" && Number.isFinite(value.exitCode)))
     || typeof value.status !== "string" || !["queued", "running", "completed", "failed", "cancelled"].includes(value.status)
     || !["serverId", "serverName"].every((key) => value[key] === null || typeof value[key] === "string")
-    || !(value.error === undefined || value.error === null || typeof value.error === "string")) return null;
+    || !["error", "errorHint", "failureKind"].every((key) =>
+      value[key] === undefined || value[key] === null || typeof value[key] === "string")) return null;
 
   const target = value.target;
   if (target !== undefined && (!isObject(target)

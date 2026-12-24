@@ -7,9 +7,12 @@ import {
   appendJobLine, createJobRecord, finalizeJobRecord, loadJobHistory, saveJobHistory,
   loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
 } from "./jobStore";
+import { summarizeJobFailure, type JobFailureSummary } from "./jobFailure";
 
 type Dispose = () => void;
 const MAX_STDERR_DIAGNOSTIC_LENGTH = 4096;
+/** Lines of each stream kept for summarizing a failure. */
+const DIAGNOSTIC_TAIL_LINES = 40;
 export type StreamingJobDependencies = {
   isNative: () => boolean;
   listenLine: (handler: (event: JobLineEvent) => void) => Promise<Dispose>;
@@ -27,7 +30,15 @@ export type SharedJobsSnapshot = {
   readonly jobs: readonly JobRecord[];
 };
 export type InvokeStreamingJob = (jobId: string) => Promise<string>;
-type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; lastStderr?: string };
+type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; stdoutTail: string[]; stderrTail: string[] };
+
+function newCollector(job: JobRecord): Collector {
+  return { job, settled: false, disposers: [], stdoutTail: [], stderrTail: [] };
+}
+function remember(tail: string[], line: string) {
+  tail.push(line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH));
+  if (tail.length > DIAGNOSTIC_TAIL_LINES) tail.shift();
+}
 
 function immutableJob(job: JobRecord): JobRecord {
   const rawLines = job.rawLines.slice(-MAX_JOB_LINES);
@@ -74,10 +85,16 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     history = [job, ...history.filter((entry) => entry.id !== job.id)].slice(0, MAX_HISTORY_SIZE);
     persist(history);
   }
-  function settle(collector: Collector, exitCode: number | null, error?: string) {
+  function settle(collector: Collector, exitCode: number | null, error?: string, summary?: JobFailureSummary) {
     if (collector.settled) return;
     collector.settled = true;
-    const job = error ? {
+    // A summary is presentation of output already in rawLines, so it is not appended as another output line.
+    const job = summary ? {
+      ...collector.job,
+      error: summary.message,
+      errorHint: summary.hint ?? null,
+      failureKind: summary.kind,
+    } : error ? {
       ...(collector.job.rawLines[collector.job.rawLines.length - 1] === error
         ? collector.job
         : appendJobLine(collector.job, error)),
@@ -100,22 +117,24 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     try {
       acquired(collector, await dependencies.listenLine((event) => {
         if (collector.settled || event.jobId !== id) return;
-        if (event.stream === "stderr" && event.line.trim()) {
-          collector.lastStderr = event.line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH);
-        }
+        remember(event.stream === "stderr" ? collector.stderrTail : collector.stdoutTail, event.line);
         collector.job = immutableJob(appendJobLine(collector.job, event.line));
         publish();
       }));
       if (collector.settled) return id;
       acquired(collector, await dependencies.listenFinish((event) => {
-        if (event.jobId === id) {
-          if (event.exitCode === null && collector.job.target?.transport === "local") {
-            settle(collector, 1, collector.lastStderr ?? "The server operation stopped before it finished.");
-            return;
-          }
-          const error = event.exitCode !== null && event.exitCode !== 0 ? collector.lastStderr : undefined;
-          settle(collector, event.exitCode, error);
+        if (event.jobId !== id) return;
+        if (event.exitCode === 0) {
+          settle(collector, 0);
+          return;
         }
+        settle(collector, event.exitCode, undefined, summarizeJobFailure({
+          stdout: collector.stdoutTail,
+          stderr: collector.stderrTail,
+          exitCode: event.exitCode,
+          command: collector.job.command,
+          serverId: collector.job.serverId,
+        }));
       }));
       if (collector.settled) return id;
       if (newOperation) {
@@ -132,7 +151,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
   if (dependencies.isNative()) {
     for (const pending of dependencies.loadPending?.() ?? []) {
       if (history.some((job) => job.id === pending.id)) continue;
-      const collector: Collector = { job: immutableJob(pending), settled: false, disposers: [] };
+      const collector = newCollector(immutableJob(pending));
       active.set(pending.id, collector);
       void Promise.resolve().then(() => collect(collector, async (id) => {
         if (pending.target?.transport !== "local" || !dependencies.reconcile) {
@@ -168,7 +187,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     ): { jobId: string; completion: Promise<string> } | null => {
       if (!dependencies.isNative()) return null;
       const job = immutableJob(createJobRecord(command, { serverId: serverId ?? undefined, serverName, target, install }));
-      const collector: Collector = { job, settled: false, disposers: [] };
+      const collector = newCollector(job);
       active.set(job.id, collector);
       publish();
       // Let the originating hook select this ID before asynchronous collection begins.

@@ -1,0 +1,12 @@
+# exit: 1
+--- stdout
+.jar
+Error downloading /home/user/.alphagsm/downloads/downloads/y/xsb_8qwz/minecraft_server.jar: [Errno 111] Connection refused
+Retrying in 5 seconds...
+Error downloading /home/user/.alphagsm/downloads/downloads/y/xsb_8qwz/minecraft_server.jar: [Errno 111] Connection refused
+Retrying in 5 seconds...
+Error downloading /home/user/.alphagsm/downloads/downloads/y/xsb_8qwz/minecraft_server.jar: [Errno 111] Connection refused
+Error downloading minecraft_server.jar: 
+--- stderr
+Error running Command
+Error setting up server. Server file isn't already downloaded and can't download requested version

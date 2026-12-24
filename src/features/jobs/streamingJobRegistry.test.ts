@@ -105,14 +105,68 @@ describe("streaming job registry", () => {
     expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: [] });
   });
 
-  it.each([0, null])("keeps stderr warnings as successful output for native exit %s", async (exitCode) => {
+  it("keeps stderr warnings as successful output for native exit 0", async () => {
     const { registry, line, finish } = fixture();
     const start = registry.startJob("setup", "main", "Main", async (id) => id)!;
     await start.completion;
     line(start.jobId, "SSH client warning", "stderr");
-    finish(start.jobId, exitCode);
+    finish(start.jobId, 0);
     expect(registry.getSnapshot().history[0]?.status).toBe("completed");
     expect(loadJobHistory()[0]?.error).toBeUndefined();
+  });
+
+  it.each([undefined, { transport: "ssh" as const, nodeId: "west" }])(
+    "reports a missing exit code as interrupted rather than the earlier stderr warning (target %o)",
+    async (target) => {
+      const { registry, line, finish } = fixture();
+      const start = registry.startJob("setup", "main", "Main", async (id) => id, target)!;
+      await start.completion;
+      line(start.jobId, "SSH client warning", "stderr");
+      finish(start.jobId, null);
+      expect(registry.getSnapshot().history[0]).toMatchObject({
+        status: "failed", exitCode: null, failureKind: "interrupted", error: "The operation stopped before it finished.",
+      });
+    },
+  );
+
+  it("summarizes AlphaGSM output into the job error, hint and kind without adding an output line", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("start", "mc1", "mc1", async (id) => id, { transport: "local" })!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    finish(start.jobId, 3);
+    const job = registry.getSnapshot().history[0];
+    expect(job).toMatchObject({
+      status: "failed", exitCode: 3, failureKind: "not-set-up",
+      error: "This server isn't set up yet.", errorHint: "Run Download & set up first.",
+    });
+    expect(job?.rawLines).toEqual(["Error running command", "'exe_name'"]);
+    expect(loadJobHistory()[0]).toMatchObject({ failureKind: "not-set-up", errorHint: "Run Download & set up first." });
+  });
+
+  it("summarizes a stdout-only failure from the last meaningful stdout line", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("start", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Java was not found");
+    line(start.jobId, "");
+    finish(start.jobId, 1);
+    const job = registry.getSnapshot().history[0];
+    expect(job).toMatchObject({ error: "Java was not found", failureKind: "generic" });
+    expect(job?.errorHint).toContain("exit code 1");
+  });
+
+  it("keeps only the last 40 lines of each stream for the failure summary", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    for (let index = 0; index < 40; index++) line(start.jobId, `stderr detail ${index}`, "stderr");
+    finish(start.jobId, 1);
+    // The KeyError scrolled out of the stderr tail, so the newest retained line is the reason.
+    expect(registry.getSnapshot().history[0]).toMatchObject({ error: "stderr detail 39", failureKind: "generic" });
   });
 
   it("bounds retained stderr diagnostics before archiving a failed native execution", async () => {
