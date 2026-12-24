@@ -73,22 +73,19 @@ pub fn discover_local_environment() -> io::Result<LocalEnvironmentDiscovery> {
 }
 
 /// The environment as the user sees it: discovery plus checks that start programs.
-/// Call once per refresh; internal inventory lookups use plain discovery.
-pub fn report_local_environment() -> io::Result<LocalEnvironmentDiscovery> {
+/// Probe results are cached unless `refresh`; internal inventory lookups use plain discovery.
+pub fn report_local_environment(refresh: bool) -> io::Result<LocalEnvironmentDiscovery> {
     let context = DiscoveryContext::from_system()?;
-    report_local_environment_with_context(&context)
+    report_local_environment_with_context(&context, &health::PROBES, refresh)
 }
 
 pub(crate) fn report_local_environment_with_context(
     context: &DiscoveryContext,
+    probes: &health::ProbeCache,
+    refresh: bool,
 ) -> io::Result<LocalEnvironmentDiscovery> {
     let mut environment = discover_local_environment_with_context(context)?;
-    let mut issues: Vec<String> = health::cli_issue(context, super::desktop_cli::COLD_START_TIMEOUT)
-        .into_iter()
-        .collect();
-    if environment.runtime_backend == "docker" {
-        issues.extend(health::docker_issue(context, health::DOCKER_TIMEOUT));
-    }
+    let mut issues = probes.issues(context, &environment.runtime_backend, refresh);
     issues.append(&mut environment.issues);
     environment.issues = issues;
     Ok(environment)
@@ -489,6 +486,8 @@ mod tests {
     struct Installation {
         root: PathBuf,
         context: DiscoveryContext,
+        /// Its own cache, so other tests can't invalidate it.
+        probes: super::health::ProbeCache,
     }
 
     #[cfg(unix)]
@@ -506,7 +505,7 @@ mod tests {
                 env_user_config: None,
                 path_env: Some(root.join("bin").display().to_string()),
             };
-            Self { root, context }
+            Self { root, context, probes: Default::default() }
         }
 
         fn script(&self, relative: &str, body: &str) {
@@ -524,7 +523,11 @@ mod tests {
         }
 
         fn issues(&self) -> Vec<String> {
-            super::report_local_environment_with_context(&self.context)
+            self.report(false)
+        }
+
+        fn report(&self, refresh: bool) -> Vec<String> {
+            super::report_local_environment_with_context(&self.context, &self.probes, refresh)
                 .expect("discovery should succeed")
                 .issues
         }
@@ -562,6 +565,43 @@ mod tests {
         assert!(starting(&issues, NO_DOCKER).is_empty(), "{issues:?}");
         assert!(starting(&issues, "AlphaGSM was found only on PATH").is_empty(), "{issues:?}");
         assert_eq!(fs::read_to_string(calls).unwrap(), "--version\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn probe_results_are_reused_until_refreshed_or_invalidated() {
+        let install = Installation::new("probe-cache");
+        let calls = install.root.join("calls");
+        install.alphagsm(&format!("echo run >> '{}'; exit 1", calls.display()), "");
+        let count = || fs::read_to_string(&calls).unwrap().lines().count();
+
+        let first = install.issues();
+        assert_eq!(install.issues(), first);
+        assert_eq!(starting(&first, CANT_RUN).len(), 1, "{first:?}");
+        assert_eq!(count(), 1);
+
+        install.report(true);
+        assert_eq!(count(), 2);
+
+        install.probes.invalidate();
+        install.issues();
+        assert_eq!(count(), 3);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn concurrent_discoveries_share_one_probe() {
+        let install = Installation::new("probe-shared");
+        let calls = install.root.join("calls");
+        install.alphagsm(&format!("echo run >> '{}'; /bin/sleep 1", calls.display()), "");
+
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| install.issues());
+            }
+        });
+
+        assert_eq!(fs::read_to_string(calls).unwrap(), "run\n");
     }
 
     #[test]

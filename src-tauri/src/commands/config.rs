@@ -30,6 +30,7 @@ pub async fn write_local_config(
         let warnings = validate_config_contents(&contents);
         let file = write_config_file(&path, scope, &contents, expected_modified_ms)
             .map_err(|error| error.to_string())?;
+        crate::alphagsm::health::PROBES.invalidate();
         Ok(WriteConfigResult { file, warnings })
     })
     .await

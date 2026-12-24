@@ -256,7 +256,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   }, [liveRemoteEnabled]);
 
   function refreshFleet() {
-    void Promise.allSettled([refresh(), sshFleet.refresh(), telemetry.refresh()]);
+    void Promise.allSettled([refresh(true), sshFleet.refresh(), telemetry.refresh()]);
     if (liveRemoteEnabled) setRemoteRefresh((current) => current + 1);
   }
 

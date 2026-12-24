@@ -337,6 +337,14 @@ describe("OverviewPage discovery issues", () => {
     expect(shown.closest("[role=alert]")).not.toBeNull();
   });
 
+  it("asks for a fresh check when the user refreshes discovery", () => {
+    render(<MemoryRouter><OverviewPage /></MemoryRouter>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh discovery" }));
+
+    expect(refreshMock).toHaveBeenLastCalledWith(true);
+  });
+
   it("keeps the hosted web view as it was", () => {
     runtimeState.desktop = false;
     Object.assign(environmentState, {

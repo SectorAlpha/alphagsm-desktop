@@ -340,12 +340,15 @@ function assertDesktopRuntime() {
   }
 }
 
-export async function discoverLocalEnvironment(): Promise<LocalEnvironmentDetails> {
+/** `refresh` re-runs the health probes instead of reusing a recent result. */
+export async function discoverLocalEnvironment(refresh = false): Promise<LocalEnvironmentDetails> {
   if (!isTauriRuntime()) {
     return createUnsupportedEnvironment();
   }
 
-  return invoke<LocalEnvironmentDetails>("discover_local_environment");
+  return refresh
+    ? invoke<LocalEnvironmentDetails>("discover_local_environment", { refresh })
+    : invoke<LocalEnvironmentDetails>("discover_local_environment");
 }
 
 export async function inspectLocalSetup(moduleId?: string): Promise<LocalSetupReport> {

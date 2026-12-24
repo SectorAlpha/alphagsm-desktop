@@ -98,7 +98,10 @@ pub fn install_local_alphagsm_with_progress(
     progress: &mut dyn FnMut(&str),
 ) -> Result<InstallLocalAlphaGsmResult, String> {
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
-    install_with_progress(&context, Some(resources), progress)
+    let result = install_with_progress(&context, Some(resources), progress);
+    // A failed attempt may have changed files too.
+    super::health::PROBES.invalidate();
+    result
 }
 
 #[cfg(test)]

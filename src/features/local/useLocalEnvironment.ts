@@ -11,7 +11,8 @@ export type LocalEnvironmentState = {
   status: LocalEnvironmentStatus;
   environment: LocalEnvironmentDetails | null;
   error: string | null;
-  refresh: () => Promise<void>;
+  /** Pass `true` when the user asks, so the health probes run again. */
+  refresh: (probeAgain?: boolean) => Promise<void>;
 };
 
 export function useLocalEnvironment(): LocalEnvironmentState {
@@ -19,14 +20,14 @@ export function useLocalEnvironment(): LocalEnvironmentState {
   const [environment, setEnvironment] = useState<LocalEnvironmentDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadEnvironment() {
+  async function loadEnvironment(probeAgain = false) {
     startTransition(() => {
       setStatus("loading");
       setError(null);
     });
 
     try {
-      const nextEnvironment = await discoverLocalEnvironment();
+      const nextEnvironment = await discoverLocalEnvironment(probeAgain);
       startTransition(() => {
         setEnvironment(nextEnvironment);
         setStatus("ready");

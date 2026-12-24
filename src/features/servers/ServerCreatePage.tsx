@@ -454,7 +454,7 @@ function ServerCreateJourney({
                 className="action-button action-button-secondary"
                 type="button"
                 disabled={!native || busy}
-                onClick={() => void local?.refresh()}
+                onClick={() => void local?.refresh(true)}
               >
                 Refresh environment
               </button>

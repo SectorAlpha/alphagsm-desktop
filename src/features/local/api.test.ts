@@ -106,6 +106,9 @@ describe("local api", () => {
 
     await expect(discoverLocalEnvironment()).resolves.toEqual(discovery);
     expect(invokeMock).toHaveBeenCalledWith("discover_local_environment");
+
+    await discoverLocalEnvironment(true);
+    expect(invokeMock).toHaveBeenLastCalledWith("discover_local_environment", { refresh: true });
   });
 
   it("inspects the selected game's prerequisites through the desktop bridge", async () => {

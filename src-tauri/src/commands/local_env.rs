@@ -4,9 +4,12 @@ use crate::alphagsm::install::{install_local_alphagsm, InstallLocalAlphaGsmResul
 use crate::alphagsm::setup_checks::LocalSetupReport;
 
 #[tauri::command]
-pub async fn discover_local_environment() -> Result<LocalEnvironmentDiscovery, String> {
+pub async fn discover_local_environment(refresh: Option<bool>) -> Result<LocalEnvironmentDiscovery, String> {
     // The health checks start programs and can take seconds.
-    super::blocking(|| report_local_environment().map_err(|error| error.to_string())).await
+    super::blocking(move || {
+        report_local_environment(refresh.unwrap_or(false)).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

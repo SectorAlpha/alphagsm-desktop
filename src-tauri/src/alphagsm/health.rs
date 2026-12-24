@@ -1,18 +1,95 @@
 //! Bounded checks that what discovery found can actually run. They start programs,
 //! so they belong to the environment report the user sees, not to inventory lookups.
 use super::discovery::DiscoveryContext;
+use std::collections::HashMap;
 use std::io::{self, Read};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(crate) const DOCKER_TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_TAIL: usize = 16 * 1024;
 const REASON_LIMIT: usize = 300;
+/// Pages discover the environment on every visit, so probe results are reused.
+const PROBE_TTL: Duration = Duration::from_secs(5 * 60);
+
+pub(crate) static PROBES: LazyLock<ProbeCache> = LazyLock::new(ProbeCache::default);
+
+/// The resolved command and the configured backend.
+type ProbeKey = (Option<PathBuf>, String);
+
+struct Probe {
+    generation: u64,
+    started: Instant,
+    finished: Instant,
+    issues: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct ProbeCache {
+    probes: Mutex<HashMap<ProbeKey, Probe>>,
+    /// Separate from the lock so invalidating never waits for a running probe.
+    generation: AtomicU64,
+}
+
+impl ProbeCache {
+    /// Forget earlier results, including that of a probe still running.
+    pub(crate) fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Why the command line or the configured runtime can't be used. Callers that
+    /// arrive while a probe runs wait for it and share its result. `refresh` only
+    /// accepts a probe that started after this call. Blocks; keep off the UI thread.
+    pub(crate) fn issues(
+        &self,
+        context: &DiscoveryContext,
+        backend: &str,
+        refresh: bool,
+    ) -> Vec<String> {
+        let requested = Instant::now();
+        let key = (
+            super::console::resolve_alphagsm_executable(context),
+            backend.to_string(),
+        );
+        let mut probes = self.probes.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = self.generation.load(Ordering::SeqCst);
+        if let Some(probe) = probes.get(&key) {
+            let recent = if refresh {
+                probe.started >= requested
+            } else {
+                probe.finished.elapsed() < PROBE_TTL
+            };
+            if recent && probe.generation == generation {
+                return probe.issues.clone();
+            }
+        }
+        let started = Instant::now();
+        let mut issues: Vec<String> = cli_issue(context, super::desktop_cli::COLD_START_TIMEOUT)
+            .into_iter()
+            .collect();
+        if backend == "docker" {
+            issues.extend(docker_issue(context, DOCKER_TIMEOUT));
+        }
+        let probe = Probe {
+            generation,
+            started,
+            finished: Instant::now(),
+            issues: issues.clone(),
+        };
+        probes.insert(key, probe);
+        issues
+    }
+}
 
 enum ProbeError {
     Start(io::Error),
     TimedOut,
+    /// The process was started but its state could not be read.
+    Unchecked(io::Error),
     Failed {
         code: Option<i32>,
         stdout: String,
@@ -33,6 +110,11 @@ pub(crate) fn cli_issue(context: &DiscoveryContext, timeout: Duration) -> Option
             return Some(format!(
                 "AlphaGSM was found but can't run: it didn't respond within {} seconds. Refresh discovery to try again.",
                 timeout.as_secs()
+            ))
+        }
+        Err(ProbeError::Unchecked(error)) => {
+            return Some(format!(
+                "AlphaGSM was found but can't run: it could not be checked: {error}. Refresh discovery to try again."
             ))
         }
         Err(ProbeError::Start(error)) => format!("it could not be started ({error})"),
@@ -65,6 +147,7 @@ pub(crate) fn docker_issue(context: &DiscoveryContext, timeout: Duration) -> Opt
                 Ok((_, stderr)) => first_line(&stderr),
                 Err(ProbeError::Failed { stderr, .. }) => first_line(&stderr),
                 Err(ProbeError::Start(error)) => Some(error.to_string()),
+                Err(ProbeError::Unchecked(error)) => Some(format!("could not be checked: {error}")),
                 Err(ProbeError::TimedOut) => Some(format!("no answer within {} seconds", timeout.as_secs())),
             };
             let detail = detail
@@ -132,12 +215,11 @@ fn run(command: &mut Command, timeout: Duration) -> Result<(String, String), Pro
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(ProbeError::Start)?;
+        .stderr(Stdio::piped());
+    let mut child = spawn(command).map_err(ProbeError::Start)?;
     let stdout = child.stdout.take().map(read_tail);
     let stderr = child.stderr.take().map(read_tail);
     let deadline = Instant::now() + timeout;
@@ -145,9 +227,13 @@ fn run(command: &mut Command, timeout: Duration) -> Result<(String, String), Pro
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
+            Ok(None) => {
                 terminate(&mut child);
                 return Err(ProbeError::TimedOut);
+            }
+            Err(error) => {
+                terminate(&mut child);
+                return Err(ProbeError::Unchecked(error));
             }
         }
     };
@@ -167,6 +253,20 @@ fn run(command: &mut Command, timeout: Duration) -> Result<(String, String), Pro
             stderr,
         })
     }
+}
+
+/// Retries while the executable is briefly open for writing (ETXTBSY), as
+/// happens when it has just been replaced.
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    for _ in 0..20 {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
+    command.spawn()
 }
 
 fn read_tail(mut pipe: impl Read + Send + 'static) -> Receiver<String> {

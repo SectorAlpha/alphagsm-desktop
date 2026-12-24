@@ -191,7 +191,7 @@ export function OverviewPage() {
           </p>
         </div>
 
-        <button className="action-button action-button-secondary" disabled={!localOperationsAvailable || status === "loading"} onClick={() => void refresh()} type="button">
+        <button className="action-button action-button-secondary" disabled={!localOperationsAvailable || status === "loading"} onClick={() => void refresh(true)} type="button">
           Refresh discovery
         </button>
       </div>
