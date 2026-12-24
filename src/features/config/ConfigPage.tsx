@@ -10,6 +10,7 @@ import {
 import { useLocalEnvironment } from "../local/useLocalEnvironment";
 import configSignalSchematic from "../../assets/page-art/config-signal-schematic.svg";
 import configSignalSchematicLight from "../../assets/page-art/config-signal-schematic-light.svg";
+import { errorMessage } from "../../platform/errors";
 
 const CONFIG_SCOPES: LocalConfigScope[] = ["user", "system"];
 
@@ -94,9 +95,7 @@ export function ConfigPage() {
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : "Failed to read the local AlphaGSM config.";
+          errorMessage(loadError, "Failed to read the local AlphaGSM config.");
         startTransition(() => {
           setConfigFile(null);
           setEditorValue("");
@@ -146,9 +145,7 @@ export function ConfigPage() {
       });
     } catch (saveError) {
       const message =
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to write the local AlphaGSM config.";
+        errorMessage(saveError, "Failed to write the local AlphaGSM config.");
       startTransition(() => {
         setConfigStatus("idle");
         setConfigError(message);

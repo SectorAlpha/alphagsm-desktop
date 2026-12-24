@@ -9,6 +9,7 @@ import { useRemoteAccessState } from "../../platform/useRemoteAccessState";
 import { SshMachinesSection } from "./SshMachinesSection";
 import nodesClusterMap from "../../assets/page-art/nodes-cluster-map.svg";
 import nodesClusterMapLight from "../../assets/page-art/nodes-cluster-map-light.svg";
+import { errorMessage } from "../../platform/errors";
 
 function nodeStatusLabel(status: RemoteNode["status"]): string {
   switch (status) {
@@ -118,7 +119,7 @@ export function NodesPage() {
       })
       .catch((err: unknown) => {
         startTransition(() => {
-          setLoadError(err instanceof Error ? err.message : "Failed to load nodes.");
+          setLoadError(errorMessage(err, "Failed to load nodes."));
           setLoadState("error");
         });
       });

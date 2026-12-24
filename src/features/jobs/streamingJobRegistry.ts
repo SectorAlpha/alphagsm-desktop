@@ -8,6 +8,7 @@ import {
   loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
 } from "./jobStore";
 import { isHelpStart, summarizeJobFailure, type JobFailureSummary } from "./jobFailure";
+import { errorMessage } from "../../platform/errors";
 
 type Dispose = () => void;
 const MAX_STDERR_DIAGNOSTIC_LENGTH = 4096;
@@ -85,7 +86,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
       dependencies.savePending?.(snapshot.activeJobs);
       checkpointError = null;
     } catch (error) {
-      checkpointError = error instanceof Error ? error.message : "Setup progress could not be saved.";
+      checkpointError = errorMessage(error, "Setup progress could not be saved.");
     }
     for (const subscriber of subscribers) subscriber();
   }
@@ -151,8 +152,8 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
       }
       await invoke(id);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      settle(collector, 1, message || "Unable to start job.");
+      const message = errorMessage(error, "Unable to start job.");
+      settle(collector, 1, message);
     }
     return id;
   }

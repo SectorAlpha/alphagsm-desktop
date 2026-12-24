@@ -3,6 +3,7 @@ import {
   discoverLocalEnvironment,
   type LocalEnvironmentDetails,
 } from "./api";
+import { errorMessage } from "../../platform/errors";
 
 export type LocalEnvironmentStatus = "loading" | "ready" | "error";
 
@@ -32,9 +33,7 @@ export function useLocalEnvironment(): LocalEnvironmentState {
       });
     } catch (loadError) {
       const message =
-        loadError instanceof Error
-          ? loadError.message
-          : "Failed to discover the local AlphaGSM environment.";
+        errorMessage(loadError, "Failed to discover the local AlphaGSM environment.");
       startTransition(() => {
         setError(message);
         setStatus("error");
@@ -63,9 +62,7 @@ export function useLocalEnvironment(): LocalEnvironmentState {
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : "Failed to discover the local AlphaGSM environment.";
+          errorMessage(loadError, "Failed to discover the local AlphaGSM environment.");
         startTransition(() => {
           setError(message);
           setStatus("error");

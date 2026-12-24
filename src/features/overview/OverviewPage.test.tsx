@@ -295,7 +295,7 @@ describe("OverviewPage", () => {
   it("says Sector Alpha when overview sign-in fails with a non-Error", async () => {
     remoteAccessState.remoteAuthAvailable = true;
     remoteAccessState.session = null;
-    loginMock.mockRejectedValue("offline");
+    loginMock.mockRejectedValue({});
     render(
       <MemoryRouter>
         <OverviewPage />

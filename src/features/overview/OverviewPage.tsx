@@ -15,6 +15,7 @@ import { useServerFleetScope } from "../../platform/serverFleetScope";
 import { useRemoteAccessState } from "../../platform/useRemoteAccessState";
 import { isTauriRuntime } from "../../platform/runtime";
 import overviewCommandMesh from "../../assets/page-art/overview-command-mesh.svg";
+import { errorMessage } from "../../platform/errors";
 
 function formatRuntimeLabel(runtimeBackend: string) {
   switch (runtimeBackend) {
@@ -104,9 +105,7 @@ export function OverviewPage() {
         startTransition(() => {
           setRemoteStatus("error");
           setRemoteError(
-            remoteFailure instanceof Error
-              ? remoteFailure.message
-              : "Remote fleet discovery failed.",
+            errorMessage(remoteFailure, "Remote fleet discovery failed."),
           );
         });
       });
@@ -144,9 +143,7 @@ export function OverviewPage() {
       startTransition(() => {
         setAuthStatus("idle");
         setAuthError(
-          authFailure instanceof Error
-            ? authFailure.message
-            : "Sector Alpha sign-in failed.",
+          errorMessage(authFailure, "Sector Alpha sign-in failed."),
         );
       });
     }
@@ -164,7 +161,7 @@ export function OverviewPage() {
     } catch (failure) {
       startTransition(() => {
         setAuthStatus("idle");
-        setAuthError(failure instanceof Error ? failure.message : "Sector Alpha sign-out failed.");
+        setAuthError(errorMessage(failure, "Sector Alpha sign-out failed."));
       });
       return;
     }

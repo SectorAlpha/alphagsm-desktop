@@ -74,6 +74,7 @@ import {
   resolveServerVisualSummary,
   type ServerBannerOverrides,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 const SERVER_ACTIONS: Array<{
   command: MirroredServerCommandName;
@@ -931,11 +932,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setSettingsDrafts({});
           setSettingsStatus("error");
           setSettingsError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote server settings."
-                : "Failed to load schema-backed AlphaGSM settings.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote server settings." : "Failed to load schema-backed AlphaGSM settings."),
           );
         });
       }
@@ -994,7 +991,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setActivityRecords([]);
           setActivityStatus("error");
           setActivityError(
-            loadError instanceof Error ? loadError.message : "Failed to load activity history.",
+            errorMessage(loadError, "Failed to load activity history."),
           );
         });
       }
@@ -1053,7 +1050,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setScheduleRecords([]);
           setSchedulesStatus("error");
           setSchedulesError(
-            loadError instanceof Error ? loadError.message : "Failed to load schedules.",
+            errorMessage(loadError, "Failed to load schedules."),
           );
         });
       }
@@ -1129,11 +1126,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setModState(null);
           setModStateStatus("error");
           setModStateError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote mod state."
-                : "Failed to load AlphaGSM mod state.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote mod state." : "Failed to load AlphaGSM mod state."),
           );
         });
       }
@@ -1205,11 +1198,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setModuleCommandDrafts({});
           setModuleCommandsStatus("error");
           setModuleCommandError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote module commands."
-                : "Failed to load module-specific AlphaGSM commands.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote module commands." : "Failed to load module-specific AlphaGSM commands."),
           );
         });
       }
@@ -1318,11 +1307,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : localServer
-              ? "Failed to load local server details."
-              : "Failed to load remote server details.";
+          errorMessage(loadError, localServer ? "Failed to load local server details." : "Failed to load remote server details.");
         startTransition(() => {
           setLiveRemoteServer(null);
           setServerDetails(null);
@@ -1391,9 +1376,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setServerFiles(null);
           setServerFilesStatus("error");
           setServerFilesError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Failed to load server files.",
+            errorMessage(loadError, "Failed to load server files."),
           );
         });
       }
@@ -1463,9 +1446,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setSelectedRemoteFileDraft("");
           setSelectedRemoteFileStatus("error");
           setSelectedRemoteFileError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Failed to load remote file content.",
+            errorMessage(loadError, "Failed to load remote file content."),
           );
         });
       }
@@ -1517,9 +1498,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       });
     } catch (launchError) {
       const message =
-        launchError instanceof Error
-          ? launchError.message
-          : "Failed to connect to the server console.";
+        errorMessage(launchError, "Failed to connect to the server console.");
       startTransition(() => {
         setConsoleStatus("idle");
         setConsoleConnected(false);
@@ -1569,9 +1548,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setConsoleInputStatus("idle");
         setConsoleError(
-          sendError instanceof Error
-            ? sendError.message
-            : "Failed to send console input through AlphaGSM.",
+          errorMessage(sendError, "Failed to send console input through AlphaGSM."),
         );
       });
     }
@@ -1667,9 +1644,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       });
     } catch (runError) {
       const message =
-        runError instanceof Error
-          ? runError.message
-          : `Failed to run AlphaGSM ${command}.`;
+        errorMessage(runError, `Failed to run AlphaGSM ${command}.`);
       startTransition(() => {
         setCommandStatus("idle");
         setCommandError(message);
@@ -1726,9 +1701,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setSavingSettingKey(null);
         setSettingsError(
-          saveError instanceof Error
-            ? saveError.message
-            : `Failed to save ${setting.canonicalKey}.`,
+          errorMessage(saveError, `Failed to save ${setting.canonicalKey}.`),
         );
       });
     }
@@ -1775,9 +1748,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRunningModuleCommand(null);
         setModuleCommandError(
-          runError instanceof Error
-            ? runError.message
-            : `Failed to run module command ${commandName}.`,
+          errorMessage(runError, `Failed to run module command ${commandName}.`),
         );
       });
       return false;
@@ -1815,9 +1786,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          createError instanceof Error
-            ? createError.message
-            : "Failed to create remote directory.",
+          errorMessage(createError, "Failed to create remote directory."),
         );
       });
     }
@@ -1856,9 +1825,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          createError instanceof Error
-            ? createError.message
-            : "Failed to create remote file.",
+          errorMessage(createError, "Failed to create remote file."),
         );
       });
     }
@@ -1896,7 +1863,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          saveError instanceof Error ? saveError.message : "Failed to save remote file.",
+          errorMessage(saveError, "Failed to save remote file."),
         );
       });
     }
@@ -1932,9 +1899,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          uploadError instanceof Error
-            ? uploadError.message
-            : "Failed to upload remote file.",
+          errorMessage(uploadError, "Failed to upload remote file."),
         );
       });
     }
@@ -1971,9 +1936,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          deleteError instanceof Error
-            ? deleteError.message
-            : "Failed to delete remote path.",
+          errorMessage(deleteError, "Failed to delete remote path."),
         );
       });
     }
@@ -2040,7 +2003,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          moveError instanceof Error ? moveError.message : "Failed to move server path.",
+          errorMessage(moveError, "Failed to move server path."),
         );
       });
     }
@@ -2079,7 +2042,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          archiveError instanceof Error ? archiveError.message : "Failed to archive server path.",
+          errorMessage(archiveError, "Failed to archive server path."),
         );
       });
     }
@@ -2121,7 +2084,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          extractError instanceof Error ? extractError.message : "Failed to extract archive.",
+          errorMessage(extractError, "Failed to extract archive."),
         );
       });
     }
@@ -2156,9 +2119,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          downloadError instanceof Error
-            ? downloadError.message
-            : "Failed to download file.",
+          errorMessage(downloadError, "Failed to download file."),
         );
       });
     }
@@ -2205,7 +2166,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to create schedule.",
+          errorMessage(scheduleError, "Failed to create schedule."),
         );
       });
     }
@@ -2235,7 +2196,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to update schedule.",
+          errorMessage(scheduleError, "Failed to update schedule."),
         );
       });
     }
@@ -2265,7 +2226,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to delete schedule.",
+          errorMessage(scheduleError, "Failed to delete schedule."),
         );
       });
     }
@@ -2348,9 +2309,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setMutatingDesiredMod(null);
         setModuleCommandError(
-          removeError instanceof Error
-            ? removeError.message
-            : `Failed to remove ${entry.requestedId}.`,
+          errorMessage(removeError, `Failed to remove ${entry.requestedId}.`),
         );
       });
     }
@@ -2411,9 +2370,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setMutatingDesiredMod(null);
         setModuleCommandError(
-          removeError instanceof Error
-            ? removeError.message
-            : `Failed to update ${originalEntry.requestedId}.`,
+          errorMessage(removeError, `Failed to update ${originalEntry.requestedId}.`),
         );
       });
       return;

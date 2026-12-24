@@ -55,6 +55,21 @@ describe("ConfigPage", () => {
     writeLocalConfigMock.mockReset();
   });
 
+  it("shows the reason the desktop bridge gives when the config cannot be read", async () => {
+    // Tauri rejects with the plain string from `Err(String)`, not an Error.
+    readLocalConfigMock.mockRejectedValue("Permission denied (os error 13)");
+
+    render(
+      <MemoryRouter>
+        <ConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Permission denied \(os error 13\)/)).toBeInTheDocument();
+    });
+  });
+
   it("loads and saves the selected config scope", async () => {
     readLocalConfigMock.mockResolvedValue({
       scope: "user",

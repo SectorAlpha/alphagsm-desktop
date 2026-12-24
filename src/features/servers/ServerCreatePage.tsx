@@ -33,6 +33,7 @@ import {
   serverBannerStyleOptions,
   type ServerBannerStyle,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 export function ServerCreatePage() {
   return <CatalogDestination page={ServerCreateForm} />;
@@ -290,7 +291,7 @@ function ServerCreateJourney({
           return;
         }
       } catch (error) {
-        setSubmissionError(error instanceof Error ? error.message : "Could not check this computer.");
+        setSubmissionError(errorMessage(error, "Could not check this computer."));
         submittingRef.current = false;
         return;
       } finally { setChecking(false); }

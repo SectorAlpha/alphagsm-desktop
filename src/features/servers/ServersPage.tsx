@@ -24,6 +24,7 @@ import {
   subscribeServerBannerOverrides,
   type ServerBannerOverrides,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 const heroPhoto = { sourceUrl: "https://unsplash.com/photos/aerial-shot-of-forest-2Hzmz15wGik", photographerName: "pine watt" };
 
@@ -236,9 +237,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         startTransition(() => {
           setRemoteLoadState("error");
           setRemoteLoadError(
-            remoteFailure instanceof Error
-              ? remoteFailure.message
-              : "Failed to load remote servers.",
+            errorMessage(remoteFailure, "Failed to load remote servers."),
           );
         });
       });

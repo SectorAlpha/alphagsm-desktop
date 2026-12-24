@@ -9,6 +9,7 @@ import { useLocalEnvironment } from "../local/useLocalEnvironment";
 import { isTauriRuntime } from "../../platform/runtime";
 import modsCircuit from "../../assets/page-art/mods-circuit-mesh.svg";
 import modsCircuitLight from "../../assets/page-art/mods-circuit-mesh-light.svg";
+import { errorMessage } from "../../platform/errors";
 
 type ModActionState = "idle" | "running" | "done" | "error";
 
@@ -64,7 +65,7 @@ export function ModsPage() {
       })
       .catch((error: unknown) => {
         setLoadError(
-          error instanceof Error ? error.message : "Could not load mod state.",
+          errorMessage(error, "Could not load mod state."),
         );
       });
   }, [effectiveServerId, screenshotScenario]);
@@ -79,7 +80,7 @@ export function ModsPage() {
       setActionState(result.success ? "done" : "error");
     } catch (error) {
       setActionOutput([
-        error instanceof Error ? error.message : "Mod command failed.",
+        errorMessage(error, "Mod command failed."),
       ]);
       setActionState("error");
     }
