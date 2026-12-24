@@ -4,6 +4,7 @@ use super::console_session::{
     CONSOLE_OUTPUT_EVENT,
 };
 use super::runner::{RunnerFinishEvent, RunnerLineEvent};
+use super::ssh_failure::{classify_ssh_failure, SshFailure};
 use super::ssh_target::{
     ssh_bounded_exec_args, ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget,
 };
@@ -47,7 +48,7 @@ pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerComm
         .output()
         .map_err(map_spawn_error)?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(error) = untrusted_host_key_error(output.status, &stderr, &request.target.host) {
+    if let Some(error) = ssh_failure_message(output.status, &stderr, request.target) {
         return Err(error);
     }
 
@@ -134,7 +135,7 @@ fn quote_arg(arg: &str) -> String {
 
 fn map_spawn_error(error: std::io::Error) -> String {
     if error.kind() == ErrorKind::NotFound {
-        "OpenSSH client was not found. Install the ssh client and try the node again.".to_string()
+        SshFailure::ClientMissing.user_message()
     } else {
         error.to_string()
     }
@@ -180,12 +181,9 @@ pub fn list_remote_server_ids(
     }
     let output = super::ssh_inventory::capture(Command::new(program).args(&args), Duration::from_secs(6))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(error) = untrusted_host_key_error(output.status, &stderr, &target.host) {
-        return Err(error);
-    }
     // A failed ls can print names on stdout. Do not treat those as server ids.
     if !output.status.success() {
-        return Err(remote_list_failure(output.status));
+        return Err(remote_list_failure(output.status, &stderr, target));
     }
     Ok(parse_server_list(&String::from_utf8_lossy(&output.stdout)))
 }
@@ -311,23 +309,23 @@ where
     emit(JOB_LINE_EVENT, payload);
 }
 
-fn untrusted_host_key_error(
+fn ssh_failure_message(
     status: std::process::ExitStatus,
     stderr: &str,
-    host: &str,
+    target: &SshTarget,
 ) -> Option<String> {
-    if status.code() == Some(255) && stderr.contains("Host key verification failed") {
-        Some(format!("Host key for {host} is not trusted yet."))
-    } else {
-        None
-    }
+    classify_ssh_failure(status.code(), stderr, target, false).map(|failure| failure.user_message())
 }
 
-fn remote_list_failure(status: std::process::ExitStatus) -> String {
-    match status.code() {
+fn remote_list_failure(
+    status: std::process::ExitStatus,
+    stderr: &str,
+    target: &SshTarget,
+) -> String {
+    ssh_failure_message(status, stderr, target).unwrap_or_else(|| match status.code() {
         Some(code) => format!("Remote server list failed with status {code}."),
         None => "Remote server list failed.".to_string(),
-    }
+    })
 }
 
 fn server_id_pattern() -> &'static Regex {
@@ -839,7 +837,7 @@ fn start_forward_with_elapsed(
                 };
                 let stderr = read_exited_forward_stderr(&mut child);
                 if let Some(status) = status {
-                    if let Some(error) = untrusted_host_key_error(status, &stderr, &target.host) {
+                    if let Some(error) = ssh_failure_message(status, &stderr, target) {
                         return Err(error);
                     }
                 }
@@ -1727,7 +1725,10 @@ mod tests {
             lines: None,
         })
         .unwrap_err();
-        assert_eq!(host_error, "Host key for node.example is not trusted yet.");
+        assert_eq!(
+            host_error,
+            "node.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!host_error.contains("Host key verification failed"));
         assert!(!host_error.contains('\n'));
         let _ = fs::remove_dir_all(&root);
@@ -1758,7 +1759,7 @@ mod tests {
         assert_eq!(result.command, "info");
         assert_eq!(result.stdout, "partial\n");
         assert_eq!(result.stderr, "Connection refused\n");
-        assert!(!result.stderr.contains("not trusted yet"));
+        assert!(!result.stderr.contains("isn't trusted yet"));
 
         let phrase_on_stdout = write_fake_ssh(
             &root,
@@ -1962,7 +1963,10 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n' 'cs2.json'\nprintf '%s\\n' 'Host key verification failed.' >&2\nexit 255\n",
         );
         let host_error = list_remote_server_ids(&untrusted, &target, &known_hosts).unwrap_err();
-        assert_eq!(host_error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            host_error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!host_error.contains("cs2"));
         assert!(!host_error.contains('\n'));
 
@@ -2702,7 +2706,10 @@ mod tests {
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2722,7 +2729,10 @@ mod tests {
             started.elapsed() < std::time::Duration::from_secs(2),
             "stderr read blocked the forward"
         );
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         let jump_pid: i32 = fs::read_to_string(root.join("jump.pid"))
             .unwrap()
             .trim()
@@ -2935,7 +2945,10 @@ exit 255
             started.elapsed() >= std::time::Duration::from_millis(400),
             "host-key failure was classified before the handshake"
         );
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!error.contains('\n'));
         assert_eq!(fs::read_to_string(root.join("count")).unwrap().trim(), "1");
         let _ = fs::remove_dir_all(&root);
