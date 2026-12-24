@@ -77,13 +77,18 @@ describe("ConfigPage", () => {
       exists: true,
       contents: "[runtime]\nbackend=docker\n",
       readError: null,
+      modifiedMs: 1700000000000,
     });
     writeLocalConfigMock.mockResolvedValue({
-      scope: "user",
-      path: "/home/user/.alphagsm/alphagsm.conf",
-      exists: true,
-      contents: "[runtime]\nbackend=subprocess\n",
-      readError: null,
+      file: {
+        scope: "user",
+        path: "/home/user/.alphagsm/alphagsm.conf",
+        exists: true,
+        contents: "[runtime]\nbackend=subprocess\n",
+        readError: null,
+        modifiedMs: 1700000000500,
+      },
+      warnings: [],
     });
 
     render(
@@ -109,11 +114,146 @@ describe("ConfigPage", () => {
       expect(writeLocalConfigMock).toHaveBeenCalledWith(
         "user",
         "[runtime]\nbackend=subprocess\n",
+        1700000000000,
       );
     });
 
     await waitFor(() => {
       expect(screen.getByText("User config saved.")).toBeInTheDocument();
+    });
+  });
+
+  it("save is disabled when the config failed to load", async () => {
+    readLocalConfigMock.mockRejectedValue("stream did not contain valid UTF-8");
+
+    render(
+      <MemoryRouter>
+        <ConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/stream did not contain valid UTF-8/)).toBeInTheDocument();
+    });
+
+    const saveButton = screen.getByRole("button", { name: "Save config" });
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(saveButton);
+    expect(writeLocalConfigMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("User config saved.")).not.toBeInTheDocument();
+  });
+
+  it("save is disabled when the config file reports a read error", async () => {
+    readLocalConfigMock.mockResolvedValue({
+      scope: "user",
+      path: "/home/user/.alphagsm/alphagsm.conf",
+      exists: true,
+      contents: "",
+      readError: "Permission denied (os error 13)",
+      modifiedMs: null,
+    });
+
+    render(
+      <MemoryRouter>
+        <ConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Permission denied \(os error 13\)/)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Save config" })).toBeDisabled();
+  });
+
+  it("save shows validation warnings", async () => {
+    readLocalConfigMock.mockResolvedValue({
+      scope: "user",
+      path: "/home/user/.alphagsm/alphagsm.conf",
+      exists: true,
+      contents: "[runtime]\nbackend = docker\n",
+      readError: null,
+      modifiedMs: 1700000000000,
+    });
+    writeLocalConfigMock.mockResolvedValue({
+      file: {
+        scope: "user",
+        path: "/home/user/.alphagsm/alphagsm.conf",
+        exists: true,
+        contents: "[runtime]\nbackend = dokcer\n",
+        readError: null,
+        modifiedMs: 1700000000900,
+      },
+      warnings: [
+        "[runtime] backend is 'dokcer', but AlphaGSM expects one of: process, docker.",
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <ConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("AlphaGSM config contents")).toHaveValue(
+        "[runtime]\nbackend = docker\n",
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText("AlphaGSM config contents"), {
+      target: { value: "[runtime]\nbackend = dokcer\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save config" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("User config saved.")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/backend is 'dokcer'/)).toBeInTheDocument();
+    });
+    expect(writeLocalConfigMock).toHaveBeenCalledWith(
+      "user",
+      "[runtime]\nbackend = dokcer\n",
+      1700000000000,
+    );
+  });
+
+  it("shows the conflict and lets the user reload when the file changed on disk", async () => {
+    readLocalConfigMock.mockResolvedValue({
+      scope: "user",
+      path: "/home/user/.alphagsm/alphagsm.conf",
+      exists: true,
+      contents: "[runtime]\nbackend = docker\n",
+      readError: null,
+      modifiedMs: 1700000000000,
+    });
+    writeLocalConfigMock.mockRejectedValue(
+      "Config changed on disk since it was opened. Reload before saving.",
+    );
+
+    render(
+      <MemoryRouter>
+        <ConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(readLocalConfigMock).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save config" })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save config" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Config changed on disk since it was opened. Reload before saving."),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+    await waitFor(() => {
+      expect(readLocalConfigMock).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -11,6 +11,14 @@ export type LocalConfigFile = {
   exists: boolean;
   contents: string;
   readError: string | null;
+  /** File modified time in milliseconds since the Unix epoch, when the bridge could read it. */
+  modifiedMs?: number | null;
+};
+
+export type WriteConfigResult = {
+  file: LocalConfigFile;
+  /** Problems found in the saved contents. The file is still written. */
+  warnings: string[];
 };
 
 export type LocalServerEntry = {
@@ -363,9 +371,14 @@ export async function readLocalConfig(
 export async function writeLocalConfig(
   scope: LocalConfigScope,
   contents: string,
-): Promise<LocalConfigFile> {
+  expectedModifiedMs: number | null = null,
+): Promise<WriteConfigResult> {
   assertDesktopRuntime();
-  return invoke<LocalConfigFile>("write_local_config", { scope, contents });
+  return invoke<WriteConfigResult>("write_local_config", {
+    scope,
+    contents,
+    expectedModifiedMs,
+  });
 }
 
 export async function readLocalServerDetails(

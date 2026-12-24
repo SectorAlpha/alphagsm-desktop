@@ -386,7 +386,7 @@ mod tests {
                 server::remove_local_server_desired_mod_command("server".into(), "source".into(), 0)
                     .map(|_| ())
             }),
-            Box::new(|| config::write_local_config("user".into(), "config".into()).map(|_| ())),
+            Box::new(|| config::write_local_config("user".into(), "config".into(), None).map(|_| ())),
             Box::new(|| auth::write_remote_auth_session(None)),
             Box::new(|| {
                 auth::login_sector_alpha("name".into(), "password".into(), None).map(|_| ())

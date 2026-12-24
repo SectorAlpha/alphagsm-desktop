@@ -172,28 +172,28 @@ describe("local api", () => {
 
   it("writes a local config file through Tauri", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
-    invokeMock.mockResolvedValue({
-      scope: "system",
-      path: "/workspace/AlphaGSM/alphagsm.conf",
-      exists: true,
-      contents: "[runtime]\nbackend=docker\n",
-      readError: null,
-    });
+    const result = {
+      file: {
+        scope: "system",
+        path: "/workspace/AlphaGSM/alphagsm.conf",
+        exists: true,
+        contents: "[runtime]\nbackend=docker\n",
+        readError: null,
+        modifiedMs: 1700000000000,
+      },
+      warnings: [],
+    };
+    invokeMock.mockResolvedValue(result);
 
     const { writeLocalConfig } = await import("./api");
 
     await expect(
-      writeLocalConfig("system", "[runtime]\nbackend=docker\n"),
-    ).resolves.toEqual({
-      scope: "system",
-      path: "/workspace/AlphaGSM/alphagsm.conf",
-      exists: true,
-      contents: "[runtime]\nbackend=docker\n",
-      readError: null,
-    });
+      writeLocalConfig("system", "[runtime]\nbackend=docker\n", 1699999999000),
+    ).resolves.toEqual(result);
     expect(invokeMock).toHaveBeenCalledWith("write_local_config", {
       scope: "system",
       contents: "[runtime]\nbackend=docker\n",
+      expectedModifiedMs: 1699999999000,
     });
   });
 
