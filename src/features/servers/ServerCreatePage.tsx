@@ -126,7 +126,7 @@ function ServerCreateJourney({
   const submittedInventory = submittedTarget
     ? fleet.inventoryByNode[submittedTarget.nodeId]
     : null;
-  const partialServer = Boolean(submission && state.job?.status === "failed" && ["create", "setup"].includes(state.job.command) && (
+  const partialServer = Boolean(submission && (state.job?.status === "failed" || state.job?.status === "cancelled") && ["create", "setup"].includes(state.job.command) && (
     submission.target.transport === "local"
       ? local?.environment?.servers.some((entry) => entry.id === submission.serverId)
       : submittedInventory && !submittedInventory.loading && !submittedInventory.error && submittedInventory.servers.some((entry) => entry.serverId === submission.serverId)
@@ -203,7 +203,8 @@ function ServerCreateJourney({
       return;
     finishedJobRef.current = job.id;
     submittingRef.current = false;
-    if (job.status === "completed") {
+    // Cancelled is the user's choice, not a failure: the progress panel says so neutrally.
+    if (job.status === "completed" || job.status === "cancelled") {
       setSubmissionError(null);
     } else
       setSubmissionError(

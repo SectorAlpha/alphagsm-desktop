@@ -82,7 +82,7 @@ vi.mock("../local/api", () => ({
   createLocalServerStreaming: async (jobId: string, serverId: string, moduleId: string, runSetup: boolean, eulaAccepted?: boolean, setupValues?: Record<string, unknown>, installDirectory?: string) => {
     const result = await (installDirectory !== undefined ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues, installDirectory) : setupValues && Object.keys(setupValues).length ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues) : eulaAccepted ? createLocalServerMock(serverId, moduleId, runSetup, true) : createLocalServerMock(serverId, moduleId, runSetup));
     for (const line of String(result.stdout).split("\n")) bridgeHandlers.get("job:line")?.({ payload: { jobId, line, stream: "stdout" } });
-    bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: result.exitCode } });
+    bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: result.exitCode, ...(result.cancelled ? { cancelled: true } : {}) } });
     return jobId;
   },
   listLocalGameModules: listLocalGameModulesMock,
@@ -143,6 +143,23 @@ describe("ServerCreatePage", () => {
     });
     expect(banner).toHaveTextContent("This server isn't set up yet.");
     expect(banner).toHaveTextContent("Run Download & set up first.");
+  });
+
+  it("cancelled setup is neutral and still offers Retry setup and Open server", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", namespace: null, aliases: [], supported: true, disabledReason: null }]);
+    createLocalServerMock.mockImplementation(async () => {
+      Object.assign(environmentState, { servers: [{ id: "friday-night", path: "/test/conf/friday-night.json" }] });
+      return { stdout: "Downloading server files", exitCode: null, cancelled: true };
+    });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    await screen.findByLabelText("Selected installation folder");
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    expect(await screen.findByRole("button", { name: "Retry setup" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open server" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("status").some((entry) => /Setup cancelled/.test(entry.textContent ?? ""))).toBe(true));
+    expect(screen.queryByText(/Setup failed/)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("alert").filter((entry) => entry.classList.contains("status-banner"))).toHaveLength(0);
   });
 
   it.each([true, false])("retries local failed new creates in the captured folder (override=%s)", async (override) => {

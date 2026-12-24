@@ -751,7 +751,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
   useEffect(() => {
     if (!actionJob || actionJobRunning || checkedActionJob.current === actionJob.id) return;
     checkedActionJob.current = actionJob.id;
-    if (actionJob.status === "completed" || actionJob.status === "failed") void checkServerConnection();
+    if (actionJob.status === "completed" || actionJob.status === "failed" || actionJob.status === "cancelled") void checkServerConnection();
   }, [actionJob, actionJobRunning, checkServerConnection]);
   const [sendInput, setSendInput] = useState("");
   const [settingsStatus, setSettingsStatus] = useState<"idle" | "loading" | "error">(

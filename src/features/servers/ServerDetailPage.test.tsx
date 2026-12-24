@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerDetailPage } from "./ServerDetailPage";
 import unknownStart from "../jobs/__fixtures__/alphagsm/unknown-start.txt?raw";
 import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
+import * as serverConnection from "./serverConnection";
 
 const jobBridge = vi.hoisted(() => ({
   tauri: false,
   run: vi.fn(),
-  finishHandlers: new Set<(event: { payload: { jobId: string; exitCode: number | null } }) => void>(),
+  finishHandlers: new Set<(event: { payload: { jobId: string; exitCode: number | null; cancelled?: boolean } }) => void>(),
   consoleHandlers: new Map<string, Set<(event: { payload: unknown }) => void>>(),
   calls: [] as string[],
 }));
@@ -430,6 +431,28 @@ describe("ServerDetailPage", () => {
       for (const handler of [...jobBridge.finishHandlers]) handler({ payload: { jobId: job!.id, exitCode: 0 } });
       await waitFor(() => expect(streamingJobRegistry.getSnapshot().history[0]).toMatchObject({ id: job!.id, status: "completed" }));
     } finally {
+      jobBridge.tauri = false;
+      streamingJobRegistry.clearHistory();
+    }
+  });
+
+  it("rechecks the server's state after a cancelled Stop", async () => {
+    jobBridge.tauri = true;
+    jobBridge.run.mockReset().mockImplementation(async (jobId: string) => jobId);
+    const inspect = vi.spyOn(serverConnection, "inspectLocalServerConnection").mockResolvedValue({
+      serverId: "tf2-main", runtimeStatus: "running", localAddress: null, externallyVerified: false, message: "Running",
+    });
+    try {
+      await renderLocalDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(jobBridge.run).toHaveBeenCalledWith(expect.any(String), "tf2-main", "stop"));
+      const job = streamingJobRegistry.getSnapshot().activeJobs.find((entry) => entry.serverId === "tf2-main");
+      const before = inspect.mock.calls.length;
+      for (const handler of [...jobBridge.finishHandlers]) handler({ payload: { jobId: job!.id, exitCode: null, cancelled: true } });
+      await waitFor(() => expect(streamingJobRegistry.getSnapshot().history[0]).toMatchObject({ id: job!.id, status: "cancelled" }));
+      await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(before));
+    } finally {
+      inspect.mockRestore();
       jobBridge.tauri = false;
       streamingJobRegistry.clearHistory();
     }
