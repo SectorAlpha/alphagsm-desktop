@@ -494,6 +494,38 @@ describe("ServerDetailPage", () => {
     }
   });
 
+  it("releases console listeners and closes the session when the page closes during connect", async () => {
+    jobBridge.tauri = true;
+    jobBridge.calls.length = 0;
+    let finishConnect: (value: unknown) => void = () => undefined;
+    connectLocalServerConsoleMock.mockImplementation(() => new Promise((resolve) => { finishConnect = resolve; }));
+    try {
+      await renderLocalDetail({
+        id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json", module: "tf2",
+        runtimeBackend: "subprocess", mounts: [], ports: [], backupFiles: [], backupProfiles: [],
+        backupSchedule: [], consoleSupported: true,
+      });
+      const connect = await screen.findByRole("button", { name: "Connect to Console" }, { timeout: 5000 });
+      await waitFor(() => expect(connect).toBeEnabled());
+      fireEvent.click(connect);
+      await waitFor(() => expect(connectLocalServerConsoleMock).toHaveBeenCalled());
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size).toBe(1);
+
+      cleanup();
+      finishConnect({
+        launched: true, terminal: "desktop-client-console",
+        commandPreview: "/workspace/AlphaGSM/alphagsm tf2-main connect", sessionId: "console-session-9",
+      });
+
+      await waitFor(() => expect(closeLocalServerConsoleSessionMock).toHaveBeenCalledWith("console-session-9"));
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size ?? 0).toBe(0);
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-exit")?.size ?? 0).toBe(0);
+      expect(markLocalServerConsoleReadyMock).not.toHaveBeenCalled();
+    } finally {
+      jobBridge.tauri = false;
+    }
+  });
+
   it("leads a failed mod command with its reason", async () => {
     runLocalServerModuleCommandMock.mockResolvedValue({
       serverId: "tf2-main", command: "mod", args: ["apply"], success: false, exitCode: 1,

@@ -299,7 +299,8 @@ fn start_console_session_with(
 }
 
 /// Called once the view's listeners are registered: sends the held output, then the
-/// held exit if the connector already ended. Unknown or finished sessions are a no-op.
+/// held exit if the connector already ended. A finished session still holding its exit
+/// emits it here; unknown, closed or already-delivered sessions are a no-op.
 pub fn console_ready(
     app: &AppHandle,
     sessions: &ConsoleSessionManager,

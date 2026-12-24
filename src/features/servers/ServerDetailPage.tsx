@@ -1527,7 +1527,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       }
       if (!pageMountedRef.current || consoleUnlistenRef.current !== unlisten) {
         // The page closed or another connect started while this one was launching.
-        if (consoleUnlistenRef.current === unlisten) stopConsoleListening();
+        unlisten();
+        if (consoleUnlistenRef.current === unlisten) consoleUnlistenRef.current = null;
         void closeLocalServerConsoleSession(launchResult.sessionId).catch(() => undefined);
         return;
       }

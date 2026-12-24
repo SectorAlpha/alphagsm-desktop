@@ -5,6 +5,9 @@ export type ConsoleExitSummary = { failed: boolean; message: string };
 const ENDED = "Console session ended.";
 const NOT_RUNNING = "Console ended: server isn't running. Start the server, then connect again.";
 
+/** How many of the last non-empty lines may hold the connector's reason for ending. */
+const REASON_TAIL_LINES = 10;
+
 /** What each runtime prints when there is no live server session to attach to. */
 const NOT_RUNNING_PATTERNS = [
   /There is no screen to be resumed/i, // screen
@@ -36,14 +39,17 @@ export function describeConsoleExit(
   exitCode: number | null,
   serverId?: string | null,
 ): ConsoleExitSummary {
-  if (exitCode === null) return { failed: false, message: ENDED };
+  // null means the bridge closed or killed the connector itself: there is no failure to explain.
+  // 0 is a clean detach, even if the game logged something like "Steam is not running" earlier.
+  if (exitCode === null || exitCode === 0) return { failed: false, message: ENDED };
   const lines = transcriptLines(transcript);
   const summary = summarizeJobFailure({ stdout: lines, stderr: [], exitCode, command: "connect", serverId });
+  // Only the connector's last words say why it ended; older lines are game or plugin output.
+  const tail = lines.slice(-REASON_TAIL_LINES);
   // A missing Docker daemon also mentions "running"; its own summary is the clearer reason.
-  if (summary.kind !== "docker" && lines.some((line) => NOT_RUNNING_PATTERNS.some((pattern) => pattern.test(line)))) {
+  if (summary.kind !== "docker" && tail.some((line) => NOT_RUNNING_PATTERNS.some((pattern) => pattern.test(line)))) {
     return { failed: true, message: NOT_RUNNING };
   }
-  if (exitCode === 0) return { failed: false, message: ENDED };
   const hint = summary.hint ? ` ${sentence(summary.hint.replace(/ Open the job output for details\.$/, ""))}` : "";
   return { failed: true, message: `Console ended: ${sentence(summary.message)}${hint}` };
 }

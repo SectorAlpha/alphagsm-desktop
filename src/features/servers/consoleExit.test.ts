@@ -44,6 +44,21 @@ describe("describeConsoleExit", () => {
     });
   });
 
+  it("ignores a game's own 'is not running' log line when the console detached cleanly", () => {
+    const transcript = "[Server] Steam is not running, continuing offline\r\nPlayers: 3\r\n[detached from 123.AlphaGSM#tf2-main]\r\n";
+    expect(describeConsoleExit(transcript, 0, "tf2-main")).toEqual({ failed: false, message: "Console session ended." });
+  });
+
+  it("only reads the not-running reason from the end of the output", () => {
+    const older = ["[Server] Steam is not running, continuing offline"];
+    const later = Array.from({ length: 12 }, (_, index) => `Players: ${index}`);
+    const transcript = [...older, ...later, "Error running command", "Screen Failed with return value: 1"].join("\r\n");
+    expect(describeConsoleExit(transcript, 1, "tf2-main")).toEqual({
+      failed: true,
+      message: "Console ended: Screen Failed with return value: 1. AlphaGSM stopped with exit code 1.",
+    });
+  });
+
   it("reports a plain end for a clean detach or a closed session", () => {
     expect(describeConsoleExit("[detached from 123.AlphaGSM#tf2-main]\r\n", 0, "tf2-main")).toEqual({
       failed: false,
