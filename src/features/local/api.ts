@@ -25,6 +25,8 @@ export type LocalServerEntry = {
   id: string;
   path: string;
   module?: string | null;
+  /** The definition file exists but can't be read or parsed. */
+  corrupt?: boolean;
 };
 
 export type LocalGameModule = {

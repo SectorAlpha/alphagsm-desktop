@@ -2,6 +2,7 @@ use super::config::{
     expand_home_path, inspect_config_file, parse_ini, unresolved_config_file, ConfigScope,
     LocalConfigFile, SettingsMap,
 };
+use super::health;
 use super::server_index::{index_servers, IndexedServer};
 use serde::Serialize;
 use std::env;
@@ -71,6 +72,28 @@ pub fn discover_local_environment() -> io::Result<LocalEnvironmentDiscovery> {
     discover_local_environment_with_context(&context)
 }
 
+/// The environment as the user sees it: discovery plus checks that start programs.
+/// Call once per refresh; internal inventory lookups use plain discovery.
+pub fn report_local_environment() -> io::Result<LocalEnvironmentDiscovery> {
+    let context = DiscoveryContext::from_system()?;
+    report_local_environment_with_context(&context)
+}
+
+pub(crate) fn report_local_environment_with_context(
+    context: &DiscoveryContext,
+) -> io::Result<LocalEnvironmentDiscovery> {
+    let mut environment = discover_local_environment_with_context(context)?;
+    let mut issues: Vec<String> = health::cli_issue(context, health::VERSION_TIMEOUT)
+        .into_iter()
+        .collect();
+    if environment.runtime_backend == "docker" {
+        issues.extend(health::docker_issue(context, health::DOCKER_TIMEOUT));
+    }
+    issues.append(&mut environment.issues);
+    environment.issues = issues;
+    Ok(environment)
+}
+
 pub fn discover_local_environment_with_context(
     context: &DiscoveryContext,
 ) -> io::Result<LocalEnvironmentDiscovery> {
@@ -99,7 +122,10 @@ pub fn discover_local_environment_with_context(
         .map(|value| expand_home_path(value, &context.home_dir))
         .unwrap_or_else(|| alphagsm_path.join("conf"));
     let runtime_backend = normalize_runtime_backend(merged_settings.get("runtime", "backend"));
-    let servers = index_servers(&server_data_path)?;
+    let (servers, index_error) = match index_servers(&server_data_path) {
+        Ok(servers) => (servers, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     let docker_available = super::windows_docker::resolve_docker_cli(context).is_some();
     let managed_root = desktop_install_root(context);
     let managed_binary_install = !managed_root.join(SETUP_MARKER).is_file() && managed_root
@@ -110,7 +136,11 @@ pub fn discover_local_environment_with_context(
             "alphagsm"
         })
         .is_file();
-    let alphagsm_installed = super::console::resolve_alphagsm_executable(context).is_some();
+    let executable = super::console::resolve_alphagsm_executable(context);
+    let alphagsm_installed = executable.is_some();
+    // No installation folder was resolved and the command isn't the managed one.
+    let path_only = executable
+        .filter(|path| resolved_paths.alphagsm_root.is_none() && !path.starts_with(&managed_root));
     let config_accessible =
         is_config_accessible(&system_config) || is_config_accessible(&user_config);
 
@@ -119,6 +149,12 @@ pub fn discover_local_environment_with_context(
         issues.push(
             "AlphaGSM installation could not be discovered from the local environment.".to_string(),
         );
+    }
+    if let Some(path) = path_only {
+        issues.push(format!(
+            "AlphaGSM was found only on PATH ({}), so the app can't locate its installation folder. Setup, game downloads and server settings may not work. Open Computer setup to install a copy the app manages.",
+            display_path(&path)
+        ));
     }
     if !system_config.exists && !user_config.exists {
         issues.push(
@@ -136,6 +172,24 @@ pub fn discover_local_environment_with_context(
         issues.push(format!(
             "Server datastore directory not found at {}.",
             display_path(&server_data_path)
+        ));
+    }
+
+    if let Some(error) = index_error {
+        issues.push(format!(
+            "Server definitions can't be read in {}: {error}. Check the folder and its permissions, then refresh discovery.",
+            display_path(&server_data_path)
+        ));
+    }
+    let unreadable = servers
+        .iter()
+        .filter(|server| server.corrupt)
+        .map(|server| server.id.as_str())
+        .collect::<Vec<_>>();
+    if !unreadable.is_empty() {
+        issues.push(format!(
+            "Some server definitions can't be read: {}",
+            unreadable.join(", ")
         ));
     }
 
@@ -428,6 +482,224 @@ mod tests {
         assert!(!environment.config_accessible);
         assert!(environment.system_config.read_error.is_some());
         assert!(environment.user_config.read_error.is_some());
+    }
+
+    /// An installation in `root/AlphaGSM`, with fake programs written as shell scripts.
+    #[cfg(unix)]
+    struct Installation {
+        root: PathBuf,
+        context: DiscoveryContext,
+    }
+
+    #[cfg(unix)]
+    impl Installation {
+        fn new(label: &str) -> Self {
+            let root = unique_temp_dir(label);
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::create_dir_all(root.join("home/.alphagsm/conf")).unwrap();
+            let context = DiscoveryContext {
+                current_dir: root.clone(),
+                executable_dir: root.join("tauri-bin"),
+                home_dir: root.join("home"),
+                local_app_data: None,
+                env_system_config: None,
+                env_user_config: None,
+                path_env: Some(root.join("bin").display().to_string()),
+            };
+            Self { root, context }
+        }
+
+        fn script(&self, relative: &str, body: &str) {
+            use std::os::unix::fs::PermissionsExt;
+            let path = self.root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        fn alphagsm(&self, body: &str, config: &str) {
+            self.script("AlphaGSM/alphagsm", body);
+            fs::write(self.root.join("AlphaGSM/alphagsm.conf-template"), "").unwrap();
+            fs::write(self.root.join("AlphaGSM/alphagsm.conf"), config).unwrap();
+        }
+
+        fn issues(&self) -> Vec<String> {
+            super::report_local_environment_with_context(&self.context)
+                .expect("discovery should succeed")
+                .issues
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Installation {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[cfg(unix)]
+    fn starting<'a>(issues: &'a [String], prefix: &str) -> Vec<&'a String> {
+        issues.iter().filter(|issue| issue.starts_with(prefix)).collect()
+    }
+
+    #[cfg(unix)]
+    const CANT_RUN: &str = "AlphaGSM was found but can't run: ";
+    #[cfg(unix)]
+    const NO_DOCKER: &str = "Docker runtime is configured but Docker isn't available: ";
+    #[cfg(unix)]
+    const DOCKER_BACKEND: &str = "[runtime]\nbackend = docker\n";
+
+    #[test]
+    #[cfg(unix)]
+    fn a_working_install_reports_no_problem_and_is_probed_once() {
+        let install = Installation::new("healthy");
+        let calls = install.root.join("calls");
+        install.alphagsm(&format!("echo \"$@\" >> '{}'", calls.display()), "");
+
+        let issues = install.issues();
+
+        assert!(starting(&issues, CANT_RUN).is_empty(), "{issues:?}");
+        assert!(starting(&issues, NO_DOCKER).is_empty(), "{issues:?}");
+        assert!(starting(&issues, "AlphaGSM was found only on PATH").is_empty(), "{issues:?}");
+        assert_eq!(fs::read_to_string(calls).unwrap(), "--version\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn inventory_lookups_never_start_the_command_line() {
+        let install = Installation::new("no-probe");
+        let calls = install.root.join("calls");
+        install.alphagsm(&format!("echo \"$@\" >> '{}'", calls.display()), "");
+
+        discover_local_environment_with_context(&install.context).unwrap();
+
+        assert!(!calls.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_install_that_fails_its_version_check_says_why() {
+        let install = Installation::new("broken-cli");
+        install.alphagsm("echo \"ModuleNotFoundError: No module named 'core'\" >&2; exit 1", "");
+
+        let issues = install.issues();
+
+        assert_eq!(
+            starting(&issues, CANT_RUN),
+            vec!["AlphaGSM was found but can't run: ModuleNotFoundError: No module named 'core'. Repair or reinstall AlphaGSM, then refresh discovery."]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hung_version_check_is_stopped_with_its_children() {
+        let install = Installation::new("hung-cli");
+        let pid_file = install.root.join("pid");
+        install.alphagsm(
+            &format!("/bin/sleep 30 & echo $! > '{}'; wait", pid_file.display()),
+            "",
+        );
+        let start = std::time::Instant::now();
+
+        let issue = super::health::cli_issue(&install.context, std::time::Duration::from_secs(1))
+            .expect("a hung CLI is a problem");
+
+        assert!(issue.starts_with("AlphaGSM was found but can't run: it did not answer within 1 seconds"), "{issue}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let pid: libc::pid_t = fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+        // The killed helper is reaped by init shortly after.
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            // SAFETY: signal 0 only tests whether the process exists.
+            unsafe { libc::kill(pid, 0) != 0 }
+        });
+        assert!(gone, "the version check left a process running");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn docker_backend_without_docker_is_reported() {
+        let install = Installation::new("no-docker");
+        install.alphagsm("exit 0", DOCKER_BACKEND);
+
+        let issues = install.issues();
+
+        assert_eq!(
+            starting(&issues, NO_DOCKER),
+            vec!["Docker runtime is configured but Docker isn't available: Docker was not found. Install Docker, then refresh discovery."]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn docker_backend_with_a_stopped_daemon_is_reported() {
+        let install = Installation::new("daemon-down");
+        install.alphagsm("exit 0", DOCKER_BACKEND);
+        install.script("bin/docker", "echo 'Cannot connect to the Docker daemon.' >&2; exit 1");
+
+        let issues = install.issues();
+
+        assert_eq!(
+            starting(&issues, NO_DOCKER),
+            vec!["Docker runtime is configured but Docker isn't available: the Docker engine is not responding (Cannot connect to the Docker daemon). Start Docker or check your access to it, then refresh discovery."]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn docker_is_only_required_by_the_docker_backend() {
+        let running = Installation::new("daemon-up");
+        running.alphagsm("exit 0", DOCKER_BACKEND);
+        running.script("bin/docker", "echo linux");
+        assert!(starting(&running.issues(), NO_DOCKER).is_empty());
+
+        let process = Installation::new("process-backend");
+        process.alphagsm("exit 0", "");
+        assert!(starting(&process.issues(), NO_DOCKER).is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_command_found_only_on_path_is_reported() {
+        let install = Installation::new("path-only");
+        install.script("bin/alphagsm", "exit 0");
+
+        let issues = install.issues();
+
+        assert_eq!(starting(&issues, "AlphaGSM was found only on PATH (").len(), 1, "{issues:?}");
+        assert!(starting(&issues, CANT_RUN).is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unreadable_definitions_are_named_beside_the_healthy_servers() {
+        let install = Installation::new("corrupt-definitions");
+        install.alphagsm("exit 0", "");
+        let data = install.root.join("home/.alphagsm/conf");
+        fs::write(data.join("healthy.json"), r#"{"module":"tf2"}"#).unwrap();
+        fs::write(data.join("alpha.json"), "{broken").unwrap();
+        fs::write(data.join("beta.json"), "").unwrap();
+
+        let environment = discover_local_environment_with_context(&install.context).unwrap();
+
+        assert_eq!(environment.servers.len(), 3);
+        assert!(environment.issues.contains(&"Some server definitions can't be read: alpha, beta".to_string()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unlistable_server_folder_is_an_issue_instead_of_a_failed_discovery() {
+        let install = Installation::new("unlistable");
+        install.alphagsm("exit 0", "");
+        let data = install.root.join("home/.alphagsm/conf");
+        fs::remove_dir(&data).unwrap();
+        fs::write(&data, "not a folder").unwrap();
+
+        let environment = discover_local_environment_with_context(&install.context)
+            .expect("discovery should still succeed");
+
+        assert!(environment.servers.is_empty());
+        assert!(environment.issues.iter().any(|issue| issue.starts_with("Server definitions can't be read in ")));
     }
 }
 

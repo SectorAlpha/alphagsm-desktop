@@ -215,6 +215,14 @@ export function OverviewPage() {
         </div>
       ) : null}
 
+      {localOperationsAvailable && environment?.issues.length ? (
+        <div className="status-banner status-banner-warning" role="alert">
+          <ul>
+            {environment.issues.map((issue) => <li key={issue}>{issue}</li>)}
+          </ul>
+        </div>
+      ) : null}
+
       {authMessage ? (
         <div className="status-banner status-banner-success">
           {authMessage}
@@ -372,18 +380,20 @@ export function OverviewPage() {
                 </dl>
               </article>
 
-              <article className="detail-card">
-                <p className="eyebrow">Discovery Issues</p>
-                {environment.issues.length > 0 ? (
-                  <ul className="issue-list">
-                    {environment.issues.map((issue) => (
-                      <li key={issue}>{issue}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="panel-copy">No local discovery issues reported.</p>
-                )}
-              </article>
+              {!localOperationsAvailable || environment.issues.length === 0 ? (
+                <article className="detail-card">
+                  <p className="eyebrow">Discovery Issues</p>
+                  {environment.issues.length > 0 ? (
+                    <ul className="issue-list">
+                      {environment.issues.map((issue) => (
+                        <li key={issue}>{issue}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="panel-copy">No local discovery issues reported.</p>
+                  )}
+                </article>
+              ) : null}
 
               {remoteServers.length > 0 ? (
                 <article className="detail-card">
