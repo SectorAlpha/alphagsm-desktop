@@ -80,6 +80,21 @@ pub fn parse_ssh_target(input: SshTargetInput) -> Result<SshTarget, String> {
     })
 }
 
+/// Limits on every connection, so an unreachable or silent machine cannot hang ssh.
+const BOUNDED_OPTIONS: [(&str, u32); 4] = [
+    ("ConnectTimeout", 10),
+    ("ConnectionAttempts", 1),
+    ("ServerAliveInterval", 15),
+    ("ServerAliveCountMax", 3),
+];
+
+pub fn bounded_option_args() -> impl Iterator<Item = String> {
+    BOUNDED_OPTIONS
+        .iter()
+        .flat_map(|(name, value)| ["-o".to_string(), format!("{name}={value}")])
+}
+
+/// The options shared by every builder, including the trust and timeout settings.
 pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, String> {
     // -F at the null device ignores the user's SSH config, including ProxyCommand.
     // The session flag is not chosen here: exec inserts -T, forward inserts -N, and console adds -tt.
@@ -89,7 +104,7 @@ pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<Strin
         validate_jump(jump)?;
     }
     let null_device = null_device();
-    let mut args = Vec::with_capacity(18);
+    let mut args = Vec::with_capacity(26);
     // OpenSSH runs a second ssh for -J and passes it only -l, -p and -F: never -o or -i.
     // With a jump, -F names a generated file holding the same trust settings, so the
     // jump hop is also checked against the pinned known_hosts and never prompts.
@@ -115,6 +130,7 @@ pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<Strin
         "-o",
         &format!("GlobalKnownHostsFile={null_device}"),
     );
+    args.extend(bounded_option_args());
     push_pair(&mut args, "-p", &target.port.to_string());
     if let Some(jump) = target.jump.as_deref() {
         push_pair(&mut args, "-J", jump);
@@ -164,27 +180,6 @@ pub fn ssh_console_args(
     Ok(args)
 }
 
-/// Non-interactive discovery/provisioning should fail promptly on an unreachable node.
-pub fn ssh_bounded_exec_args(
-    target: &SshTarget,
-    known_hosts: &Path,
-    remote_argv: &[String],
-) -> Result<Vec<String>, String> {
-    let mut args = ssh_exec_args(target, known_hosts, remote_argv)?;
-    let destination_index = args.len() - 3;
-    let mut limits = Vec::new();
-    for option in [
-        "ConnectTimeout=10",
-        "ConnectionAttempts=1",
-        "ServerAliveInterval=15",
-        "ServerAliveCountMax=3",
-    ] {
-        push_pair(&mut limits, "-o", option);
-    }
-    args.splice(destination_index..destination_index, limits);
-    Ok(args)
-}
-
 /// The OpenSSH client config used for both hops of a jump connection.
 fn jump_config_text(known_hosts: &Path, identity: Option<&Path>) -> Result<String, String> {
     let known_hosts_value = quote_openssh_config_value(&known_hosts.display().to_string())?;
@@ -194,6 +189,9 @@ fn jump_config_text(known_hosts: &Path, identity: Option<&Path>) -> Result<Strin
     );
     text.push_str(&format!("  UserKnownHostsFile {known_hosts_value}\n"));
     text.push_str(&format!("  GlobalKnownHostsFile {}\n", null_device()));
+    for (name, value) in BOUNDED_OPTIONS {
+        text.push_str(&format!("  {name} {value}\n"));
+    }
     if let Some(identity) = identity {
         let display = identity.display().to_string();
         if display.contains('"') || display.chars().any(char::is_control) {
@@ -458,26 +456,54 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn ssh_provision_bounds_connection_and_detects_dead_sessions_without_weakening_trust() {
-        let args = ssh_bounded_exec_args(
-            &sample_target(),
-            Path::new("/tmp/known_hosts"),
-            &["python3".into()],
-        )
-        .unwrap();
-        for value in [
-            "ConnectTimeout=10",
-            "ConnectionAttempts=1",
-            "ServerAliveInterval=15",
-            "ServerAliveCountMax=3",
-            "StrictHostKeyChecking=yes",
-            "BatchMode=yes",
-        ] {
-            assert!(args.windows(2).any(|pair| pair == ["-o", value]), "{value}");
+    fn every_ssh_arg_builder_includes_connect_timeout_and_server_alive() {
+        let mut target = sample_target();
+        target.remote_api_port = Some(8787);
+        let known_hosts = Path::new("/tmp/known_hosts");
+        let builders = [
+            ("base", ssh_base_args(&target, known_hosts)),
+            (
+                "exec",
+                ssh_exec_args(&target, known_hosts, &["status".into()]),
+            ),
+            ("console", ssh_console_args(&target, known_hosts, "cs2")),
+            ("forward", ssh_forward_args(&target, known_hosts, 43111)),
+        ];
+        for (name, args) in builders {
+            let args = args.unwrap();
+            for value in [
+                "BatchMode=yes",
+                "StrictHostKeyChecking=yes",
+                "ConnectTimeout=10",
+                "ConnectionAttempts=1",
+                "ServerAliveInterval=15",
+                "ServerAliveCountMax=3",
+            ] {
+                assert!(
+                    args.windows(2).any(|pair| pair == ["-o", value]),
+                    "{name}: {value}"
+                );
+            }
+            // ssh keeps the first value of an option, so each must appear once
+            // and before the destination.
+            let destination = args.iter().position(|arg| arg == "operator@games.example");
+            let timeout = args.iter().position(|arg| arg == "ConnectTimeout=10");
+            assert!(destination.is_none() || timeout < destination, "{name}");
         }
-        assert_eq!(args[args.len() - 3], "operator@games.example");
-        assert_eq!(args[args.len() - 2], "--");
-        assert_eq!(args[args.len() - 1], "'python3'");
+    }
+
+    #[test]
+    fn the_jump_hop_is_bounded_by_the_generated_config() {
+        // ssh passes the -J hop none of the -o options, only -F.
+        let text = jump_config_text(Path::new("/tmp/known_hosts"), None).unwrap();
+        for line in [
+            "  ConnectTimeout 10\n",
+            "  ConnectionAttempts 1\n",
+            "  ServerAliveInterval 15\n",
+            "  ServerAliveCountMax 3\n",
+        ] {
+            assert!(text.contains(line), "{line}");
+        }
     }
 
     fn sample_input() -> SshTargetInput {
@@ -532,6 +558,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "operator@games.example",
@@ -639,6 +673,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
             ]
@@ -669,6 +711,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "operator@games.example",
@@ -703,6 +753,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "-o",

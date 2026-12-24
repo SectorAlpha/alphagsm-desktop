@@ -5,16 +5,15 @@ use super::console_session::{
 };
 use super::runner::{RunnerFinishEvent, RunnerLineEvent};
 use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
-use super::ssh_target::{
-    ssh_bounded_exec_args, ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget,
-};
+use super::ssh_inventory::{capture_up_to, CaptureError, DISCOVERY_DEADLINE};
+use super::ssh_target::{ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -30,8 +29,54 @@ pub struct SshExecRequest<'a> {
     pub lines: Option<u32>,
 }
 
+/// Room for `logs -n` with long lines.
+const COMMAND_OUTPUT_LIMIT: usize = 8 * 1_048_576;
+const LIST_OUTPUT_LIMIT: usize = 131_072;
+
+fn command_deadline(command: MirroredServerCommand) -> Duration {
+    use MirroredServerCommand::{Info, Logs, Status};
+    Duration::from_secs(match command {
+        Logs | Status | Info => 30,
+        _ => 120,
+    })
+}
+
+/// Runs one non-interactive ssh call to completion or until `deadline`, which
+/// kills the local ssh and reports the machine as not responding.
+pub(super) fn capture_ssh(
+    program: &Path,
+    args: &[String],
+    target: &SshTarget,
+    deadline: Duration,
+    output_limit: usize,
+) -> Result<Output, SshError> {
+    if program.is_absolute() && !program.is_file() {
+        return Err(SshFailure::ClientMissing.into());
+    }
+    capture_up_to(Command::new(program).args(args), deadline, output_limit).map_err(|error| {
+        match error {
+            CaptureError::TimedOut => classify_ssh_failure(None, "", target, true)
+                .map(SshError::from)
+                .unwrap_or_else(|| SshError::Other("SSH timed out.".to_string())),
+            CaptureError::TooMuchOutput => SshError::Other(format!(
+                "{} sent more output than AlphaGSM Desktop can read.",
+                target.host
+            )),
+            CaptureError::Spawn(error) => SshError::Other(error),
+        }
+    })
+}
+
 pub fn run_remote_command(
     request: SshExecRequest<'_>,
+) -> Result<LocalServerCommandResult, SshError> {
+    run_remote_command_within(request, None)
+}
+
+/// `deadline` replaces the per-command default, for tests.
+fn run_remote_command_within(
+    request: SshExecRequest<'_>,
+    deadline: Option<Duration>,
 ) -> Result<LocalServerCommandResult, SshError> {
     let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(request.command)?;
@@ -45,10 +90,13 @@ pub fn run_remote_command(
     )?;
     // ssh_exec_args can reject a mutated target. Do that before the process exists.
     let args = ssh_exec_args(request.target, request.known_hosts, &remote_argv)?;
-    let output = Command::new(request.program)
-        .args(&args)
-        .output()
-        .map_err(map_spawn_error)?;
+    let output = capture_ssh(
+        request.program,
+        &args,
+        request.target,
+        deadline.unwrap_or_else(|| command_deadline(command)),
+        COMMAND_OUTPUT_LIMIT,
+    )?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if let Some(failure) = ssh_failure(output.status, &stderr, request.target) {
         return Err(failure.into());
@@ -170,6 +218,15 @@ pub fn list_remote_server_ids(
     target: &SshTarget,
     known_hosts: &Path,
 ) -> Result<Vec<String>, SshError> {
+    list_remote_server_ids_within(program, target, known_hosts, DISCOVERY_DEADLINE)
+}
+
+fn list_remote_server_ids_within(
+    program: &Path,
+    target: &SshTarget,
+    known_hosts: &Path,
+    deadline: Duration,
+) -> Result<Vec<String>, SshError> {
     let remote_argv = vec![
         "ls".to_string(),
         "-1".to_string(),
@@ -177,11 +234,8 @@ pub fn list_remote_server_ids(
         target.remote_data_path.clone(),
     ];
     // ssh_exec_args can reject the target. Do that before the process exists.
-    let args = ssh_bounded_exec_args(target, known_hosts, &remote_argv)?;
-    if program.is_absolute() && !program.is_file() {
-        return Err(map_spawn_error(std::io::Error::new(ErrorKind::NotFound, "missing SSH client")));
-    }
-    let output = super::ssh_inventory::capture(Command::new(program).args(&args), Duration::from_secs(6))?;
+    let args = ssh_exec_args(target, known_hosts, &remote_argv)?;
+    let output = capture_ssh(program, &args, target, deadline, LIST_OUTPUT_LIMIT)?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     // A failed ls can print names on stdout. Do not treat those as server ids.
     if !output.status.success() {
@@ -1860,6 +1914,102 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
+    fn assert_timed_out(error: SshError) {
+        let value = serde_json::to_value(&error).unwrap();
+        assert_eq!(value["kind"], "timed-out", "{value}");
+        assert_eq!(value["host"], "games.example");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blackholed_list_times_out_with_timed_out_kind() {
+        // The one test that waits out the real deadline.
+        let root = temp_dir("ssh-blackhole");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = list_remote_server_ids(&ssh, &sample_target(), &root.join("known_hosts"))
+            .unwrap_err();
+        assert!(began.elapsed() >= Duration::from_secs(15));
+        assert!(began.elapsed() < Duration::from_secs(16));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn silent_server_times_out() {
+        // Output that arrived before the server went quiet is not a result.
+        let root = temp_dir("ssh-silent");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nprintf 'cs2.json\\n'\nsleep 60\n");
+        let began = Instant::now();
+        let error = list_remote_server_ids_within(
+            &ssh,
+            &sample_target(),
+            &root.join("known_hosts"),
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_remote_command_has_deadline() {
+        let root = temp_dir("ssh-run-deadline");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = run_remote_command_within(
+            SshExecRequest {
+                program: &ssh,
+                target: &sample_target(),
+                known_hosts: &root.join("known_hosts"),
+                server_id: "cs2",
+                command: "status",
+                input: None,
+                lines: None,
+            },
+            Some(Duration::from_millis(300)),
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_remote_command_keeps_long_output() {
+        let root = temp_dir("ssh-run-long");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nhead -c 1000000 /dev/zero\n");
+        let result = run_remote_command(SshExecRequest {
+            program: &ssh,
+            target: &sample_target(),
+            known_hosts: &root.join("known_hosts"),
+            server_id: "cs2",
+            command: "logs",
+            input: None,
+            lines: Some(10_000),
+        })
+        .unwrap();
+        assert_eq!(result.stdout.len(), 1_000_000);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_only_commands_have_the_shorter_deadline() {
+        for command in ["logs", "status", "info"] {
+            let command = MirroredServerCommand::parse(command).unwrap();
+            assert_eq!(command_deadline(command), Duration::from_secs(30));
+        }
+        for command in ["start", "stop", "restart", "doctor", "send", "backup", "restore"] {
+            let command = MirroredServerCommand::parse(command).unwrap();
+            assert_eq!(command_deadline(command), Duration::from_secs(120));
+        }
+    }
+
     #[test]
     fn lists_json_server_ids_from_ls_output() {
         let ids =
@@ -1918,7 +2068,7 @@ mod tests {
                 "foo.bar".to_string()
             ]
         );
-        let expected = ssh_bounded_exec_args(
+        let expected = ssh_exec_args(
             &target,
             &known_hosts,
             &[

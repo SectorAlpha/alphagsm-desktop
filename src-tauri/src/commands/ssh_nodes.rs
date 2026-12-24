@@ -4,6 +4,7 @@ use crate::alphagsm::console::find_command_in_path;
 use crate::alphagsm::console_session::ConsoleLaunchResult;
 use crate::alphagsm::discovery::DiscoveryContext;
 use crate::alphagsm::ssh_nodes::{load_nodes, remember_host_key, save_nodes};
+use crate::alphagsm::ssh_inventory::{capture, CaptureError, DISCOVERY_DEADLINE};
 use crate::alphagsm::ssh_failure::{SshError, SshFailure};
 use crate::alphagsm::ssh_provision::{
     list_remote_game_modules, stream_remote_provision, validate_provisioning_ids, ProvisionAction,
@@ -436,10 +437,25 @@ fn list_ssh_node_servers_with(
 ) -> Result<Vec<SshNodeServer>, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
+    let known_hosts = known_hosts_path(dir);
     // Older Python installations or unreadable definitions must not remove a
     // server from the existing filename inventory. Enrichment is best effort.
-    let modules = crate::alphagsm::ssh_inventory::list_remote_server_modules(program, &node, &known_hosts_path(dir)).unwrap_or_default();
-    let ids = list_remote_server_ids(program, &node, &known_hosts_path(dir))?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    {
+        let (program, node, known_hosts) =
+            (program.to_path_buf(), node.clone(), known_hosts.clone());
+        std::thread::spawn(move || {
+            let modules = crate::alphagsm::ssh_inventory::list_remote_server_modules(
+                &program,
+                &node,
+                &known_hosts,
+            );
+            let _ = sender.send(modules.unwrap_or_default());
+        });
+    }
+    // A failed list returns at once. The probe is left to end at its own deadline.
+    let ids = list_remote_server_ids(program, &node, &known_hosts)?;
+    let modules = receiver.recv().unwrap_or_default();
     Ok(ids
         .into_iter()
         .map(|server_id| SshNodeServer {
@@ -614,6 +630,7 @@ fn jump_tunnel_args(
         args.push("-o".to_string());
         args.push("IdentitiesOnly=yes".to_string());
     }
+    args.extend(crate::alphagsm::ssh_target::bounded_option_args());
     args.push(destination);
     Ok(args)
 }
@@ -737,17 +754,17 @@ fn scan_host_key(
 ) -> Result<String, String> {
     let port_arg = scan_port.to_string();
     let args = ["-T", "5", "-p", port_arg.as_str(), scan_host];
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                OPENSSH_MISSING.to_string()
-            } else {
-                error.to_string()
+    if program.is_absolute() && !program.is_file() {
+        return Err(OPENSSH_MISSING.to_string());
+    }
+    let output = capture(Command::new(program).args(args), DISCOVERY_DEADLINE).map_err(
+        |error| match error {
+            CaptureError::Spawn(error) => error,
+            CaptureError::TimedOut | CaptureError::TooMuchOutput => {
+                format!("No SSH host key was offered by {marker_host}.")
             }
-        })?;
+        },
+    )?;
     // marker_host is the node, even when the scan socket is the jump forward.
     parse_offered_ed25519(
         &String::from_utf8_lossy(&output.stdout),
@@ -1191,6 +1208,13 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let ssh_args = fs::read_to_string(root.join("ssh-args")).unwrap();
         assert!(ssh_args.lines().any(|arg| arg == "-N"));
         assert!(ssh_args.lines().any(|arg| arg == "StrictHostKeyChecking=yes"));
+        for option in [
+            "ConnectTimeout=10",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=3",
+        ] {
+            assert!(ssh_args.lines().any(|arg| arg == option), "{option}");
+        }
         assert!(!ssh_args.contains("StrictHostKeyChecking=no"));
         assert!(ssh_args.lines().any(|arg| arg == "bastion@jump.example"));
         assert!(ssh_args.lines().any(|arg| arg == "2201"));
@@ -1248,6 +1272,39 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
 
     #[cfg(unix)]
     #[test]
+    fn inventory_and_list_probes_run_together() {
+        let root = temp_dir("ssh-inventory-parallel");
+        let program = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        // Each probe waits for the other to start, so running them in turn fails.
+        write_executable(&program, "#!/bin/sh\nroot=\"$(dirname \"$0\")/..\"\nmeet() {\n  : > \"$root/$1\"\n  for i in $(seq 200); do [ -e \"$root/$2\" ] && return 0; sleep 0.01; done\n  return 1\n}\ncase \"$*\" in\n*\"'python3'\"*) meet probe list || exit 1; printf '%s' '[{\"serverId\":\"cs2\",\"moduleId\":\"cs2server\"}]';;\n*) meet list probe || exit 1; printf '%s\\n' 'cs2.json';;\nesac\n");
+        let servers = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
+        assert_eq!(servers[0].module_id.as_deref(), Some("cs2server"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_failure_does_not_wait_for_the_inventory_probe() {
+        let root = temp_dir("ssh-inventory-skip");
+        let program = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        write_executable(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in\n*\"'python3'\"*) sleep 4;;\n*) exit 1;;\nesac\n",
+        );
+        let began = std::time::Instant::now();
+        assert!(list_ssh_node_servers_with(&dir, &program, "games-1").is_err());
+        assert!(began.elapsed() < std::time::Duration::from_secs(2));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lists_and_runs_through_the_injected_ssh_program() {
         let root = temp_dir("ssh-cmd-run");
         let program = root.join("bin").join("ssh");
@@ -1256,7 +1313,7 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         save_ssh_node_in(&dir, sample_write()).unwrap();
         write_executable(
             &program,
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../args\"\nprintf '%s\\n' 'cs2.json' 'bad id.json' '../escape.json' 'valheim.json'\n",
+            "#!/bin/sh\ncase \"$*\" in *\"'ls'\"*) printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../args\";; esac\nprintf '%s\\n' 'cs2.json' 'bad id.json' '../escape.json' 'valheim.json'\n",
         );
         let servers = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
         assert_eq!(
