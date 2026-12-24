@@ -61,9 +61,11 @@ impl MirroredServerCommand {
     }
 
     /// Whether a running job for this command may be cancelled. Start and restart
-    /// launch the game server, and stopping them part-way could stop it too.
+    /// launch the game server, and stopping them part-way could stop it too. Stopping
+    /// a restore part-way leaves a stopped server with partly restored files.
+    /// Must match `UNCANCELLABLE_COMMANDS` in src/features/jobs/jobStore.ts (a test checks).
     pub fn cancellable(self) -> bool {
-        !matches!(self, Self::Start | Self::Restart)
+        !matches!(self, Self::Start | Self::Restart | Self::Restore)
     }
 
     /// Commands that change the server hold its operation lock; read-only ones do not,
@@ -180,11 +182,11 @@ mod tests {
     }
 
     #[test]
-    fn only_commands_that_cannot_start_a_game_server_are_cancellable() {
-        for command in ["start", "restart"] {
+    fn only_commands_safe_to_stop_part_way_are_cancellable() {
+        for command in ["start", "restart", "restore"] {
             assert!(!MirroredServerCommand::parse(command).unwrap().cancellable());
         }
-        for command in ["stop", "status", "info", "logs", "doctor", "send", "backup", "restore"] {
+        for command in ["stop", "status", "info", "logs", "doctor", "send", "backup"] {
             assert!(MirroredServerCommand::parse(command).unwrap().cancellable());
         }
     }

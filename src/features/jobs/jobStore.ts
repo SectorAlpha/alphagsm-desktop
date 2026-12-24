@@ -101,10 +101,14 @@ export function finalizeJobRecord(
   };
 }
 
-/** Commands that may launch a game server; cancelling them part-way could stop it. */
-const UNCANCELLABLE_COMMANDS = new Set(["start", "restart"]);
+/**
+ * Commands the desktop refuses to cancel: start and restart may launch a game server, and
+ * stopping a restore part-way leaves a stopped server with partly restored files.
+ * Must match `MirroredServerCommand::cancellable` in src-tauri/src/alphagsm/actions.rs (a test checks).
+ */
+export const UNCANCELLABLE_COMMANDS: ReadonlySet<string> = new Set(["start", "restart", "restore"]);
 
-/** Whether the desktop can cancel this job: a running local server job that cannot start a game server. */
+/** Whether the desktop can cancel this job: a running local server job that is safe to stop part-way. */
 export function isCancellableJob(job: JobRecord): boolean {
   return (job.status === "running" || job.status === "queued")
     && job.target?.transport === "local"

@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   appendJobLine,
   createJobRecord,
   finalizeJobRecord,
   isCancellableJob,
+  UNCANCELLABLE_COMMANDS,
   getLatestJobProgress,
   getOverallPercent,
   loadJobHistory,
@@ -90,15 +92,27 @@ describe("finalizeJobRecord", () => {
 
   it("offers cancel only for running local server jobs that cannot start a game server", () => {
     const local = { serverId: "friday", target: { transport: "local" as const } };
-    for (const command of ["backup", "restore", "stop", "create", "setup", "status"]) {
+    for (const command of ["backup", "stop", "create", "setup", "status"]) {
       expect(isCancellableJob(createJobRecord(command, local))).toBe(true);
     }
     // Stopping start or restart part-way could stop the game server they launched.
     expect(isCancellableJob(createJobRecord("start", local))).toBe(false);
     expect(isCancellableJob(createJobRecord("restart", local))).toBe(false);
+    // Stopping a restore part-way leaves a stopped server with partly restored files.
+    expect(isCancellableJob(createJobRecord("restore", local))).toBe(false);
     expect(isCancellableJob(createJobRecord("setup", { serverId: "friday", target: { transport: "ssh", nodeId: "n1" } }))).toBe(false);
     expect(isCancellableJob(createJobRecord("prepare-computer", { target: { transport: "local" } }))).toBe(false);
     expect(isCancellableJob(finalizeJobRecord(createJobRecord("backup", local), 0))).toBe(false);
+  });
+
+  it("refuses cancel for exactly the server commands the desktop bridge refuses", () => {
+    const actions = readFileSync("src-tauri/src/alphagsm/actions.rs", "utf8");
+    const body = /pub fn cancellable\(self\) -> bool \{\s*!matches!\(\s*self,\s*([^)]*)\)/.exec(actions)?.[1];
+    expect(body).toBeDefined();
+    const names = new Map([...actions.matchAll(/Self::(\w+) => "([a-z-]+)",/g)].map((match) => [match[1], match[2]]));
+    const rust = body!.split("|").map((variant) => names.get(variant.trim().replace(/^Self::/, "")));
+    expect([...rust].sort()).toEqual([...UNCANCELLABLE_COMMANDS].sort());
+    expect(rust).toContain("restore");
   });
 
   it("marks the job completed on exit code 0", () => {
