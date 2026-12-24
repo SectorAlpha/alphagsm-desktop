@@ -1,0 +1,227 @@
+# Unsigned preview installers for testers. NOT the release path.
+#
+# This workflow never signs, never reads signing or updater secrets, never runs in
+# a protected environment and never creates or edits a GitHub release. Installers
+# are uploaded only as short-lived Actions artifacts. Real releases are built by
+# desktop-release.yml, which still requires a published, pinned AlphaGSM core
+# (scripts/alphagsm-release-lock.v1.json).
+name: Desktop Preview Build (unsigned, not a release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      alphagsm_revision:
+        description: Full 40-character AlphaGSM commit to bundle. Empty uses the current SectorAlpha/AlphaGSM master commit.
+        required: false
+        default: ""
+      targets:
+        description: windows-linux builds Windows and Linux x86_64. all-hosted also builds Linux ARM64 and macOS ARM64.
+        type: choice
+        default: windows-linux
+        options:
+          - windows-linux
+          - all-hosted
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull request events without the preview-build label get a unique group, so
+  # adding an unrelated label never cancels a running preview build.
+  group: >-
+    desktop-preview-${{ github.event.pull_request.number || github.ref }}-${{
+    github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'preview-build') && github.run_id || 'build' }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Resolve preview identity
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'preview-build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      core_revision: ${{ steps.identity.outputs.core_revision }}
+      core_version: ${{ steps.identity.outputs.core_version }}
+      desktop_revision: ${{ steps.identity.outputs.desktop_revision }}
+      desktop_short: ${{ steps.identity.outputs.desktop_short }}
+      matrix: ${{ steps.identity.outputs.matrix }}
+    steps:
+      - name: Resolve AlphaGSM commit, preview version and targets
+        id: identity
+        env:
+          REQUESTED_REVISION: ${{ inputs.alphagsm_revision }}
+          REQUESTED_TARGETS: ${{ inputs.targets || 'windows-linux' }}
+          DESKTOP_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          revision="${REQUESTED_REVISION}"
+          if [ -z "$revision" ]; then
+            revision="$(git ls-remote https://github.com/SectorAlpha/AlphaGSM.git refs/heads/master | cut -f1)"
+          fi
+          if ! printf '%s' "$revision" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::alphagsm_revision must be a full 40-character lowercase commit SHA" >&2
+            exit 1
+          fi
+          case "$REQUESTED_TARGETS" in
+            windows-linux) matrix='{"include":[
+              {"target":"linux-x86_64","os":"ubuntu-22.04","platform":"linux","arch":"X64","python_arch":"x64","suffix":""},
+              {"target":"windows-x86_64","os":"windows-2025","platform":"windows","arch":"X64","python_arch":"x64","suffix":".exe"}]}' ;;
+            all-hosted) matrix='{"include":[
+              {"target":"linux-x86_64","os":"ubuntu-22.04","platform":"linux","arch":"X64","python_arch":"x64","suffix":""},
+              {"target":"windows-x86_64","os":"windows-2025","platform":"windows","arch":"X64","python_arch":"x64","suffix":".exe"},
+              {"target":"linux-aarch64","os":"ubuntu-22.04-arm","platform":"linux","arch":"ARM64","python_arch":"arm64","suffix":""},
+              {"target":"macos-aarch64","os":"macos-15","platform":"macos","arch":"ARM64","python_arch":"arm64","suffix":""}]}' ;;
+            *) echo "::error::Unknown target set: $REQUESTED_TARGETS" >&2; exit 1 ;;
+          esac
+          {
+            echo "core_revision=$revision"
+            # Semver pre-release; the g prefix keeps an all-digit short SHA valid.
+            echo "core_version=0.0.0-preview.g${revision:0:12}"
+            echo "desktop_revision=$DESKTOP_REVISION"
+            echo "desktop_short=${DESKTOP_REVISION:0:8}"
+            echo "matrix=$(printf '%s' "$matrix" | tr -d '\n ')"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Unsigned preview build (not a release)"
+            echo "- Desktop commit: \`$DESKTOP_REVISION\`"
+            echo "- Bundled AlphaGSM commit: \`$revision\`"
+            echo "- Target set: \`$REQUESTED_TARGETS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Preview ${{ matrix.target }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CORE_REVISION: ${{ needs.plan.outputs.core_revision }}
+      CORE_VERSION: ${{ needs.plan.outputs.core_version }}
+      CORE_BINARY: alphagsm-${{ needs.plan.outputs.core_version }}-${{ matrix.platform }}-${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout desktop
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.plan.outputs.desktop_revision }}
+          persist-credentials: false
+
+      - name: Checkout AlphaGSM core source at the pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SectorAlpha/AlphaGSM
+          ref: ${{ needs.plan.outputs.core_revision }}
+          path: alphagsm-core
+          persist-credentials: false
+
+      - name: Set up build-only Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.python_arch }}
+
+      # Same dependency closure and build scripts as AlphaGSM's binary.yml, without
+      # its signing steps. The result is an unpublished core build.
+      - name: Install AlphaGSM core build dependencies
+        working-directory: alphagsm-core
+        run: |
+          python -m pip install --require-hashes --no-cache-dir --only-binary=:all: -r requirements-release-trust.lock
+          python -m pip install -r requirements-build.txt
+
+      - name: Build the AlphaGSM core executable from source
+        working-directory: alphagsm-core
+        run: >-
+          python scripts/build_binary.py --version "$CORE_VERSION"
+          --release-dir release-artifacts --artifact-name "$CORE_BINARY"
+
+      - name: Smoke-test the core executable
+        working-directory: alphagsm-core
+        run: |
+          output="$("release-artifacts/$CORE_BINARY${{ matrix.suffix }}" --version)"
+          echo "$output"
+          case "$output" in *"$CORE_VERSION"*) ;; *) echo "::error::core --version did not report $CORE_VERSION"; exit 1 ;; esac
+
+      - name: Package the core for the desktop runtime
+        working-directory: alphagsm-core
+        run: >-
+          python scripts/package_binary_release.py "release-artifacts/$CORE_BINARY${{ matrix.suffix }}"
+          --version "$CORE_VERSION" --target "${{ matrix.target }}"
+
+      - name: Stage the core as the bundled desktop runtime
+        run: >-
+          python scripts/stage-preview-resources.py
+          --archive "alphagsm-core/release-artifacts/alphagsm-$CORE_VERSION-${{ matrix.target }}.zip"
+          --version "$CORE_VERSION" --revision "$CORE_REVISION"
+          --resources src-tauri/resources --pack-output runtime-pack
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+
+      - name: Cache native build dependencies
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: src-tauri -> target
+          key: preview-${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 xdg-utils
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # Informational: the result is written into PREVIEW-README.txt and does not
+      # block the upload, so testers still get a build from a newer core commit.
+      - name: Check the runtime installer against the bundled core
+        id: acceptance
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          ALPHAGSM_TEST_RUNTIME_PACK_DIR: ${{ github.workspace }}/runtime-pack
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml installs_real_built_pack_without_system_python -- --ignored --nocapture
+
+      # Resources are already staged, so the release-lock staging hook is replaced
+      # by a plain frontend build. No updater artifacts, no signing.
+      - name: Build unsigned preview installers
+        run: >-
+          npm run desktop:build -- --verbose
+          --config '{"build":{"beforeBuildCommand":"npm run build"},"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Collect installers and write PREVIEW-README.txt
+        run: >-
+          python scripts/collect-preview-bundles.py
+          --bundle-root src-tauri/target/release/bundle --output preview-out
+          --target "${{ matrix.target }}"
+          --desktop-revision "${{ needs.plan.outputs.desktop_revision }}"
+          --core-revision "$CORE_REVISION" --core-version "$CORE_VERSION"
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          --acceptance "${{ steps.acceptance.outcome == 'success' && 'passed' || format('did not pass ({0}); see the workflow log', steps.acceptance.outcome) }}"
+          | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload preview installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: alphagsm-desktop-preview-${{ matrix.target }}-${{ needs.plan.outputs.desktop_short }}
+          path: preview-out/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

@@ -13,6 +13,7 @@ scope. The implementation supplies the real application tests and packaging.
 | Unit Tests | Standard-library CI policy/CLI tests, frontend unit/component tests and production frontend build |
 | Desktop Integration Tests | Serial Rust unit suite, command/PTY bridge seams, and a real Tauri window/console harness with an isolated fake CLI |
 | Desktop Validation and Release | Private runtime, GUI launch from 12 installers on six targets, Linux recovery and Windows x64 Terraria |
+| Desktop Preview Build | Manual or `preview-build`-labelled unsigned test installers with a source-built AlphaGSM core; never signs or publishes (see [Preview builds](../README.md#preview-builds)) |
 
 The application pipelines use supported Node.js 22. The native integration
 harness requires Linux Tauri packages and WebKitWebDriver; it does not require
@@ -66,3 +67,10 @@ Docker/WSL and signing remain separate hardware/release checks. See
 ## Published core prerequisite
 
 Desktop packaging now validates `scripts/alphagsm-release-lock.v1.json` before dispatching native jobs. Generate it only from a published AlphaGSM release using `scripts/pin-alphagsm-release.py`; release packaging waits for the published pin. The six-target lock chooses both the exact source revision used for compatibility tests and the original native ZIP consumed by each collector. Desktop's installer version remains independent. See [the runtime pack contract](runtime-packs.md) for generation and validation commands.
+
+Until that pin exists, the separate preview workflow (`desktop-preview.yml`) builds
+unsigned test installers by building the AlphaGSM core from a chosen commit with
+AlphaGSM's own `build_binary.py` and `package_binary_release.py`, then staging it
+with `scripts/stage-preview-resources.py`. It does not read or create the release
+lock, so it cannot satisfy or bypass the release gate. See
+[the first release checklist](releases/first-release-checklist.md).

@@ -28,7 +28,7 @@ Open [alphagsm-desktop releases](https://github.com/SectorAlpha/alphagsm-desktop
 | Mac | **DMG** for Apple silicon or Intel. **About This Mac** shows the chip or processor. | Open the DMG, drag **alphagsm-desktop** into **Applications**, then open it there. |
 | Linux | **DEB** for Ubuntu/Debian-family systems, **RPM** for Fedora-family systems, or **AppImage**. Choose x64 or ARM64 for your processor. | Open the DEB or RPM with your software installer. For AppImage, select **Allow executing as program** in the file properties, then open it. |
 
-Availability depends on a maintainer publishing a release. Preview installers are also available to signed-in GitHub users under **Actions → Desktop Validation and Release → Artifacts** on a successful build. Choose the `desktop-installers-` download for your system and extract the ZIP. Unsigned builds can trigger Windows SmartScreen or macOS Gatekeeper warnings.
+Availability depends on a maintainer publishing a release. No release has been published yet; testers can use the unsigned [preview builds](#preview-builds) in the meantime.
 
 The desktop checks published GitHub Releases and prompts when a signed update
 is available. You can also choose **Check for updates** in the sidebar. Downloads
@@ -47,6 +47,39 @@ Windows hosting support depends on the selected game and runtime. See
 [Windows validation](docs/windows-validation.md) and the
 [guided Docker setup](docs/windows-docker-setup.md) for current coverage.
 Windows backup/restore roundtrip validation is pending; see the [archive prerequisites](docs/windows-validation.md#backup-and-restore-coverage) before using these operations.
+
+### Preview builds
+
+Preview builds are **unsigned test installers, not releases**. They are built by
+the separate [Desktop Preview Build](.github/workflows/desktop-preview.yml)
+workflow, which never signs, never creates a GitHub release and is never offered
+by the in-app updater. The bundled AlphaGSM core is built from source at a pinned
+AlphaGSM commit; it is not a published AlphaGSM release.
+
+To start one (repository write access required):
+
+- **Actions → Desktop Preview Build (unsigned, not a release) → Run workflow**,
+  pick the branch, and optionally enter a full AlphaGSM commit SHA (empty uses
+  the current `master` commit) and the target set: `windows-linux` (Windows and
+  Linux x86_64, the default) or `all-hosted` (adds Linux ARM64 and macOS
+  Apple silicon), or
+- `gh workflow run desktop-preview.yml --ref <branch> -f alphagsm_revision=<sha>`, or
+- add the `preview-build` label to a pull request (it rebuilds on every push
+  while the label is present).
+
+To download: open the finished run while signed in to GitHub and, under
+**Artifacts**, choose `alphagsm-desktop-preview-<target>-<commit>`
+(for example `alphagsm-desktop-preview-windows-x86_64-1a2b3c4d`), or run
+`gh run download <run-id> --repo SectorAlpha/alphagsm-desktop`. Each artifact
+contains the installers (Windows: Setup EXE and MSI; Linux: DEB, RPM and AppImage;
+macOS: DMG), `SHA256SUMS` and `PREVIEW-README.txt`, which records the exact
+Desktop and AlphaGSM commits and how to check the checksums. Artifacts expire after
+14 days.
+
+Expect Windows SmartScreen and macOS Gatekeeper warnings about an unknown
+publisher. On macOS, after the first blocked launch choose **System Settings →
+Privacy & Security → Open Anyway**.
+Linux packages are not package-signed. Install a published release once one exists.
 
 ---
 
