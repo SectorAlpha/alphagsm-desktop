@@ -183,12 +183,13 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
           else if (current.status === "completed") settle(collector, 0);
           else if (current.status === "cancelled") settle(collector, current.exitCode, undefined, undefined, true);
           else {
-            // The native job state does not separate streams; summarize its lines as one stream.
+            // The native job state does not separate streams. Treat its merged lines as stderr,
+            // where the improved CLI's Error:/Hint: lines are recognised.
             const tail = newTail();
             for (const line of current.lines) remember(tail, line);
             const exitCode = current.status === "interrupted" ? null : current.exitCode ?? 1;
             settle(collector, exitCode, undefined, summarizeJobFailure({
-              stdout: tail.lines, stderr: [], exitCode, command: collector.job.command, serverId: collector.job.serverId,
+              stdout: [], stderr: tail.lines, exitCode, command: collector.job.command, serverId: collector.job.serverId,
             }));
           }
         }

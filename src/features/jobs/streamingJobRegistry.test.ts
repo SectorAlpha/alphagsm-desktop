@@ -198,6 +198,21 @@ describe("streaming job registry", () => {
     });
   });
 
+  it("reads the improved Error/Hint format from a reconciled local failure", async () => {
+    const pending = createJobRecord("start", { serverId: "mc1", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "failed", exitCode: 4, lines: [
+        "Starting mc1", "Error: Can't start mc1: the port 25565 is in use", "Hint: Stop the other server or pick another port.",
+      ] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      error: "Can't start mc1: the port 25565 is in use", errorHint: "Stop the other server or pick another port.",
+    });
+  });
+
   it("keeps only the last 40 lines of each stream for the failure summary", async () => {
     const { registry, line, finish } = fixture();
     const start = registry.startJob("setup", "mc1", "mc1", async (id) => id)!;
