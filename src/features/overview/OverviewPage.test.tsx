@@ -334,7 +334,8 @@ describe("OverviewPage discovery issues", () => {
 
     const shown = screen.getByText(issue);
     expect(shown.closest("details")).toBeNull();
-    expect(shown.closest("[role=alert]")).not.toBeNull();
+    expect(shown.closest("[role=status]")).not.toBeNull();
+    expect(shown.closest("[role=alert]")).toBeNull();
   });
 
   it("asks for a fresh check when the user refreshes discovery", () => {

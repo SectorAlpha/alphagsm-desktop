@@ -218,6 +218,12 @@ describe("loadJobHistory / saveJobHistory", () => {
     expect(loaded[0]?.progress).toHaveLength(2);
   });
 
+  it("caps each saved progress message at 500 characters", () => {
+    const job = { ...createJobRecord("update"), progress: [{ status: "running" as const, step: "downloading" as const, message: "x".repeat(5000) }] };
+    saveJobHistory([job]);
+    expect(loadJobHistory()[0]?.progress[0]?.message).toBe("x".repeat(500));
+  });
+
   it("failed job output survives reload", () => {
     let failed = createJobRecord("update");
     let completed = createJobRecord("update");

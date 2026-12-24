@@ -122,12 +122,30 @@ pub(crate) fn cli_issue(context: &DiscoveryContext, timeout: Duration) -> Option
             code,
             stdout,
             stderr,
-        }) => failure_reason(&stdout, &stderr, code),
+        }) => return Some(failed_cli_issue(&stdout, &stderr, code)),
     };
-    Some(format!(
+    Some(repair_issue(&reason))
+}
+
+fn repair_issue(reason: &str) -> String {
+    format!(
         "AlphaGSM was found but can't run: {}. Repair or reinstall AlphaGSM, then refresh discovery.",
         reason.trim_end_matches('.')
-    ))
+    )
+}
+
+/// The issue for an AlphaGSM whose `--version` exited with an error. AlphaGSM before 1.0
+/// has no `--version`: it reads the flag as a server name, asks for a command and prints
+/// its help, which is no reason to repair it.
+fn failed_cli_issue(stdout: &str, stderr: &str, code: Option<i32>) -> String {
+    let too_old = stderr
+        .lines()
+        .chain(stdout.lines())
+        .any(|line| line.trim() == "You must specify at least a command to run");
+    if too_old {
+        return "AlphaGSM was found but can't run: this version is too old to check. Update AlphaGSM.".into();
+    }
+    repair_issue(&failure_reason(stdout, stderr, code))
 }
 
 /// Why the Docker runtime can't be used. Only meaningful when it is the configured backend.
@@ -179,14 +197,7 @@ fn shorten(line: &str) -> String {
 /// Prefers `Error: <what>: <why>`, then the line after AlphaGSM's older
 /// `Error running command` banner, then the last line (where Python names the exception).
 fn failure_reason(stdout: &str, stderr: &str, code: Option<i32>) -> String {
-    let lines = |text: &'_ str| -> Vec<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let (out, err) = (lines(stdout), lines(stderr));
+    let (out, err) = (meaningful_lines(stdout), meaningful_lines(stderr));
     let named = err.iter().chain(&out).find_map(|line| {
         line.strip_prefix("Error:")
             .map(str::trim)
@@ -206,6 +217,47 @@ fn failure_reason(stdout: &str, stderr: &str, code: Option<i32>) -> String {
             Some(code) => format!("it stopped without saying why (exit code {code})"),
             None => "it stopped without saying why".to_string(),
         })
+}
+
+/// Copyright footer lines that may appear without the rest of the help dump.
+const FOOTER: [&str; 6] = [
+    "Licensed under ",
+    "Developed by ",
+    "full list of contributors",
+    "Source and issues:",
+    "Docs:",
+    "Contact:",
+];
+
+/// Non-empty lines up to AlphaGSM's help dump, without its copyright footer.
+fn meaningful_lines(text: &str) -> Vec<String> {
+    let mut kept = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if is_help_start(line) {
+            break;
+        }
+        if line.is_empty() || FOOTER.iter().any(|footer| line.starts_with(footer)) {
+            continue;
+        }
+        kept.push(line.to_string());
+    }
+    kept
+}
+
+/// True for the lines that open AlphaGSM's help dump (matches `isHelpStart` in jobFailure.ts).
+fn is_help_start(line: &str) -> bool {
+    let banner = line
+        .strip_prefix("AlphaGSM")
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace) && rest.trim_start().starts_with('—'));
+    if banner || line.starts_with("Top-level commands:") || line.starts_with("Everyday flow:") {
+        return true;
+    }
+    let mut words = line.split_whitespace();
+    matches!(
+        (words.next(), words.next()),
+        (Some(program), Some(next)) if program.contains("alphagsm")
+            && (next.starts_with("SERVER") || next.starts_with("COUNT") || next.starts_with("--"))
+    )
 }
 
 /// Runs a noninteractive command to completion, or kills it and its children at the deadline.
@@ -308,7 +360,37 @@ fn terminate(child: &mut Child) {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_reason;
+    use super::{failed_cli_issue, failure_reason};
+
+    const HELP_AND_FOOTER: &str = "\n/home/user/alphagsm/alphagsm SERVER COMMAND [ARGS...]\n\
+        /home/user/alphagsm/alphagsm COUNT SERVER... COMMAND [ARGS...]\nTop-level commands:\n\
+        help [COMMAND] : Print a help message.\nLicensed under GPL-3.0-or-later\n\
+        Developed by the AlphaGSM contributors\nContact: https://example.invalid/contact\n";
+
+    #[test]
+    fn an_alphagsm_too_old_to_answer_version_says_to_update_it() {
+        let stderr = format!("You must specify at least a command to run{HELP_AND_FOOTER}");
+        assert_eq!(
+            failed_cli_issue("", &stderr, Some(1)),
+            "AlphaGSM was found but can't run: this version is too old to check. Update AlphaGSM."
+        );
+    }
+
+    #[test]
+    fn the_reason_skips_help_and_footer_lines() {
+        let stderr = format!("Config file is unreadable{HELP_AND_FOOTER}");
+        assert_eq!(failure_reason("", &stderr, Some(1)), "Config file is unreadable");
+        assert_eq!(
+            failure_reason("", "Permission denied\nLicensed under GPL-3.0-or-later\nDocs: https://example.invalid\n", Some(1)),
+            "Permission denied"
+        );
+        assert_eq!(
+            failed_cli_issue("", &stderr, Some(1)),
+            "AlphaGSM was found but can't run: Config file is unreadable. Repair or reinstall AlphaGSM, then refresh discovery."
+        );
+        // Game or tool output that merely starts with "AlphaGSM" is not the help dump.
+        assert_eq!(failure_reason("", "AlphaGSM Server crashed\n", Some(1)), "AlphaGSM Server crashed");
+    }
 
     #[test]
     fn names_the_failure_from_current_and_improved_output() {

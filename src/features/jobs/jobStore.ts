@@ -43,6 +43,8 @@ export const MAX_JOB_LINES = 1000;
 export const MAX_JOB_PROGRESS = 250;
 export const MAX_SAVED_FAILED_LINES = 50;
 export const MAX_SAVED_LINE_LENGTH = 2000;
+/** Longest saved progress message; progress keeps up to MAX_JOB_PROGRESS entries per job. */
+export const MAX_SAVED_PROGRESS_MESSAGE_LENGTH = 500;
 /** Saved output shares the desktop's 4 MiB device-state limit, so it has its own budget. */
 const MAX_SAVED_OUTPUT_BYTES = 1024 * 1024;
 
@@ -218,7 +220,11 @@ export function saveJobHistory(jobs: JobRecord[]): void {
           rawLines = tail;
         }
       }
-      return { ...job, rawLines, progress: job.progress.slice(-MAX_JOB_PROGRESS) };
+      const progress = job.progress.slice(-MAX_JOB_PROGRESS).map((entry) =>
+        entry.message && entry.message.length > MAX_SAVED_PROGRESS_MESSAGE_LENGTH
+          ? { ...entry, message: entry.message.slice(0, MAX_SAVED_PROGRESS_MESSAGE_LENGTH) }
+          : entry);
+      return { ...job, rawLines, progress };
     });
     window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(toStore));
     queueDeviceState();

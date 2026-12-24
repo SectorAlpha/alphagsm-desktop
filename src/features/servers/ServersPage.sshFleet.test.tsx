@@ -296,6 +296,9 @@ describe("local discovery problems on ServersPage", () => {
     renderPage();
 
     expect(screen.getByText(issue).closest("details")).toBeNull();
+    // A standing issue is status, not an interruption: screen readers announce it politely.
+    expect(screen.getByText(issue).closest("[role=status]")).not.toBeNull();
+    expect(screen.getByText(issue).closest("[role=alert]")).toBeNull();
     const broken = screen.getByRole("link", { name: "Open server broken on This machine" });
     expect(within(broken).getByText("Definition can't be read")).toBeInTheDocument();
     const healthy = screen.getByRole("link", { name: "Open server healthy on This machine" });

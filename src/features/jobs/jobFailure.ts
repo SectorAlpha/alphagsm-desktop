@@ -44,7 +44,7 @@ const BUSY: JobFailureSummary = {
 const HELP_START = [
   /^AlphaGSM\s+—/,
   /^Top-level commands:/,
-  /^\S*alphagsm\S*\s+(SERVER|COUNT|--)/i,
+  /^\S*alphagsm\S*\s+(SERVER|COUNT|--)/,
   /^Everyday flow:/,
 ];
 /** True when a line opens AlphaGSM's help dump; collectors stop keeping a stream's diagnostics from here. */

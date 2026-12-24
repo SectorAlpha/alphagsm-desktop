@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandFailureHeadline, summarizeJobFailure } from "./jobFailure";
+import { commandFailureHeadline, isHelpStart, summarizeJobFailure } from "./jobFailure";
 import { createJobRecord, finalizeJobRecord } from "./jobStore";
 import setupNoaskNoport from "./__fixtures__/alphagsm/setup-noask-noport.txt?raw";
 import startNotSetup from "./__fixtures__/alphagsm/start-not-setup.txt?raw";
@@ -150,6 +150,14 @@ describe("summarizeJobFailure rules", () => {
     expect(summarizeJobFailure({
       stdout: ["Downloading 40%"], stderr: ["Warning: low disk space"], exitCode: null, command: "setup",
     })).toMatchObject({ kind: "interrupted", message: "The operation stopped before it finished." });
+  });
+
+  it("does not mistake game output that starts with AlphaGSM for the help dump", () => {
+    expect(isHelpStart("AlphaGSM Server started")).toBe(false);
+    expect(isHelpStart("/home/user/alphagsm/alphagsm SERVER start")).toBe(true);
+    expect(summarizeJobFailure({
+      stdout: ["AlphaGSM Server started", "Java was not found"], stderr: [], exitCode: 1, command: "start",
+    })).toMatchObject({ kind: "generic", message: "Java was not found" });
   });
 
   it("falls back to the last meaningful stdout line and mentions the exit code", () => {

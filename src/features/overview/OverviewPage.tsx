@@ -216,7 +216,7 @@ export function OverviewPage() {
       ) : null}
 
       {localOperationsAvailable && environment?.issues.length ? (
-        <div className="status-banner status-banner-warning" role="alert">
+        <div className="status-banner status-banner-warning" role="status">
           <ul>
             {environment.issues.map((issue) => <li key={issue}>{issue}</li>)}
           </ul>

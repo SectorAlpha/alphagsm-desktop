@@ -179,7 +179,7 @@ pub fn unresolved_config_file(scope: ConfigScope, reason: &str) -> LocalConfigFi
     }
 }
 
-/// Writes a config file without ever leaving it half-written.
+/// Writes a config file, atomically whenever its folder allows it.
 ///
 /// When `expected_modified_ms` is given (the modified time the editor read), the write is refused
 /// with [`CONFIG_CONFLICT_MESSAGE`] if the file has since changed or been deleted. `None` skips
@@ -187,6 +187,11 @@ pub fn unresolved_config_file(scope: ConfigScope, reason: &str) -> LocalConfigFi
 ///
 /// The new contents go to a temp file in the same directory, are flushed to disk and then
 /// renamed over the target, so a crash or full disk leaves the old file intact.
+///
+/// Exception: when the folder is read-only but the file is writable (for example a system
+/// config in a root-owned install folder), no temp file can be created, so the file is
+/// rewritten in place instead. That fallback is not atomic: a crash or full disk part-way
+/// can leave a partly written file.
 pub fn write_config_file(
     path: &Path,
     scope: ConfigScope,

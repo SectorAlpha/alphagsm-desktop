@@ -290,7 +290,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
           <h2 id="library-results-heading">Your servers</h2>
           <button type="button" className="action-button action-button-secondary" onClick={refreshFleet} aria-label="Refresh library">Refresh</button>
         </div>
-        {localIssues.length > 0 && <div className="status-banner status-banner-warning" role="alert">
+        {localIssues.length > 0 && <div className="status-banner status-banner-warning" role="status">
           <ul>{localIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
         </div>}
         {instances.length > 0 && <>
