@@ -362,7 +362,7 @@ describe("NodesPage", () => {
       },
     ]);
     listSshNodeServersMock
-      .mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+      .mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValueOnce([{ nodeId: "games-1", serverId: "cs2" }]);
     readSshHostKeyMock.mockResolvedValue(keyLine);
     trustSshHostKeyMock.mockResolvedValue(undefined);
@@ -397,7 +397,7 @@ describe("NodesPage", () => {
       },
     ]);
     listSshNodeServersMock.mockRejectedValue(
-      new Error("Host key for games.example is not trusted yet."),
+      new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."),
     );
     readSshHostKeyMock.mockResolvedValue(keyLine);
     trustSshHostKeyMock.mockRejectedValue(

@@ -20,7 +20,7 @@ const SSH_CONFIG_HELPER_TEXT =
   "SSH config is ignored. Enter the host address here and set any key or jump host explicitly in Advanced connection settings.";
 
 function untrustedHostKeyMessage(host: string): string {
-  return `Host key for ${host} is not trusted yet.`;
+  return `${host}'s host key isn't trusted yet. Review its fingerprint to trust it.`;
 }
 
 function alreadyTrustedHostKeyMessage(host: string): string {

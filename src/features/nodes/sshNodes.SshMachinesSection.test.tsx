@@ -96,7 +96,7 @@ describe("SshMachinesSection", () => {
     let resolveTrust: (() => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock
-      .mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+      .mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([{ nodeId: "games-1", serverId: "cs2" }]);
     readSshHostKeyMock.mockResolvedValue(keyLine);
     trustSshHostKeyMock.mockImplementation(() => {
@@ -138,7 +138,7 @@ describe("SshMachinesSection", () => {
         });
       }
       if (listSshNodeServersMock.mock.calls.filter((call) => call[0] === "beta").length === 1) {
-        return Promise.reject(new Error("Host key for beta.example is not trusted yet."));
+        return Promise.reject(new Error("beta.example's host key isn't trusted yet. Review its fingerprint to trust it."));
       }
       return Promise.resolve([{ nodeId: "beta", serverId: "cs2" }]);
     });
@@ -221,7 +221,7 @@ describe("SshMachinesSection", () => {
   it("hides the empty server sentence while the host key is untrusted", async () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValue(
-      new Error("Host key for games.example is not trusted yet."),
+      new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."),
     );
     readSshHostKeyMock.mockResolvedValue(
       "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake",
@@ -301,7 +301,7 @@ describe("SshMachinesSection", () => {
   it("ignores a host key read from before the connection was edited", async () => {
     let resolveKey: ((key: string) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValueOnce([]);
     readSshHostKeyMock.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveKey = resolve; }));
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
@@ -321,7 +321,7 @@ describe("SshMachinesSection", () => {
   it("clears the offered host key while refreshing an edited connection", async () => {
     let resolveRefresh: ((servers: SshNodeServer[]) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockImplementationOnce(() => new Promise<SshNodeServer[]>((resolve) => { resolveRefresh = resolve; }));
     readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
@@ -396,7 +396,7 @@ describe("SshMachinesSection", () => {
     let resolveTrust: (() => void) | undefined;
     let rejectTrust: ((error: Error) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
     readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
@@ -430,7 +430,7 @@ describe("SshMachinesSection", () => {
   it("does not refresh a removed node after its pending host trust succeeds", async () => {
     let resolveTrust: (() => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
     readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveTrust = resolve; }));
