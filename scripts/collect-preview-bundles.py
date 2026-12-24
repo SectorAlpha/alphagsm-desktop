@@ -42,10 +42,9 @@ def collect(bundle_root, output):
 
 def readme(files, *, target, desktop_revision, core_revision, core_version, run_url, acceptance):
     checksums = "\n".join(f"{sha256(path)}  {path.name}" for path in files)
-    windows = target.startswith("windows-")
-    verify = ("  PowerShell:  Get-FileHash -Algorithm SHA256 <file>\n"
-              if windows else
-              "  Linux:       sha256sum -c SHA256SUMS\n  macOS:       shasum -a 256 -c SHA256SUMS\n")
+    verify = {"windows": "   PowerShell: Get-FileHash -Algorithm SHA256 <file>\n",
+              "macos": "   Terminal:   shasum -a 256 -c SHA256SUMS\n"}.get(
+                  target.split("-")[0], "   Terminal:   sha256sum -c SHA256SUMS\n")
     return f"""AlphaGSM Desktop - UNSIGNED PREVIEW BUILD ({target})
 =====================================================
 
@@ -83,8 +82,8 @@ How to verify
    in to GitHub. Artifacts expire; ask for a new preview build if it has gone.
 2. Compare each installer's SHA-256 with the list above (also in SHA256SUMS):
 {verify}3. The checksum only proves the file matches what this run produced. It does not
-   identify a publisher: anyone with write access to the repository can start
-   a preview build.
+   identify a publisher: anyone who can run workflows or label pull requests
+   in the repository can start a preview build.
 """
 
 
