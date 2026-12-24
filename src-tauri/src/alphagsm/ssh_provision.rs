@@ -1,7 +1,7 @@
 use super::catalog::LocalGameModule;
 use super::ssh_failure::{classify_ssh_failure, SshError};
 use super::ssh_inventory::DISCOVERY_DEADLINE;
-use super::ssh_session::{capture_ssh, spawn_streaming_ssh};
+use super::ssh_session::{capture_ssh, spawn_streaming_ssh, StreamOptions};
 use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -313,19 +313,17 @@ where
         "job:line",
         json!({"jobId": job_id, "line": format!("SSH {}@{}:{}: {}", target.user, target.host, target.port, preview.join(" ")), "stream": "stdout"}),
     );
-    // Keep legacy streaming semantics untouched; a signal/wait failure cannot
-    // mean success for these new provisioning jobs.
-    let emit_stream = emit.clone();
     let result = spawn_streaming_ssh(
-        move |event, mut payload| {
-            if event == "job:finish" && payload["exitCode"].is_null() {
-                payload["exitCode"] = json!(1);
-            }
-            emit_stream(event, payload);
-        },
+        emit.clone(),
         job_id.clone(),
         program.to_path_buf(),
         args,
+        // The helper needs python3, so its 127 is not a missing AlphaGSM path.
+        StreamOptions {
+            target: target.clone(),
+            cancellable: true,
+            classify_remote_status: false,
+        },
     );
     if let Err(error) = &result {
         // A preview has already made this a visible job. Synchronous spawn
