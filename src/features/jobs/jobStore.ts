@@ -41,6 +41,10 @@ const HISTORY_STORAGE_KEY = "alphagsm.jobHistory";
 export const MAX_HISTORY_SIZE = 50;
 export const MAX_JOB_LINES = 1000;
 export const MAX_JOB_PROGRESS = 250;
+export const MAX_SAVED_FAILED_LINES = 50;
+export const MAX_SAVED_LINE_LENGTH = 2000;
+/** Saved output shares the desktop's 4 MiB device-state limit, so it has its own budget. */
+const MAX_SAVED_OUTPUT_BYTES = 1024 * 1024;
 
 function makeJobId(): string {
   return `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -192,16 +196,26 @@ export function loadJobHistory(): JobRecord[] {
 
 /**
  * Persist the job history to localStorage.
- * Caps at MAX_HISTORY_SIZE and strips rawLines to keep storage compact.
+ * Caps at MAX_HISTORY_SIZE and, to keep storage compact, keeps only the last lines of failed jobs' output,
+ * newest jobs first until the output budget is spent.
  * Fails silently (private mode, quota exceeded, etc.).
  */
 export function saveJobHistory(jobs: JobRecord[]): void {
   try {
-    const toStore = jobs.slice(0, MAX_HISTORY_SIZE).map((job) => ({
-      ...job,
-      rawLines: [],
-      progress: job.progress.slice(-MAX_JOB_PROGRESS),
-    }));
+    const encoder = new TextEncoder();
+    let budget = MAX_SAVED_OUTPUT_BYTES;
+    const toStore = jobs.slice(0, MAX_HISTORY_SIZE).map(({ redrawing: _redrawing, ...job }) => {
+      let rawLines: string[] = [];
+      if (job.status === "failed") {
+        const tail = job.rawLines.slice(-MAX_SAVED_FAILED_LINES).map((line) => line.slice(0, MAX_SAVED_LINE_LENGTH));
+        const size = encoder.encode(JSON.stringify(tail)).length;
+        if (size <= budget) {
+          budget -= size;
+          rawLines = tail;
+        }
+      }
+      return { ...job, rawLines, progress: job.progress.slice(-MAX_JOB_PROGRESS) };
+    });
     window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(toStore));
     queueDeviceState();
   } catch {
@@ -221,7 +235,7 @@ export function loadPendingJobs(): JobRecord[] {
 }
 export function savePendingJobs(jobs: readonly JobRecord[]): void {
   try {
-    localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(jobs.map((job) => ({
+    localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(jobs.map(({ redrawing: _redrawing, ...job }) => ({
       ...job, rawLines: [], progress: [],
     }))));
     queueDeviceState();

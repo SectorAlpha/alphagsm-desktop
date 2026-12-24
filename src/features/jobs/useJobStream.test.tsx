@@ -138,7 +138,7 @@ describe("useJobStream ownership", () => {
     expect(hook.result.current.state.error).toBe(diagnostic);
     expect(hook.result.current.state.job?.rawLines).toContain(diagnostic);
     expect(JSON.parse(localStorage.getItem("alphagsm.jobHistory") ?? "[]")).toEqual(
-      expect.arrayContaining([expect.objectContaining({ error: diagnostic, status: "failed", rawLines: [] })]),
+      expect.arrayContaining([expect.objectContaining({ error: diagnostic, status: "failed", rawLines: [diagnostic] })]),
     );
     expect(unlisteners.every((dispose) => dispose.mock.calls.length === 1)).toBe(true);
   });

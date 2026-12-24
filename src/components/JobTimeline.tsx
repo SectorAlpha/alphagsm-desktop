@@ -122,7 +122,11 @@ function JobTimelineEntry({ job, actions, selectedAnchor, onCancel }: {
 
       {failed ? (
         <>
-          {job.error ? <p className="job-entry-error" role="alert">{job.error}</p> : null}
+          <p className="job-entry-error" role="alert">
+            {job.error || (job.rawLines.length > 0
+              ? "This job failed. Check the job output below."
+              : "This job failed. Its output wasn't saved.")}
+          </p>
           {job.errorHint ? <p className="job-entry-hint">{job.errorHint}</p> : null}
         </>
       ) : (

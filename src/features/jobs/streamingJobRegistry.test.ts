@@ -115,7 +115,7 @@ describe("streaming job registry", () => {
     line(start.jobId, "Permission denied (publickey).", "stderr");
     finish(start.jobId, 255);
     expect(registry.getSnapshot().history[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey)." });
-    expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: [] });
+    expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: ["SSH client warning", "Permission denied (publickey)."] });
   });
 
   it("keeps stderr warnings as successful output for native exit 0", async () => {
@@ -239,7 +239,7 @@ describe("streaming job registry", () => {
     line(start.jobId, diagnostic, "stderr");
     finish(start.jobId, 1);
     expect(registry.getSnapshot().history[0]?.status).toBe("failed");
-    expect(loadJobHistory()[0]?.rawLines).toEqual([]);
+    expect(loadJobHistory()[0]?.rawLines).toEqual([diagnostic]);
     expect(loadJobHistory()[0]?.progress).toEqual(expect.arrayContaining([expect.objectContaining({ message: diagnostic })]));
   });
 

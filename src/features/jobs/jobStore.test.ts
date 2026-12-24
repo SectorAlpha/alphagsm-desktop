@@ -8,6 +8,7 @@ import {
   getOverallPercent,
   loadJobHistory,
   saveJobHistory,
+  savePendingJobs,
 } from "./jobStore";
 
 describe("createJobRecord", () => {
@@ -201,6 +202,58 @@ describe("loadJobHistory / saveJobHistory", () => {
     expect(loaded[0]?.rawLines).toEqual([]);
     // "Preparing..." → preparing step; "50%" → downloading step — both parsed
     expect(loaded[0]?.progress).toHaveLength(2);
+  });
+
+  it("failed job output survives reload", () => {
+    let failed = createJobRecord("update");
+    let completed = createJobRecord("update");
+    let cancelled = createJobRecord("backup");
+    for (let i = 0; i < 60; i++) {
+      failed = appendJobLine(failed, `line ${i}`);
+      completed = appendJobLine(completed, `line ${i}`);
+      cancelled = appendJobLine(cancelled, `line ${i}`);
+    }
+    saveJobHistory([
+      finalizeJobRecord(failed, 1),
+      finalizeJobRecord(completed, 0),
+      finalizeJobRecord(cancelled, null, true),
+    ]);
+
+    const loaded = loadJobHistory();
+    expect(loaded[0]?.rawLines).toEqual(Array.from({ length: 50 }, (_, i) => `line ${i + 10}`));
+    expect(loaded[1]?.rawLines).toEqual([]);
+    expect(loaded[2]?.rawLines).toEqual([]);
+  });
+
+  it("caps the length of each saved output line", () => {
+    saveJobHistory([finalizeJobRecord(appendJobLine(createJobRecord("update"), "x".repeat(5000)), 1)]);
+    expect(loadJobHistory()[0]?.rawLines).toEqual(["x".repeat(2000)]);
+  });
+
+  it("keeps saved history small enough for device storage, preferring the newest output", () => {
+    const failed = Array.from({ length: 50 }, (_, i) => {
+      let job = createJobRecord(`cmd-${i}`);
+      for (let line = 0; line < 50; line++) job = appendJobLine(job, "\u00e9".repeat(2000));
+      return finalizeJobRecord(job, 1);
+    });
+    saveJobHistory(failed);
+
+    const stored = localStorage.getItem(TEST_KEY) ?? "";
+    // The desktop refuses to save device state above 4 MiB in total.
+    expect(new TextEncoder().encode(stored).length).toBeLessThan(2 * 1024 * 1024);
+    const loaded = loadJobHistory();
+    expect(loaded).toHaveLength(50);
+    expect(loaded[0]?.rawLines).toHaveLength(50);
+    expect(loaded[49]?.rawLines).toEqual([]);
+  });
+
+  it("does not persist the in-flight redrawing marker", () => {
+    const job = appendJobLine(createJobRecord("update"), "10%", { stream: "stdout", replace: true });
+    saveJobHistory([finalizeJobRecord(job, 1)]);
+    savePendingJobs([{ ...job, target: { transport: "local" } }]);
+
+    expect(localStorage.getItem(TEST_KEY)).not.toContain("redrawing");
+    expect(localStorage.getItem("alphagsm.pendingJobs.v1")).not.toContain("redrawing");
   });
 
   it("caps saved history at 50 records", () => {

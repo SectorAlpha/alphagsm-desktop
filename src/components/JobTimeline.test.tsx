@@ -102,3 +102,15 @@ describe("JobTimeline failure visibility", () => {
     expect(screen.getByText("Server started", { selector: "pre" })).not.toBeVisible();
   });
 });
+
+describe("JobTimeline failed job without a saved reason", () => {
+  it("shows a fallback line for a restored failed job with no error or output", () => {
+    render(<JobTimeline jobs={[finalizeJobRecord(createJobRecord("update"), 7)]} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^This job failed\. Its output wasn't saved\.$/);
+  });
+
+  it("points to the output when a failed job has output but no reason", () => {
+    render(<JobTimeline jobs={[finalizeJobRecord(appendJobLine(createJobRecord("update"), "boom"), 7)]} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/^This job failed\. Check the job output below\.$/);
+  });
+});
