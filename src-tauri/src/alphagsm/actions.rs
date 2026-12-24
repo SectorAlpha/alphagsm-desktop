@@ -214,7 +214,7 @@ mod tests {
             .expect_err("a second action on a busy server must fail fast");
         assert_eq!(
             error,
-            "Another operation is already running on mc-local. Wait for it to finish or cancel it."
+            "Another operation is already running on mc-local. Wait for it to finish, then try again."
         );
         // Read-only commands still answer while the server is busy.
         let status = run_server_command_with_context("mc-local", "status", None, None, &context)

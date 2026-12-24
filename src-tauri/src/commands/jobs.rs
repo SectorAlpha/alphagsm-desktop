@@ -600,6 +600,43 @@ mod cancel_tests {
     }
 
     #[test]
+    fn cancel_releases_the_operation_lock_held_by_a_helper_that_ignores_sigterm() {
+        let root = scratch("stubborn");
+        // The CLI exits on SIGTERM, but a helper in its group ignores it and keeps the
+        // operation lock open as its inherited stdin.
+        let command = script(
+            &root,
+            "trap 'exit 0' TERM\nexec 3<&0\n\
+             sh -c 'trap \"\" TERM; touch \"$0/armed\"; while :; do sleep 0.1; done' \"$1\" <&3 >/dev/null 2>&1 &\n\
+             echo $! > \"$1/helper.pid\"\n\
+             while [ ! -f \"$1/armed\" ]; do sleep 0.05; done\n\
+             echo ready\nwhile :; do sleep 0.1; done\n",
+        );
+        let (sender, events) = channel();
+        let emit = move |event: &str, payload: Value| {
+            let _ = sender.send((event.to_string(), payload));
+        };
+        let lock = std::fs::File::create(root.join("lock")).unwrap();
+        lock.try_lock().unwrap();
+        run_streaming_job(emit, "cancel-stubborn-job".into(), command, Some(lock), "cancel-stubborn-job", true).unwrap();
+        wait_for(&events, super::JOB_LINE_EVENT, Some("ready"));
+        let helper = pid(&root, "helper.pid");
+
+        super::super::job_state::cancel("cancel-stubborn-job").unwrap();
+        let finish = wait_for(&events, super::JOB_FINISH_EVENT, None);
+        assert_eq!(finish["cancelled"], true);
+
+        let retry = std::fs::File::open(root.join("lock")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while retry.try_lock().is_err() {
+            assert!(Instant::now() < deadline, "the operation lock must be free after the cancel grace period");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(eventually_dead(helper), "a helper that ignored SIGTERM must be killed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_job_that_exits_cleanly_after_cancel_is_still_cancelled() {
         let root = scratch("clean");
         let command = script(&root, "trap 'exit 0' TERM\necho ready\nwhile :; do sleep 0.1; done\n");

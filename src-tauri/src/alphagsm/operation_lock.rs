@@ -1,6 +1,7 @@
-/// Shown when a second action targets a server that already has one running.
+/// Shown when a second action targets a server that already has one running. It does not
+/// offer Cancel: start, restart and restore can't be cancelled, and other callers may not be able to.
 pub fn busy_message(server_id: &str) -> String {
-    format!("Another operation is already running on {server_id}. Wait for it to finish or cancel it.")
+    format!("Another operation is already running on {server_id}. Wait for it to finish, then try again.")
 }
 
 pub fn lock_server_operation(context: &super::discovery::DiscoveryContext, server_id: &str) -> Result<std::fs::File, String> {
@@ -32,7 +33,7 @@ mod tests {
         let first = lock_server_operation(&context, "friday").unwrap();
         assert_eq!(
             lock_server_operation(&context, "friday").unwrap_err(),
-            "Another operation is already running on friday. Wait for it to finish or cancel it."
+            "Another operation is already running on friday. Wait for it to finish, then try again."
         );
         let other = lock_server_operation(&context, "saturday").unwrap();
         drop(first);

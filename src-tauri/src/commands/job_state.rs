@@ -58,6 +58,7 @@ impl JobProcess {
             return Ok(());
         }
         terminate(&mut child, false);
+        let group = child.id();
         drop(child);
         let process = Arc::clone(self);
         std::thread::spawn(move || {
@@ -65,6 +66,10 @@ impl JobProcess {
             if let Ok(mut child) = process.child.lock() {
                 if matches!(child.try_wait(), Ok(None)) {
                     terminate(&mut child, true);
+                } else {
+                    // The CLI exited, but a helper that ignored SIGTERM may still hold the
+                    // server's operation lock (it is the inherited stdin), so kill what is left.
+                    kill_leftover_group(group);
                 }
             }
         });
@@ -84,6 +89,20 @@ fn terminate(child: &mut Child, force: bool) {
         unsafe { libc::kill(pid, signal) };
     }
 }
+
+/// Unix: SIGKILL whatever is left of a cancelled CLI's process group after the CLI exited.
+/// While any helper remains, the group keeps its ID, so that ID cannot be reused yet;
+/// when the group is already empty this fails with ESRCH, which is harmless.
+#[cfg(unix)]
+fn kill_leftover_group(group: u32) {
+    let Ok(group) = libc::pid_t::try_from(group) else { return };
+    // SAFETY: plain kill(2) of a process group; failure is ignored.
+    unsafe { libc::kill(-group, libc::SIGKILL) };
+}
+
+/// Windows: the cancel already ended the whole process tree with `taskkill /T /F`.
+#[cfg(not(unix))]
+fn kill_leftover_group(_group: u32) {}
 
 /// Windows: end the CLI's process tree. Only jobs that start no game server get here.
 #[cfg(not(unix))]
@@ -135,7 +154,7 @@ impl Operations {
         if self.entries.iter().any(|(current, job)| target.is_some() && *current == target && job.status == "running") {
             return Err(match target.as_deref().and_then(|value| value.strip_prefix("server:")) {
                 Some(server_id) => crate::alphagsm::operation_lock::busy_message(server_id),
-                None => "Another operation is already running. Wait for it to finish or cancel it.".into(),
+                None => "Another operation is already running. Wait for it to finish, then try again.".into(),
             });
         }
         if self.entries.iter().filter(|(_, job)| job.status == "running").count() >= 32 {
@@ -278,7 +297,17 @@ mod tests {
         state.start("job-1", Some("server:friday".into())).unwrap();
         assert_eq!(
             state.start("job-2", Some("server:friday".into())).unwrap_err(),
-            "Another operation is already running on friday. Wait for it to finish or cancel it."
+            "Another operation is already running on friday. Wait for it to finish, then try again."
+        );
+        state.finish("job-1", Some(0), false);
+    }
+    #[test]
+    fn a_second_operation_on_another_target_says_to_wait_without_offering_cancel() {
+        let mut state = Operations::default();
+        state.start("job-1", Some("local:friday".into())).unwrap();
+        assert_eq!(
+            state.start("job-2", Some("local:friday".into())).unwrap_err(),
+            "Another operation is already running. Wait for it to finish, then try again."
         );
         state.finish("job-1", Some(0), false);
     }
