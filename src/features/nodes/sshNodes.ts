@@ -3,6 +3,7 @@ import type { LocalGameModule, LocalServerCommandResult } from "../local/api";
 import type { SshNode, SshNodeServer } from "../../domain/models";
 import { isTauriRuntime } from "../../platform/runtime";
 import { errorMessage } from "../../platform/errors";
+import { toSshError } from "./sshFailure";
 
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
 const CONSOLE_SESSION_NOT_FOUND_PREFIX = "Console session not found:";
@@ -35,16 +36,6 @@ function assertSshDesktop(): void {
   }
 }
 
-function sshFailure(error: unknown): Error {
-  if (error instanceof Error) {
-    return error;
-  }
-  if (typeof error === "string" && error.length > 0) {
-    return new Error(error);
-  }
-  return new Error("SSH node request failed.");
-}
-
 async function invokeSsh<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   assertSshDesktop();
   try {
@@ -53,7 +44,7 @@ async function invokeSsh<T>(command: string, args?: Record<string, unknown>): Pr
     }
     return await invoke<T>(command, args);
   } catch (error) {
-    throw sshFailure(error);
+    throw toSshError(error);
   }
 }
 

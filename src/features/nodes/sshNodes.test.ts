@@ -205,4 +205,40 @@ describe("sshNodes", () => {
       "Host key for games.example is not trusted yet.",
     );
   });
+
+  it("keeps the kind and fields of a structured bridge failure", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockRejectedValue({
+      kind: "refused",
+      message: "games.example refused the connection on port 22. Is SSH running there?",
+      host: "games.example",
+      port: 22,
+    });
+    const { listSshNodeServers } = await import("./sshNodes");
+    const { sshFailureKind, SshNodeError } = await import("./sshFailure");
+
+    const error = await listSshNodeServers("games-1").catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(SshNodeError);
+    expect(error).toMatchObject({
+      message: "games.example refused the connection on port 22. Is SSH running there?",
+      kind: "refused",
+      details: { host: "games.example", port: 22 },
+    });
+    expect(sshFailureKind(error)).toBe("refused");
+  });
+
+  it("gives a plain string failure no kind", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockRejectedValue("SSH node games-1 was not found.");
+    const { runSshServerCommand } = await import("./sshNodes");
+    const { sshFailureKind } = await import("./sshFailure");
+
+    const error = await runSshServerCommand("games-1", "cs2", "status", null, null).catch(
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toMatchObject({ message: "SSH node games-1 was not found." });
+    expect(sshFailureKind(error)).toBeUndefined();
+  });
 });

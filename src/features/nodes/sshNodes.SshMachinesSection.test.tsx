@@ -8,6 +8,7 @@ import { SshMachinesSection } from "./SshMachinesSection";
 
 afterEach(cleanup);
 
+import { SshNodeError } from "./sshFailure";
 const tauriState = vi.hoisted(() => ({
   enabled: true,
 }));
@@ -125,6 +126,40 @@ describe("SshMachinesSection", () => {
       screen.queryByText("Host key for games.example is already trusted. Refusing to replace it."),
     ).not.toBeInTheDocument();
   });
+
+  it("offers Trust from the failure kind, not from the sentence", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    listSshNodeServersMock.mockRejectedValueOnce(
+      new SshNodeError("Reworded: unknown host key.", "host-key-unknown", { host: "games.example" }),
+    );
+    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 AAA");
+
+    renderSection();
+
+    expect(await screen.findByRole("button", { name: "Trust this host key" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Reworded: unknown host key.");
+  });
+
+  it.each(["host-key-changed", "jump-host-key-changed", "jump-host-key"] as const)(
+    "never offers Trust for a %s failure",
+    async (kind) => {
+      listSshNodesMock.mockResolvedValue([sshNode()]);
+      // Even with the unknown-key sentence, the kind decides.
+      listSshNodeServersMock.mockRejectedValueOnce(
+        new SshNodeError(
+          "games.example's host key isn't trusted yet. Review its fingerprint to trust it.",
+          kind,
+          {},
+        ),
+      );
+
+      renderSection();
+
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(readSshHostKeyMock).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
+    },
+  );
 
   it("does not drop another machine's server list when one host key is trusted", async () => {
     const alpha = sshNode({ id: "alpha", name: "Alpha", host: "alpha.example" });
