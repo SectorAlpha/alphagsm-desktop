@@ -1,9 +1,10 @@
 use super::catalog::LocalGameModule;
-use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
-use super::ssh_session::spawn_streaming_ssh;
-use super::ssh_target::{ssh_bounded_exec_args, SshTarget};
+use super::ssh_failure::{classify_ssh_failure, SshError};
+use super::ssh_inventory::DISCOVERY_DEADLINE;
+use super::ssh_session::{capture_ssh, spawn_streaming_ssh};
+use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde_json::{json, Value};
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use tauri::Emitter;
 
 const HELPER: &str = include_str!("ssh_provision_helper.py");
 const FOLDER_GUARD: &str = include_str!("../../scripts/installation_folder_guard.py");
+const CATALOG_OUTPUT_LIMIT: usize = 4 * 1_048_576;
 
 #[derive(Clone, Copy)]
 pub enum ProvisionAction<'a> {
@@ -100,8 +102,8 @@ pub fn default_remote_installation_folder(
         false,
         None,
     ));
-    let args = ssh_bounded_exec_args(target, known_hosts, &remote)?;
-    let bytes = bounded_folder_discovery(Command::new(program).args(args), Duration::from_secs(6))?;
+    let args = ssh_exec_args(target, known_hosts, &remote)?;
+    let bytes = bounded_folder_discovery(Command::new(program).args(args), DISCOVERY_DEADLINE)?;
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "The SSH node returned an invalid installation folder.".to_string())?;
     let folder = value
@@ -193,22 +195,18 @@ pub fn list_remote_game_modules(
     target: &SshTarget,
     known_hosts: &Path,
 ) -> Result<Vec<LocalGameModule>, SshError> {
-    let args = ssh_bounded_exec_args(
+    let args = ssh_exec_args(
         target,
         known_hosts,
         &helper_argv(target, "catalog", "", "", false, None),
     )?;
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                SshError::from(SshFailure::ClientMissing)
-            } else {
-                SshError::Other(format!("Could not run SSH catalog discovery: {error}"))
-            }
-        })?;
+    let output = capture_ssh(
+        program,
+        &args,
+        target,
+        DISCOVERY_DEADLINE,
+        CATALOG_OUTPUT_LIMIT,
+    )?;
     if !output.status.success() {
         let diagnostic = String::from_utf8_lossy(&output.stderr).trim().to_string();
         // Only ssh's own failures (255 or a signal). A 127 here means the remote
@@ -286,7 +284,7 @@ where
     if let Some(folder) = install_directory {
         validate_remote_install_directory(folder)?;
     }
-    let args = ssh_bounded_exec_args(
+    let args = ssh_exec_args(
         target,
         known_hosts,
         &helper_argv(
@@ -348,6 +346,7 @@ fn quote(value: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::alphagsm::ssh_failure::SshFailure;
     use crate::alphagsm::ssh_target::{parse_ssh_target, SshTargetInput};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

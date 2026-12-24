@@ -7,6 +7,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROBE_LIMIT: Duration = Duration::from_secs(6);
+/// Longer than ssh's ConnectTimeout.
+const SSH_PROBE_LIMIT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT: u64 = 65_536;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -78,7 +80,7 @@ pub fn inspect_ssh(
     }
     collect_telemetry(|operation| {
         let args = remote_probe_args(target, known_hosts, server_id, operation)?;
-        bounded_output(Command::new(program).args(args), PROBE_LIMIT)
+        bounded_output(Command::new(program).args(args), SSH_PROBE_LIMIT)
     })
 }
 
@@ -124,17 +126,7 @@ fn remote_probe_args(
             .extend(["docker", "info", "--format", "{{.ServerVersion}}"].map(str::to_string)),
         _ => return Err("Unsupported telemetry probe.".into()),
     }
-    let mut args = super::ssh_target::ssh_exec_args(target, known_hosts, &remote_argv)?;
-    let destination_index = args.len() - 3;
-    let limits = [
-        "ConnectTimeout=3",
-        "ConnectionAttempts=1",
-        "ServerAliveInterval=2",
-        "ServerAliveCountMax=1",
-    ]
-    .into_iter()
-    .flat_map(|value| ["-o".to_string(), value.to_string()]);
-    args.splice(destination_index..destination_index, limits);
+    let args = super::ssh_target::ssh_exec_args(target, known_hosts, &remote_argv)?;
     Ok(args)
 }
 
@@ -376,8 +368,11 @@ mod tests {
         )
         .unwrap();
         assert!(args.contains(&"StrictHostKeyChecking=yes".into()));
-        assert!(args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ConnectTimeout=10".into()));
+        assert!(!args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ServerAliveInterval=15".into()));
         assert!(args.contains(&"ConnectionAttempts=1".into()));
+        assert!(SSH_PROBE_LIMIT > Duration::from_secs(10));
         assert!(args.contains(&"UserKnownHostsFile=\"/tmp/known hosts\"".into()));
         assert!(args
             .last()
@@ -618,7 +613,7 @@ mod tests {
         let args =
             remote_probe_args(&target, Path::new("known_hosts"), "l4d2", "docker-health").unwrap();
         assert!(args.contains(&"StrictHostKeyChecking=yes".into()));
-        assert!(args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ConnectTimeout=10".into()));
         assert_eq!(args.last().unwrap(), "'timeout' '--signal=TERM' '--kill-after=0.5s' '5s' 'docker' 'info' '--format' '{{.ServerVersion}}'");
         assert!(remote_probe_args(&target, Path::new("known_hosts"), "l4d2", "shell").is_err());
     }
