@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LocalGameModule, LocalServerCommandResult } from "../local/api";
 import type { SshNode, SshNodeServer } from "../../domain/models";
 import { isTauriRuntime } from "../../platform/runtime";
+import { errorMessage } from "../../platform/errors";
 
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
 const CONSOLE_SESSION_NOT_FOUND_PREFIX = "Console session not found:";
@@ -144,7 +145,7 @@ export async function closeSshServerConsole(sessionId: string): Promise<void> {
   try {
     await invokeSsh<void>("close_ssh_server_console_session", { sessionId });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
+    const message = errorMessage(error, "");
     if (message.startsWith(CONSOLE_SESSION_NOT_FOUND_PREFIX)) {
       return;
     }

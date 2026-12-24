@@ -68,6 +68,15 @@ describe("JobsPage", () => {
     expect(native.setup).toHaveBeenCalledTimes(1);
   });
 
+  it("offers setup recovery for a cancelled install", () => {
+    native.enabled = true;
+    const cancelled = finalizeJobRecord(createJobRecord("create", { serverId: "main", target: { transport: "ssh", nodeId: "west" }, install: { moduleId: "rust", runSetup: true } }), null, true);
+    streamingJobRegistry.addHistoryJob(cancelled);
+    render(<MemoryRouter><JobsPage /></MemoryRouter>);
+    expect(screen.queryByRole("region", { name: "Failed operations" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "History" })).getByRole("button", { name: "Check registration" })).toBeInTheDocument();
+  });
+
   it("moves an old install failure into history after a newer setup on that instance", () => {
     native.enabled = true;
     const target = { transport: "ssh" as const, nodeId: "west" };

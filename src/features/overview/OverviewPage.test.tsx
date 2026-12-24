@@ -295,7 +295,7 @@ describe("OverviewPage", () => {
   it("says Sector Alpha when overview sign-in fails with a non-Error", async () => {
     remoteAccessState.remoteAuthAvailable = true;
     remoteAccessState.session = null;
-    loginMock.mockRejectedValue("offline");
+    loginMock.mockRejectedValue({});
     render(
       <MemoryRouter>
         <OverviewPage />
@@ -312,5 +312,49 @@ describe("OverviewPage", () => {
     fireEvent.click(username.closest("form")!.querySelector("button[type='submit']")!);
 
     expect(await screen.findByText("Sector Alpha sign-in failed.")).toBeInTheDocument();
+  });
+});
+
+describe("OverviewPage discovery issues", () => {
+  const issues = [
+    "AlphaGSM was found but can't run: it didn't respond within 30 seconds. Refresh discovery to try again.",
+    "Docker runtime is configured but Docker isn't available: Docker was not found. Install Docker, then refresh discovery.",
+    "Some server definitions can't be read: tf2-main, valheim",
+    "AlphaGSM was found only on PATH (/usr/bin/alphagsm), so the app can't locate its installation folder.",
+  ];
+
+  beforeEach(() => {
+    runtimeState.desktop = true;
+    remoteAccessState.enabled = false;
+    Object.assign(environmentState, { supported: true, alphagsmInstalled: true, issues });
+  });
+
+  it.each(issues)("shows without expanding anything: %s", (issue) => {
+    render(<MemoryRouter><OverviewPage /></MemoryRouter>);
+
+    const shown = screen.getByText(issue);
+    expect(shown.closest("details")).toBeNull();
+    expect(shown.closest("[role=status]")).not.toBeNull();
+    expect(shown.closest("[role=alert]")).toBeNull();
+  });
+
+  it("asks for a fresh check when the user refreshes discovery", () => {
+    render(<MemoryRouter><OverviewPage /></MemoryRouter>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh discovery" }));
+
+    expect(refreshMock).toHaveBeenLastCalledWith(true);
+  });
+
+  it("keeps the hosted web view as it was", () => {
+    runtimeState.desktop = false;
+    Object.assign(environmentState, {
+      supported: false,
+      issues: ["Local AlphaGSM discovery is only available in the desktop app."],
+    });
+    render(<MemoryRouter><OverviewPage /></MemoryRouter>);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Local AlphaGSM discovery is only available in the desktop app.").closest("details")).not.toBeNull();
   });
 });

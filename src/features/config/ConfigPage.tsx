@@ -10,6 +10,7 @@ import {
 import { useLocalEnvironment } from "../local/useLocalEnvironment";
 import configSignalSchematic from "../../assets/page-art/config-signal-schematic.svg";
 import configSignalSchematicLight from "../../assets/page-art/config-signal-schematic-light.svg";
+import { errorMessage } from "../../platform/errors";
 
 const CONFIG_SCOPES: LocalConfigScope[] = ["user", "system"];
 
@@ -29,6 +30,8 @@ export function ConfigPage() {
   const [configStatus, setConfigStatus] = useState<"idle" | "loading" | "saving">("idle");
   const [configError, setConfigError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (status !== "ready") {
@@ -73,6 +76,7 @@ export function ConfigPage() {
       setConfigStatus("loading");
       setConfigError(null);
       setSaveMessage(null);
+      setSaveWarnings([]);
     });
 
     void (async () => {
@@ -94,9 +98,7 @@ export function ConfigPage() {
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : "Failed to read the local AlphaGSM config.";
+          errorMessage(loadError, "Failed to read the local AlphaGSM config.");
         startTransition(() => {
           setConfigFile(null);
           setEditorValue("");
@@ -109,7 +111,7 @@ export function ConfigPage() {
     return () => {
       active = false;
     };
-  }, [environment?.supported, screenshotScenario, selectedScope, status]);
+  }, [environment?.supported, reloadToken, screenshotScenario, selectedScope, status]);
 
   async function handleSave() {
     if (screenshotScenario?.name === "local") {
@@ -133,22 +135,26 @@ export function ConfigPage() {
       setConfigStatus("saving");
       setConfigError(null);
       setSaveMessage(null);
+      setSaveWarnings([]);
     });
 
     try {
-      const nextConfig = await writeLocalConfig(selectedScope, editorValue);
+      const { file: nextConfig, warnings } = await writeLocalConfig(
+        selectedScope,
+        editorValue,
+        configFile?.modifiedMs ?? null,
+      );
       startTransition(() => {
         setConfigFile(nextConfig);
         setEditorValue(nextConfig.contents);
         setConfigStatus("idle");
         setConfigError(nextConfig.readError);
         setSaveMessage(`${getScopeLabel(selectedScope)} saved.`);
+        setSaveWarnings(warnings ?? []);
       });
     } catch (saveError) {
       const message =
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to write the local AlphaGSM config.";
+        errorMessage(saveError, "Failed to write the local AlphaGSM config.");
       startTransition(() => {
         setConfigStatus("idle");
         setConfigError(message);
@@ -156,8 +162,12 @@ export function ConfigPage() {
     }
   }
 
+  // A failed or partial load leaves the editor empty; saving then would replace the
+  // real file with "" (or stale text). Only allow saving once a load has succeeded.
+  const loadFailed = configFile === null || Boolean(configFile.readError);
   const saveDisabled =
-    configStatus === "saving" ||
+    configStatus !== "idle" ||
+    loadFailed ||
     !environment?.supported ||
     screenshotScenario?.name === "authed-remote";
   const configHeroArt = theme === "light" ? configSignalSchematicLight : configSignalSchematic;
@@ -252,6 +262,17 @@ export function ConfigPage() {
 
       {saveMessage ? <div className="status-banner status-banner-success">{saveMessage}</div> : null}
 
+      {saveWarnings.length > 0 ? (
+        <div className="status-banner status-banner-warning" role="status">
+          <p>Saved, but AlphaGSM may not accept these settings:</p>
+          <ul>
+            {saveWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <article className="detail-card page-stack">
         <div className="config-meta">
           <div>
@@ -283,6 +304,21 @@ export function ConfigPage() {
           <button className="action-button" disabled={saveDisabled} onClick={() => void handleSave()} type="button">
             {configStatus === "saving" ? "Saving..." : "Save config"}
           </button>
+          {screenshotScenario ? null : (
+            <button
+              className="action-button action-button-secondary"
+              disabled={configStatus !== "idle" || !environment?.supported}
+              onClick={() => {
+                // Reloading replaces the editor, so ask before throwing away unsaved edits.
+                const unsaved = configFile !== null && editorValue !== configFile.contents;
+                if (unsaved && !window.confirm("Discard your unsaved changes and reload the config from disk?")) return;
+                setReloadToken((token) => token + 1);
+              }}
+              type="button"
+            >
+              Reload from disk
+            </button>
+          )}
         </div>
       </article>
     </section>

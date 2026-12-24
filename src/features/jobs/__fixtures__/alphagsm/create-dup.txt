@@ -1,0 +1,4 @@
+# exit: 1
+--- stdout
+--- stderr
+Can't create server: this instance is already registered. Open it to continue setup.

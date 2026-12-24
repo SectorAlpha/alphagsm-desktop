@@ -9,6 +9,7 @@ import { isTauriRuntime } from "../../platform/runtime";
 import { useAppTheme } from "../../app/theme";
 import backupsVault from "../../assets/page-art/backups-data-vault.svg";
 import backupsVaultLight from "../../assets/page-art/backups-data-vault-light.svg";
+import { errorMessage } from "../../platform/errors";
 
 type BackupAction = "backup" | "restore";
 
@@ -43,7 +44,7 @@ export function BackupsPage() {
     listLocalServerBackupArchives(effectiveServerId).then((names) => {
       if (!cancelled) setArchives(names);
     }).catch((error: unknown) => {
-      if (!cancelled) setArchiveError(error instanceof Error ? error.message : String(error));
+      if (!cancelled) setArchiveError(errorMessage(error, String(error)));
     }).finally(() => { if (!cancelled) setLoadingArchives(false); });
     return () => { cancelled = true; };
   }, [effectiveServerId, archiveRevision, screenshotScenario]);

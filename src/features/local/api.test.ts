@@ -106,6 +106,9 @@ describe("local api", () => {
 
     await expect(discoverLocalEnvironment()).resolves.toEqual(discovery);
     expect(invokeMock).toHaveBeenCalledWith("discover_local_environment");
+
+    await discoverLocalEnvironment(true);
+    expect(invokeMock).toHaveBeenLastCalledWith("discover_local_environment", { refresh: true });
   });
 
   it("inspects the selected game's prerequisites through the desktop bridge", async () => {
@@ -172,28 +175,28 @@ describe("local api", () => {
 
   it("writes a local config file through Tauri", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
-    invokeMock.mockResolvedValue({
-      scope: "system",
-      path: "/workspace/AlphaGSM/alphagsm.conf",
-      exists: true,
-      contents: "[runtime]\nbackend=docker\n",
-      readError: null,
-    });
+    const result = {
+      file: {
+        scope: "system",
+        path: "/workspace/AlphaGSM/alphagsm.conf",
+        exists: true,
+        contents: "[runtime]\nbackend=docker\n",
+        readError: null,
+        modifiedMs: 1700000000000,
+      },
+      warnings: [],
+    };
+    invokeMock.mockResolvedValue(result);
 
     const { writeLocalConfig } = await import("./api");
 
     await expect(
-      writeLocalConfig("system", "[runtime]\nbackend=docker\n"),
-    ).resolves.toEqual({
-      scope: "system",
-      path: "/workspace/AlphaGSM/alphagsm.conf",
-      exists: true,
-      contents: "[runtime]\nbackend=docker\n",
-      readError: null,
-    });
+      writeLocalConfig("system", "[runtime]\nbackend=docker\n", 1699999999000),
+    ).resolves.toEqual(result);
     expect(invokeMock).toHaveBeenCalledWith("write_local_config", {
       scope: "system",
       contents: "[runtime]\nbackend=docker\n",
+      expectedModifiedMs: 1699999999000,
     });
   });
 
@@ -549,6 +552,18 @@ describe("local api", () => {
     });
   });
 
+  it("tells the desktop bridge when the console view is ready", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue(undefined);
+
+    const { markLocalServerConsoleReady } = await import("./api");
+
+    await markLocalServerConsoleReady("console-session-1");
+    expect(invokeMock).toHaveBeenCalledWith("local_server_console_ready", {
+      sessionId: "console-session-1",
+    });
+  });
+
   it("runs an allowlisted local server command through Tauri", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
     const result: LocalServerCommandResult = {
@@ -786,10 +801,12 @@ describe("local api", () => {
 describe("backup archive bridge", () => {
  it("binds listing and restore to the selected server and exact archive filename", async () => {
   isTauriRuntimeMock.mockReturnValue(true);
-  const {listLocalServerBackupArchives, runLocalServerJobStreaming} = await import("./api");
+  const {listLocalServerBackupArchives, runLocalServerJobStreaming, cancelLocalJob} = await import("./api");
   await listLocalServerBackupArchives("friday.vanilla");
   expect(invokeMock).toHaveBeenCalledWith("list_local_server_backup_archives", {serverId:"friday.vanilla"});
   await runLocalServerJobStreaming("restore-job","friday.vanilla","restore","full 2026.zip");
   expect(invokeMock).toHaveBeenCalledWith("run_local_server_job_streaming", {jobId:"restore-job",serverId:"friday.vanilla",command:"restore",archive:"full 2026.zip"});
+  await cancelLocalJob("restore-job");
+  expect(invokeMock).toHaveBeenCalledWith("cancel_local_job", {jobId:"restore-job"});
  });
 });
