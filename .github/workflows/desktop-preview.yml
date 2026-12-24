@@ -22,7 +22,7 @@ on:
           - windows-linux
           - all-hosted
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [opened, labeled, synchronize, reopened]
 
 permissions:
   contents: read
