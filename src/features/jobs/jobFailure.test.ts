@@ -178,6 +178,36 @@ describe("summarizeJobFailure rules", () => {
     })).toEqual({ kind: "docker", message: "Can't start mc1: Docker daemon not reachable", hint: "Start Docker Desktop." });
   });
 
+  it("passes an SSH connection refusal through as the reason instead of a download failure", () => {
+    expect(summarizeJobFailure({
+      stdout: [], stderr: ["ssh: connect to host box port 22: Connection refused"], exitCode: 255, command: "setup",
+    })).toMatchObject({ kind: "generic", message: "ssh: connect to host box port 22: Connection refused" });
+  });
+
+  it.each(["stop", "status"])("does not call a refused connection during %s a download failure", (command) => {
+    const summary = summarizeJobFailure({
+      stdout: [], stderr: ["Error running command", "RCON: [Errno 111] Connection refused"], exitCode: 1, command,
+    });
+    expect(summary).toMatchObject({ kind: "generic", message: "RCON: [Errno 111] Connection refused" });
+  });
+
+  it("treats a refused connection during setup as a download failure", () => {
+    expect(summarizeJobFailure({
+      stdout: [], stderr: ["Error running command", "[Errno 111] Connection refused"], exitCode: 1, command: "setup",
+    }).kind).toBe("download");
+  });
+
+  it("does not let a retried download or game log on stdout override the stderr reason", () => {
+    expect(summarizeJobFailure({
+      stdout: [
+        "Error downloading server.jar: [Errno 111] Connection refused", "Retrying in 5 seconds...", "Downloaded server.jar",
+        "[Server] Cannot connect to the Docker daemon (game log noise)",
+      ],
+      stderr: ["Error running command", "Java is required but was not found"],
+      exitCode: 1, command: "setup",
+    })).toMatchObject({ kind: "generic", message: "Java is required but was not found" });
+  });
+
   it("detects a busy server", () => {
     expect(summarizeJobFailure({
       stdout: [], stderr: ["Error running command", "Server state is busy: backup in progress"], exitCode: 1, command: "start",

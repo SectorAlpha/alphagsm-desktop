@@ -47,6 +47,11 @@ const HELP_START = [
   /^\S*alphagsm\S*\s+(SERVER|COUNT|--)/i,
   /^Everyday flow:/,
 ];
+/** True when a line opens AlphaGSM's help dump; collectors stop keeping a stream's diagnostics from here. */
+export function isHelpStart(line: string): boolean {
+  const trimmed = line.trim();
+  return HELP_START.some((pattern) => pattern.test(trimmed));
+}
 /** Copyright footer lines that may appear without the rest of the help dump. */
 const FOOTER = [/^Licensed under /, /^Developed by /, /^full list of contributors/, /^Source and issues:/, /^Docs:/, /^Contact:/];
 const ERROR_BANNER = /^Error running command$/i;
@@ -56,7 +61,7 @@ function meaningful(lines: readonly string[]): string[] {
   const kept: string[] = [];
   for (const raw of lines) {
     const line = raw.trim();
-    if (HELP_START.some((pattern) => pattern.test(line))) break;
+    if (isHelpStart(line)) break;
     if (!line || FOOTER.some((pattern) => pattern.test(line)) || NOISE.some((pattern) => pattern.test(line))) continue;
     kept.push(line);
   }
@@ -83,10 +88,16 @@ function findReason(stderr: string[], stdout: string[]): string | undefined {
   return last?.replace(/^Error:\s*/, "");
 }
 
-function classify(lines: string[]): JobFailureKind | undefined {
-  const text = lines.join("\n");
+/** Commands whose refused connections can only be a failed download. */
+const DOWNLOADING_COMMANDS = new Set(["setup", "update", "create"]);
+
+function classify(lines: string[], command: string): JobFailureKind | undefined {
+  // SSH transport errors pass through as the reason; a later SSH-aware summary classifies them.
+  const candidates = lines.filter((line) => !/^ssh:/i.test(line));
+  const text = candidates.join("\n");
   if (/Cannot connect to the Docker daemon|Docker daemon not reachable|Error executing docker/i.test(text)) return "docker";
-  if (/Connection refused|Error downloading|can't download/i.test(text)) return "download";
+  if (/Error downloading|can't download/i.test(text)
+    || (DOWNLOADING_COMMANDS.has(command) && /Connection refused/i.test(text))) return "download";
   if (/Server state is busy/i.test(text)) return "busy";
   if (/isn't set up yet/i.test(text)) return "not-set-up";
   return undefined;
@@ -138,7 +149,8 @@ export function summarizeJobFailure(input: JobFailureInput): JobFailureSummary {
   const stderr = meaningful(input.stderr);
   const stdout = meaningful(input.stdout);
   const all = [...stderr, ...stdout];
-  const kind = classify(all);
+  // stdout carries progress, retries and game logs, so it only classifies a failure when stderr is silent.
+  const kind = classify(stderr.length ? stderr : stdout, input.command);
 
   // Improved CLI format: "Error: <what>: <why>" then an optional "Hint: <next step>".
   const errorAt = stderr.findIndex((line) => /^Error:\s*\S/.test(line));

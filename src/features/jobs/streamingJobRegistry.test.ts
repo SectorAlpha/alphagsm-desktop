@@ -2,6 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStreamingJobRegistry } from "./streamingJobRegistry";
 import { createJobRecord, finalizeJobRecord, loadJobHistory, MAX_HISTORY_SIZE } from "./jobStore";
 import type { JobFinishEvent, JobLineEvent } from "../local/api";
+import unknownStart from "./__fixtures__/alphagsm/unknown-start.txt?raw";
+import badSubcommand from "./__fixtures__/alphagsm/bad-subcommand.txt?raw";
+import reservedName from "./__fixtures__/alphagsm/reserved-name.txt?raw";
+
+/** Split a captured fixture (see jobFailure.test.ts for the format) into its stderr lines. */
+function fixtureStderr(text: string) {
+  const lines = text.split("\n");
+  return lines.slice(lines.indexOf("--- stderr") + 1);
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -46,7 +55,9 @@ describe("streaming job registry", () => {
     });
     await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
     expect(registry.getSnapshot().activeJobs).toHaveLength(0);
-    expect(registry.getSnapshot().history[0]?.serverId).toBe("friday");
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      serverId: "friday", exitCode: null, failureKind: "interrupted", error: "The operation stopped before it finished.",
+    });
   });
 
   it("reconciles an existing worker even when checkpoint storage is full", async () => {
@@ -155,6 +166,34 @@ describe("streaming job registry", () => {
     const job = registry.getSnapshot().history[0];
     expect(job).toMatchObject({ error: "Java was not found", failureKind: "generic" });
     expect(job?.errorHint).toContain("exit code 1");
+  });
+
+  it.each([
+    ["unknown-start", unknownStart, "start", "nosuch", "AlphaGSM can't find server 'nosuch'."],
+    ["bad-subcommand", badSubcommand, "update", "mc1", "This AlphaGSM version doesn't support 'update'."],
+    ["reserved-name", reservedName, "create", "status", "'status' can't be used as a server name because it matches an AlphaGSM command."],
+  ])("keeps the %s reason that AlphaGSM prints before its help dump", async (_name, text, command, serverId, error) => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob(command, serverId, serverId, async (id) => id, { transport: "local" })!;
+    await start.completion;
+    const stderr = fixtureStderr(text);
+    expect(stderr.length).toBeGreaterThan(60);
+    for (const entry of stderr) line(start.jobId, entry, "stderr");
+    finish(start.jobId, 2);
+    expect(registry.getSnapshot().history[0]?.error).toBe(error);
+  });
+
+  it("summarizes a reconciled local failure with its hint and kind", async () => {
+    const pending = createJobRecord("setup", { serverId: "mc1", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "failed", exitCode: 3, lines: ["Error running command", "'exe_name'"] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      exitCode: 3, failureKind: "not-set-up", error: "This server isn't set up yet.", errorHint: "Run Download & set up first.",
+    });
   });
 
   it("keeps only the last 40 lines of each stream for the failure summary", async () => {

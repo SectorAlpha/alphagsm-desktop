@@ -7,7 +7,7 @@ import {
   appendJobLine, createJobRecord, finalizeJobRecord, loadJobHistory, saveJobHistory,
   loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
 } from "./jobStore";
-import { summarizeJobFailure, type JobFailureSummary } from "./jobFailure";
+import { isHelpStart, summarizeJobFailure, type JobFailureSummary } from "./jobFailure";
 
 type Dispose = () => void;
 const MAX_STDERR_DIAGNOSTIC_LENGTH = 4096;
@@ -30,14 +30,22 @@ export type SharedJobsSnapshot = {
   readonly jobs: readonly JobRecord[];
 };
 export type InvokeStreamingJob = (jobId: string) => Promise<string>;
-type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; stdoutTail: string[]; stderrTail: string[] };
+/** The last diagnostic lines of one stream, frozen once AlphaGSM starts printing its help dump. */
+type DiagnosticTail = { lines: string[]; inHelp: boolean };
+type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; stdoutTail: DiagnosticTail; stderrTail: DiagnosticTail };
 
-function newCollector(job: JobRecord): Collector {
-  return { job, settled: false, disposers: [], stdoutTail: [], stderrTail: [] };
+function newTail(): DiagnosticTail {
+  return { lines: [], inHelp: false };
 }
-function remember(tail: string[], line: string) {
-  tail.push(line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH));
-  if (tail.length > DIAGNOSTIC_TAIL_LINES) tail.shift();
+function newCollector(job: JobRecord): Collector {
+  return { job, settled: false, disposers: [], stdoutTail: newTail(), stderrTail: newTail() };
+}
+// AlphaGSM prints the reason first and then up to ~100 lines of help, so lines from the help start on are not kept.
+function remember(tail: DiagnosticTail, line: string) {
+  if (!tail.inHelp && isHelpStart(line)) tail.inHelp = true;
+  if (tail.inHelp) return;
+  tail.lines.push(line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH));
+  if (tail.lines.length > DIAGNOSTIC_TAIL_LINES) tail.lines.shift();
 }
 
 function immutableJob(job: JobRecord): JobRecord {
@@ -129,8 +137,8 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
           return;
         }
         settle(collector, event.exitCode, undefined, summarizeJobFailure({
-          stdout: collector.stdoutTail,
-          stderr: collector.stderrTail,
+          stdout: collector.stdoutTail.lines,
+          stderr: collector.stderrTail.lines,
           exitCode: event.exitCode,
           command: collector.job.command,
           serverId: collector.job.serverId,
@@ -162,8 +170,16 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
         for (const line of current.lines) collector.job = immutableJob(appendJobLine(collector.job, line));
         if (!collector.settled) {
           if (current.status === "running") publish();
-          else settle(collector, current.status === "completed" ? 0 : 1,
-            current.status === "completed" ? undefined : current.lines.at(-1) ?? "Setup was interrupted. Check the installation before retrying.");
+          else if (current.status === "completed") settle(collector, 0);
+          else {
+            // The native job state does not separate streams; summarize its lines as one stream.
+            const tail = newTail();
+            for (const line of current.lines) remember(tail, line);
+            const exitCode = current.status === "interrupted" ? null : current.exitCode ?? 1;
+            settle(collector, exitCode, undefined, summarizeJobFailure({
+              stdout: tail.lines, stderr: [], exitCode, command: collector.job.command, serverId: collector.job.serverId,
+            }));
+          }
         }
         return id;
       }, false));
