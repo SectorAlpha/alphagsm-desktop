@@ -12,6 +12,7 @@ export type SshFailureKind =
   | "refused"
   | "unreachable"
   | "timed-out"
+  | "still-running"
   | "connection-lost"
   | "client-missing"
   | "remote-command-missing"
@@ -24,6 +25,8 @@ export type SshFailureDetails = {
   jump?: string;
   what?: string;
   path?: string;
+  command?: string;
+  seconds?: number;
 };
 
 export class SshNodeError extends Error {

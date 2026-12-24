@@ -80,9 +80,12 @@ pub fn parse_ssh_target(input: SshTargetInput) -> Result<SshTarget, String> {
     })
 }
 
+/// How long ssh may spend connecting to each hop.
+pub const CONNECT_TIMEOUT_SECS: u32 = 10;
+
 /// Limits on every connection, so an unreachable or silent machine cannot hang ssh.
 const BOUNDED_OPTIONS: [(&str, u32); 4] = [
-    ("ConnectTimeout", 10),
+    ("ConnectTimeout", CONNECT_TIMEOUT_SECS),
     ("ConnectionAttempts", 1),
     ("ServerAliveInterval", 15),
     ("ServerAliveCountMax", 3),
