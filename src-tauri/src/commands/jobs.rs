@@ -105,14 +105,15 @@ fn spawn_streaming_prepared_command(
         let stdout_thread = stdout_pipe.map(|pipe| {
             let reader = BufReader::new(pipe);
             std::thread::spawn(move || {
-                let _ = read_output_lines(reader, |line| {
-                    super::job_state::line(&jid_stdout, line.clone());
+                let _ = read_output_lines(reader, |line, replace| {
+                    super::job_state::update(&jid_stdout, line.clone(), "stdout", replace);
                     let _ = app_stdout.emit(
                         JOB_LINE_EVENT,
                         RunnerLineEvent {
                             job_id: jid_stdout.clone(),
                             line,
                             stream: "stdout".to_string(),
+                            replace,
                         },
                     );
                 });
@@ -124,14 +125,15 @@ fn spawn_streaming_prepared_command(
         let stderr_thread = stderr_pipe.map(|pipe| {
             let reader = BufReader::new(pipe);
             std::thread::spawn(move || {
-                let _ = read_output_lines(reader, |line| {
-                    super::job_state::line(&jid_stderr, line.clone());
+                let _ = read_output_lines(reader, |line, replace| {
+                    super::job_state::update(&jid_stderr, line.clone(), "stderr", replace);
                     let _ = app_stderr.emit(
                         JOB_LINE_EVENT,
                         RunnerLineEvent {
                             job_id: jid_stderr.clone(),
                             line,
                             stream: "stderr".to_string(),
+                            replace,
                         },
                     );
                 });

@@ -815,6 +815,8 @@ export type JobLineEvent = {
   jobId: string;
   line: string;
   stream: "stdout" | "stderr";
+  /** A redrawn progress line: the next one from the same stream replaces it. */
+  replace?: boolean;
 };
 
 export type JobFinishEvent = {

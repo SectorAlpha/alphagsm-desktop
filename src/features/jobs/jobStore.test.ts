@@ -272,3 +272,24 @@ describe("persisted history validation", () => {
     expect(loadJobHistory()).toEqual([{ ...saved, rawLines: [], progress: [] }]);
   });
 });
+
+describe("replaceable progress updates", () => {
+  const update = { stream: "stdout", replace: true } as const;
+
+  it("keeps one line for 500 updates followed by a normal line", () => {
+    let job = createJobRecord("setup");
+    for (let index = 1; index <= 500; index++) job = appendJobLine(job, `${index / 5}% ${index} / 500`, update);
+    job = appendJobLine(job, "Extracting archive", { stream: "stdout" });
+    expect(job.rawLines).toEqual(["100% 500 / 500", "Extracting archive"]);
+    expect(getOverallPercent(job)).toBe(100);
+  });
+
+  it("appends after a normal line or an update from the other stream", () => {
+    let job = appendJobLine(createJobRecord("setup"), "Fetching", { stream: "stdout" });
+    job = appendJobLine(job, "5%", update);
+    job = appendJobLine(job, "warning", { stream: "stderr", replace: true });
+    job = appendJobLine(job, "10%", update);
+    job = appendJobLine(job, "20%", update);
+    expect(job.rawLines).toEqual(["Fetching", "5%", "warning", "20%"]);
+  });
+});

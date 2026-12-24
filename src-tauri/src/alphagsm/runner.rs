@@ -10,6 +10,9 @@ pub struct RunnerLineEvent {
     pub job_id: String,
     pub line: String,
     pub stream: String,
+    /// A redrawn progress line: the next one from the same stream replaces it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -62,7 +62,7 @@ describe("JobTimeline job attribution and progress", () => {
 function notSetUpStartJob(): JobRecord {
   const stderr = startNotSetup.split("--- stderr\n")[1].trim().split("\n");
   const failure = summarizeJobFailure({ stdout: [], stderr, exitCode: 3, command: "start", serverId: "main" });
-  const job = stderr.reduce(appendJobLine, createJobRecord("start", { serverId: "main" }));
+  const job = stderr.reduce((record, line) => appendJobLine(record, line), createJobRecord("start", { serverId: "main" }));
   return { ...finalizeJobRecord(job, 3), error: failure.message, errorHint: failure.hint, failureKind: failure.kind };
 }
 

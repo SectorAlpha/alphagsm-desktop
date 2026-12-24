@@ -305,6 +305,7 @@ where
         job_id: job_id.to_string(),
         line,
         stream: stream.to_string(),
+        replace: false,
     })
     .unwrap_or(Value::Null);
     emit(JOB_LINE_EVENT, payload);

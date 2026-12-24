@@ -37,7 +37,7 @@ function fixture() {
   const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish });
   return {
     registry, listenLine, listenFinish, disposers,
-    line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout") => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream }); },
+    line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout", replace?: boolean) => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream, replace }); },
     finish: (jobId: string, exitCode: number | null = 0) => { for (const handler of [...finishHandlers]) handler({ jobId, exitCode }); },
   };
 }
@@ -206,6 +206,18 @@ describe("streaming job registry", () => {
     finish(start.jobId, 1);
     // The KeyError scrolled out of the stderr tail, so the newest retained line is the reason.
     expect(registry.getSnapshot().history[0]).toMatchObject({ error: "stderr detail 39", failureKind: "generic" });
+  });
+
+  it("counts redrawn progress once so it cannot push out the failure reason", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    for (let index = 0; index < 500; index++) line(start.jobId, `${index / 5}% fetched`, "stderr", true);
+    finish(start.jobId, 1);
+    expect(registry.getSnapshot().history[0]).toMatchObject({ failureKind: "not-set-up" });
+    expect(registry.getSnapshot().history[0]?.rawLines).toHaveLength(3);
   });
 
   it("bounds retained stderr diagnostics before archiving a failed native execution", async () => {

@@ -26,6 +26,8 @@ export type JobRecord = {
   exitCode: number | null;
   progress: JobProgress[];
   rawLines: string[];
+  /** Set while the last raw line is a progress update from this stream. */
+  redrawing?: "stdout" | "stderr" | null;
   target?: JobTarget;
   install?: InstallIntent;
   error?: string | null;
@@ -64,11 +66,18 @@ export function createJobRecord(
   };
 }
 
-export function appendJobLine(job: JobRecord, line: string): JobRecord {
+export function appendJobLine(
+  job: JobRecord,
+  line: string,
+  source?: { stream: "stdout" | "stderr"; replace?: boolean },
+): JobRecord {
   const progress = parseProgressLine(line);
+  const redrawing = source?.replace ? source.stream : null;
+  const kept = redrawing && job.redrawing === redrawing ? job.rawLines.slice(0, -1) : job.rawLines;
   return {
     ...job,
-    rawLines: [...job.rawLines, line].slice(-MAX_JOB_LINES),
+    redrawing,
+    rawLines: [...kept, line].slice(-MAX_JOB_LINES),
     progress: progress ? [...job.progress, progress].slice(-MAX_JOB_PROGRESS) : job.progress,
   };
 }

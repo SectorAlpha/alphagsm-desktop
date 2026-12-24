@@ -32,19 +32,22 @@ export type SharedJobsSnapshot = {
 };
 export type InvokeStreamingJob = (jobId: string) => Promise<string>;
 /** The last diagnostic lines of one stream, frozen once AlphaGSM starts printing its help dump. */
-type DiagnosticTail = { lines: string[]; inHelp: boolean };
+type DiagnosticTail = { lines: string[]; inHelp: boolean; redrawing: boolean };
 type Collector = { job: JobRecord; settled: boolean; disposers: Dispose[]; stdoutTail: DiagnosticTail; stderrTail: DiagnosticTail };
 
 function newTail(): DiagnosticTail {
-  return { lines: [], inHelp: false };
+  return { lines: [], inHelp: false, redrawing: false };
 }
 function newCollector(job: JobRecord): Collector {
   return { job, settled: false, disposers: [], stdoutTail: newTail(), stderrTail: newTail() };
 }
 // AlphaGSM prints the reason first and then up to ~100 lines of help, so lines from the help start on are not kept.
-function remember(tail: DiagnosticTail, line: string) {
+function remember(tail: DiagnosticTail, line: string, replace = false) {
   if (!tail.inHelp && isHelpStart(line)) tail.inHelp = true;
   if (tail.inHelp) return;
+  // Redrawn progress keeps one slot, so it cannot push the reason out.
+  if (replace && tail.redrawing) tail.lines.pop();
+  tail.redrawing = replace;
   tail.lines.push(line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH));
   if (tail.lines.length > DIAGNOSTIC_TAIL_LINES) tail.lines.shift();
 }
@@ -126,8 +129,8 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     try {
       acquired(collector, await dependencies.listenLine((event) => {
         if (collector.settled || event.jobId !== id) return;
-        remember(event.stream === "stderr" ? collector.stderrTail : collector.stdoutTail, event.line);
-        collector.job = immutableJob(appendJobLine(collector.job, event.line));
+        remember(event.stream === "stderr" ? collector.stderrTail : collector.stdoutTail, event.line, event.replace);
+        collector.job = immutableJob(appendJobLine(collector.job, event.line, event));
         publish();
       }));
       if (collector.settled) return id;

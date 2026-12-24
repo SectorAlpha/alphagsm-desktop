@@ -622,6 +622,7 @@ pub async fn install_windows_terraria_prerequisite(
                     job_id: job_id.clone(),
                     line: line.into(),
                     stream: "stdout".into(),
+                    replace: false,
                 },
             );
         };
@@ -644,6 +645,7 @@ pub async fn install_windows_terraria_prerequisite(
                         job_id: job_id.clone(),
                         line: error,
                         stream: "stderr".into(),
+                        replace: false,
                     },
                 );
                 1

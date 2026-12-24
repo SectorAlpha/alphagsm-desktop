@@ -16,7 +16,7 @@ pub async fn setup_local_alphagsm_streaming(job_id: String, app: tauri::AppHandl
             install_local_alphagsm_with_progress(&resources, &mut |line| {
                 super::job_state::line(&job_id, line.into());
                 let _ = app.emit(super::jobs::JOB_LINE_EVENT, RunnerLineEvent {
-                    job_id: job_id.clone(), line: line.into(), stream: "stdout".into(),
+                    job_id: job_id.clone(), line: line.into(), stream: "stdout".into(), replace: false,
                 });
             })
         })).unwrap_or_else(|_| Err("Computer setup stopped unexpectedly. Check setup and retry.".to_string()));
@@ -26,7 +26,7 @@ pub async fn setup_local_alphagsm_streaming(job_id: String, app: tauri::AppHandl
             Err(error) => {
                 super::job_state::line(&job_id, error.clone());
                 let _ = app.emit(super::jobs::JOB_LINE_EVENT, RunnerLineEvent {
-                    job_id: job_id.clone(), line: error, stream: "stderr".into(),
+                    job_id: job_id.clone(), line: error, stream: "stderr".into(), replace: false,
                 });
                 1
             }

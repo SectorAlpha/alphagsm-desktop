@@ -9,6 +9,9 @@ pub struct LocalJobState {
     pub status: String,
     pub exit_code: Option<i32>,
     pub lines: Vec<String>,
+    /// Set while the last line is a progress update from this stream.
+    #[serde(skip)]
+    redrawing: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -32,7 +35,7 @@ impl Operations {
         let activity = super::update_activity::begin_job()?;
         self.active.insert(job_id.into(), activity);
         self.entries.push_back((target, LocalJobState {
-            job_id: job_id.into(), status: "running".into(), exit_code: None, lines: vec![],
+            job_id: job_id.into(), status: "running".into(), exit_code: None, lines: vec![], redrawing: None,
         }));
         while self.entries.len() > 64 {
             if let Some(index) = self.entries.iter().position(|(_, job)| job.status != "running") {
@@ -43,6 +46,10 @@ impl Operations {
     }
 
     fn line(&mut self, id: &str, line: String) {
+        self.update(id, line, "", false);
+    }
+
+    fn update(&mut self, id: &str, line: String, stream: &'static str, replace: bool) {
         if let Some((_, job)) = self.entries.iter_mut().find(|(_, job)| job.job_id == id) {
             let mut bounded = line;
             if bounded.len() > 65536 {
@@ -50,6 +57,10 @@ impl Operations {
                 while !bounded.is_char_boundary(end) { end -= 1; }
                 bounded.truncate(end);
             }
+            if replace && job.redrawing == Some(stream) {
+                job.lines.pop();
+            }
+            job.redrawing = replace.then_some(stream);
             job.lines.push(bounded);
             if job.lines.len() > 1000 { job.lines.remove(0); }
         }
@@ -68,6 +79,7 @@ impl Operations {
             .unwrap_or_else(|| LocalJobState {
                 job_id: id.into(), status: "interrupted".into(), exit_code: None,
                 lines: vec!["The app reopened without this operation’s result. Check the installation before continuing.".into()],
+                redrawing: None,
             })
     }
 }
@@ -81,6 +93,9 @@ pub fn start(job_id: &str, target: Option<String>) -> Result<(), String> {
 }
 pub fn line(job_id: &str, value: String) {
     if let Ok(mut state) = operations().lock() { state.line(job_id, value); }
+}
+pub fn update(job_id: &str, value: String, stream: &'static str, replace: bool) {
+    if let Ok(mut state) = operations().lock() { state.update(job_id, value, stream, replace); }
 }
 pub fn finish(job_id: &str, exit_code: Option<i32>) {
     if let Ok(mut state) = operations().lock() { state.finish(job_id, exit_code); }
@@ -96,6 +111,18 @@ mod tests {
     #[test]
     fn reopening_never_invents_a_success() {
         assert_eq!(Operations::default().get("old-operation").status, "interrupted");
+    }
+    #[test]
+    fn progress_updates_replace_each_other_per_stream() {
+        let mut state = Operations::default();
+        state.start("job-1", None).unwrap();
+        state.line("job-1", "Fetching".into());
+        state.update("job-1", "5%".into(), "stdout", true);
+        state.update("job-1", "99%".into(), "stdout", true);
+        state.update("job-1", "warning".into(), "stderr", true);
+        state.update("job-1", "100%".into(), "stdout", true);
+        state.update("job-1", "Done".into(), "stdout", false);
+        assert_eq!(state.get("job-1").lines, vec!["Fetching", "99%", "warning", "100%", "Done"]);
     }
     #[test]
     fn only_one_writer_can_run_per_target_and_outputs_are_retained() {
