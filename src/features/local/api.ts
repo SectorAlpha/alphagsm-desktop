@@ -638,6 +638,20 @@ export async function connectLocalServerConsole(
   });
 }
 
+/**
+ * Tells the desktop bridge the console listeners are registered. Output and exit that
+ * arrived since connecting are delivered only after this, so none of it is lost.
+ */
+export async function markLocalServerConsoleReady(sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_ONLY_SERVER_MESSAGE);
+  }
+
+  await invoke("local_server_console_ready", {
+    sessionId,
+  });
+}
+
 export async function sendLocalServerConsoleInput(
   sessionId: string,
   input: string,

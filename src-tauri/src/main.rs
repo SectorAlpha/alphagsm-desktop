@@ -84,6 +84,7 @@ fn main() {
             commands::server::archive_local_server_path,
             commands::server::extract_local_server_archive,
             commands::server::connect_local_server_console,
+            commands::server::local_server_console_ready,
             commands::server::send_local_server_console_input,
             commands::server::resize_local_server_console_session,
             commands::server::close_local_server_console_session,

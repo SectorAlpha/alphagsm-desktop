@@ -10,6 +10,8 @@ const jobBridge = vi.hoisted(() => ({
   tauri: false,
   run: vi.fn(),
   finishHandlers: new Set<(event: { payload: { jobId: string; exitCode: number | null } }) => void>(),
+  consoleHandlers: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+  calls: [] as string[],
 }));
 vi.mock("../../platform/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../platform/runtime")>();
@@ -21,6 +23,14 @@ vi.mock("@tauri-apps/api/event", async (importOriginal) => {
     ...actual,
     listen: async (name: string, handler: (event: { payload: { jobId: string; exitCode: number | null } }) => void) => {
       if (!jobBridge.tauri) return actual.listen(name, handler);
+      if (name.startsWith("alphagsm-console-")) {
+        jobBridge.calls.push(`listen:${name}`);
+        const handlers = jobBridge.consoleHandlers.get(name) ?? new Set();
+        jobBridge.consoleHandlers.set(name, handlers);
+        const consoleHandler = handler as (event: { payload: unknown }) => void;
+        handlers.add(consoleHandler);
+        return () => { handlers.delete(consoleHandler); };
+      }
       if (name !== "job:finish") return () => undefined;
       jobBridge.finishHandlers.add(handler);
       return () => { jobBridge.finishHandlers.delete(handler); };
@@ -47,6 +57,8 @@ const {
   archiveLocalServerPathMock,
   extractLocalServerArchiveMock,
   connectLocalServerConsoleMock,
+  markLocalServerConsoleReadyMock,
+  closeLocalServerConsoleSessionMock,
   runLocalServerCommandMock,
   readLocalServerActivityMock,
   readLocalServerSchedulesMock,
@@ -97,6 +109,8 @@ const {
   archiveLocalServerPathMock: vi.fn(),
   extractLocalServerArchiveMock: vi.fn(),
   connectLocalServerConsoleMock: vi.fn(),
+  markLocalServerConsoleReadyMock: vi.fn(),
+  closeLocalServerConsoleSessionMock: vi.fn(),
   runLocalServerCommandMock: vi.fn(),
   readLocalServerActivityMock: vi.fn(),
   readLocalServerSchedulesMock: vi.fn(),
@@ -189,6 +203,8 @@ vi.mock("../local/api", () => ({
   archiveLocalServerPath: archiveLocalServerPathMock,
   extractLocalServerArchive: extractLocalServerArchiveMock,
   connectLocalServerConsole: connectLocalServerConsoleMock,
+  markLocalServerConsoleReady: markLocalServerConsoleReadyMock,
+  closeLocalServerConsoleSession: closeLocalServerConsoleSessionMock,
   runLocalServerCommand: runLocalServerCommandMock,
   readLocalServerActivity: readLocalServerActivityMock,
   readLocalServerSchedules: readLocalServerSchedulesMock,
@@ -268,6 +284,8 @@ describe("ServerDetailPage", () => {
     archiveLocalServerPathMock.mockReset();
     extractLocalServerArchiveMock.mockReset();
     connectLocalServerConsoleMock.mockReset();
+    markLocalServerConsoleReadyMock.mockReset();
+    closeLocalServerConsoleSessionMock.mockReset().mockResolvedValue(undefined);
     runLocalServerCommandMock.mockReset();
     readLocalServerActivityMock.mockReset();
     readLocalServerSchedulesMock.mockReset();
@@ -369,8 +387,8 @@ describe("ServerDetailPage", () => {
     return { success: false, exitCode: 1, stdout, stderr };
   }
 
-  async function renderLocalDetail() {
-    readLocalServerDetailsMock.mockResolvedValue(null);
+  async function renderLocalDetail(details: Record<string, unknown> | null = null) {
+    readLocalServerDetailsMock.mockResolvedValue(details);
     readLocalServerSettingsMock.mockResolvedValue({ settings: [] });
     readLocalServerModStateMock.mockResolvedValue({
       serverId: "tf2-main", moduleId: "tf2", supportsMod: true, enabled: true, autoapply: false,
@@ -414,6 +432,65 @@ describe("ServerDetailPage", () => {
     } finally {
       jobBridge.tauri = false;
       streamingJobRegistry.clearHistory();
+    }
+  });
+
+  it("shows why the console ended when it exits before the view is ready", async () => {
+    jobBridge.tauri = true;
+    jobBridge.calls.length = 0;
+    const emit = (name: string, payload: unknown) => {
+      for (const handler of [...(jobBridge.consoleHandlers.get(name) ?? [])]) handler({ payload });
+    };
+    connectLocalServerConsoleMock.mockImplementation(async () => {
+      jobBridge.calls.push("connect");
+      return {
+        launched: true,
+        terminal: "desktop-client-console",
+        commandPreview: "/workspace/AlphaGSM/alphagsm tf2-main connect",
+        sessionId: "console-session-7",
+      };
+    });
+    // The bridge held the connector's output and exit until the view said it was ready.
+    markLocalServerConsoleReadyMock.mockImplementation(async (sessionId: string) => {
+      jobBridge.calls.push(`ready:${sessionId}`);
+      emit("alphagsm-console-output", { sessionId: "console-session-other", chunk: "unrelated\r\n" });
+      emit("alphagsm-console-output", {
+        sessionId,
+        chunk: "Script started, output log file is '/dev/null'.\r\n"
+          + "There is no screen to be resumed matching AlphaGSM#tf2-main.\r\nScript done.\r\n"
+          + "Error running Command\r\nScreen Failed with return value: 1\r\n",
+      });
+      emit("alphagsm-console-exit", { sessionId, exitCode: 1 });
+    });
+    try {
+      await renderLocalDetail({
+        id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json", module: "tf2",
+        runtimeBackend: "subprocess", mounts: [], ports: [], backupFiles: [], backupProfiles: [],
+        backupSchedule: [], consoleSupported: true,
+      });
+      const connect = await screen.findByRole("button", { name: "Connect to Console" }, { timeout: 5000 });
+      await waitFor(() => expect(connect).toBeEnabled());
+      fireEvent.click(connect);
+
+      const alert = await screen.findByText(
+        "Console ended: server isn't running. Start the server, then connect again.",
+      );
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).not.toHaveTextContent("exit code");
+      expect(jobBridge.calls).toEqual([
+        "listen:alphagsm-console-output",
+        "listen:alphagsm-console-exit",
+        "connect",
+        "ready:console-session-7",
+      ]);
+      expect(screen.getByText(/There is no screen to be resumed matching AlphaGSM#tf2-main/)).toBeInTheDocument();
+      expect(screen.queryByText(/unrelated/)).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Connect to Console" })).toBeEnabled());
+      // Listeners are released once the session has ended.
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size ?? 0).toBe(0);
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-exit")?.size ?? 0).toBe(0);
+    } finally {
+      jobBridge.tauri = false;
     }
   });
 

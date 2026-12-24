@@ -4,7 +4,7 @@ use crate::alphagsm::activity::{
 };
 use crate::alphagsm::catalog::{list_local_game_modules, LocalGameModule};
 use crate::alphagsm::console_session::{
-    close_console_session, resize_console_session, send_console_session_input,
+    close_console_session, console_ready, resize_console_session, send_console_session_input,
     start_console_session, ConsoleLaunchResult, ConsoleSessionManager,
 };
 use crate::alphagsm::create::{create_local_server, CreateLocalServerResult};
@@ -206,6 +206,18 @@ pub fn connect_local_server_console(
     sessions: tauri::State<ConsoleSessionManager>,
 ) -> Result<ConsoleLaunchResult, String> {
     start_console_session(&server_id, &app, sessions.inner())
+}
+
+/// The view calls this once its console listeners are registered; output and exit that
+/// arrived earlier are delivered then.
+#[tauri::command]
+pub async fn local_server_console_ready(
+    session_id: String,
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, ConsoleSessionManager>,
+) -> Result<(), String> {
+    let sessions = sessions.inner().clone();
+    super::blocking(move || console_ready(&app, &sessions, &session_id)).await
 }
 
 #[tauri::command]

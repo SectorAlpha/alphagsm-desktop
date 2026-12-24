@@ -552,6 +552,18 @@ describe("local api", () => {
     });
   });
 
+  it("tells the desktop bridge when the console view is ready", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue(undefined);
+
+    const { markLocalServerConsoleReady } = await import("./api");
+
+    await markLocalServerConsoleReady("console-session-1");
+    expect(invokeMock).toHaveBeenCalledWith("local_server_console_ready", {
+      sessionId: "console-session-1",
+    });
+  });
+
   it("runs an allowlisted local server command through Tauri", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
     const result: LocalServerCommandResult = {

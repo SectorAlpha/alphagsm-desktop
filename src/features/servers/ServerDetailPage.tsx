@@ -23,6 +23,7 @@ import {
   deleteLocalServerSchedule,
   closeLocalServerConsoleSession,
   connectLocalServerConsole,
+  markLocalServerConsoleReady,
   extractLocalServerArchive,
   moveLocalServerPath,
   removeLocalServerDesiredMod,
@@ -78,6 +79,7 @@ import {
 } from "./serverVisuals";
 import { errorMessage } from "../../platform/errors";
 import { commandFailureHeadline } from "../jobs/jobFailure";
+import { describeConsoleExit } from "./consoleExit";
 
 const SERVER_ACTIONS: Array<{
   command: MirroredServerCommandName;
@@ -728,6 +730,11 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleInputStatus, setConsoleInputStatus] = useState<"idle" | "sending">("idle");
   const consoleViewportRef = useRef<HTMLPreElement | null>(null);
+  // The live session's id, its listener teardown and its raw output for the exit reason.
+  const consoleSessionIdRef = useRef<string | null>(null);
+  const consoleUnlistenRef = useRef<(() => void) | null>(null);
+  const consoleTranscriptRef = useRef("");
+  const pageMountedRef = useRef(true);
   const [commandStatus, setCommandStatus] = useState<"idle" | "running">("idle");
   const [commandResult, setCommandResult] = useState<LocalServerCommandResult | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
@@ -1503,8 +1510,28 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       setConsoleMessage(null);
     });
 
+    stopConsoleListening();
+    consoleSessionIdRef.current = null;
+    consoleTranscriptRef.current = "";
     try {
-      const launchResult: LocalConsoleLaunchResult = await connectLocalServerConsole(serverId);
+      // Listen first: the bridge holds early output and the exit until markLocalServerConsoleReady.
+      const bridged = isTauriRuntime();
+      const unlisten = bridged ? await listenForConsoleEvents(serverId) : () => undefined;
+      consoleUnlistenRef.current = unlisten;
+      let launchResult: LocalConsoleLaunchResult;
+      try {
+        launchResult = await connectLocalServerConsole(serverId);
+      } catch (connectError) {
+        stopConsoleListening();
+        throw connectError;
+      }
+      if (!pageMountedRef.current || consoleUnlistenRef.current !== unlisten) {
+        // The page closed or another connect started while this one was launching.
+        if (consoleUnlistenRef.current === unlisten) stopConsoleListening();
+        void closeLocalServerConsoleSession(launchResult.sessionId).catch(() => undefined);
+        return;
+      }
+      consoleSessionIdRef.current = launchResult.sessionId;
       startTransition(() => {
         setConsoleStatus("idle");
         setConsoleSession(launchResult);
@@ -1516,7 +1543,12 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           `Console attached in the desktop client: ${launchResult.commandPreview}`,
         );
       });
+      if (bridged) await markLocalServerConsoleReady(launchResult.sessionId);
     } catch (launchError) {
+      const failedSessionId = consoleSessionIdRef.current;
+      consoleSessionIdRef.current = null;
+      stopConsoleListening();
+      if (failedSessionId) void closeLocalServerConsoleSession(failedSessionId).catch(() => undefined);
       const message =
         errorMessage(launchError, "Failed to connect to the server console.");
       startTransition(() => {
@@ -1574,47 +1606,72 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
     }
   }
 
+  function stopConsoleListening() {
+    const unlisten = consoleUnlistenRef.current;
+    consoleUnlistenRef.current = null;
+    unlisten?.();
+  }
+
+  /** Registers both console listeners; events for any other session are ignored. */
+  async function listenForConsoleEvents(targetServerId: string): Promise<() => void> {
+    const unlistenOutput = await listen<LocalConsoleOutputEvent>(CONSOLE_OUTPUT_EVENT, (event) => {
+      if (event.payload.sessionId !== consoleSessionIdRef.current) {
+        return;
+      }
+
+      const { chunk } = event.payload;
+      consoleTranscriptRef.current = appendConsoleOutput(consoleTranscriptRef.current, chunk);
+      startTransition(() => {
+        setConsoleOutput((current) => appendConsoleOutput(current, chunk));
+      });
+    });
+
+    let unlistenExit: () => void;
+    try {
+      unlistenExit = await listen<LocalConsoleExitEvent>(CONSOLE_EXIT_EVENT, (event) => {
+        if (event.payload.sessionId !== consoleSessionIdRef.current) {
+          return;
+        }
+
+        const ended = describeConsoleExit(consoleTranscriptRef.current, event.payload.exitCode, targetServerId);
+        consoleSessionIdRef.current = null;
+        stopConsoleListening();
+        startTransition(() => {
+          setConsoleConnected(false);
+          setConsoleMessage(ended.failed ? null : ended.message);
+          setConsoleError(ended.failed ? ended.message : null);
+        });
+      });
+    } catch (listenError) {
+      unlistenOutput();
+      throw listenError;
+    }
+
+    return () => {
+      unlistenOutput();
+      unlistenExit();
+    };
+  }
+
+  useEffect(() => {
+    pageMountedRef.current = true;
+    return () => {
+      pageMountedRef.current = false;
+      stopConsoleListening();
+    };
+  }, []);
+
   useEffect(() => {
     if (!consoleSession || !consoleConnected || screenshotScenario || !isTauriRuntime()) {
       return;
     }
 
-    let active = true;
-    let unlistenOutput: (() => void) | null = null;
-    let unlistenExit: (() => void) | null = null;
     const sessionId = consoleSession.sessionId;
-
-    void (async () => {
-      unlistenOutput = await listen<LocalConsoleOutputEvent>(CONSOLE_OUTPUT_EVENT, (event) => {
-        if (!active || event.payload.sessionId !== sessionId) {
-          return;
-        }
-
-        startTransition(() => {
-          setConsoleOutput((current) => appendConsoleOutput(current, event.payload.chunk));
-        });
-      });
-
-      unlistenExit = await listen<LocalConsoleExitEvent>(CONSOLE_EXIT_EVENT, (event) => {
-        if (!active || event.payload.sessionId !== sessionId) {
-          return;
-        }
-
-        startTransition(() => {
-          setConsoleConnected(false);
-          setConsoleMessage(
-            event.payload.exitCode === null
-              ? "Console session ended."
-              : `Console session ended with exit code ${event.payload.exitCode}.`,
-          );
-        });
-      });
-    })();
-
     return () => {
-      active = false;
-      unlistenOutput?.();
-      unlistenExit?.();
+      if (consoleSessionIdRef.current === sessionId) {
+        consoleSessionIdRef.current = null;
+        stopConsoleListening();
+      }
       void closeLocalServerConsoleSession(sessionId).catch(() => undefined);
     };
   }, [consoleConnected, consoleSession, screenshotScenario]);
