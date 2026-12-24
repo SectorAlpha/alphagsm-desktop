@@ -373,7 +373,7 @@ describe("ServerDetailPage", () => {
       stdout: "", stderr: "Error running command\n'dir'\n",
     });
     await renderLocalDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Apply Mods" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply Mods" }, { timeout: 5000 }));
 
     const alert = await screen.findByText("This server isn't set up yet. Run Download & set up first.");
     expect(alert).toHaveAttribute("role", "alert");

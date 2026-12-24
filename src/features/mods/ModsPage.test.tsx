@@ -147,4 +147,14 @@ describe("ModsPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("AlphaGSM was not found.");
   });
+
+  it("gives the exit code and a next step when a failed command says nothing", async () => {
+    runModMock.mockResolvedValue({ success: false, exitCode: 3, stdout: "", stderr: "" });
+    renderNative();
+    fireEvent.click(screen.getByRole("button", { name: "Apply Mods" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Run Doctor on this server or check the AlphaGSM logs.");
+    expect(screen.getByText("mod apply (failed, exit code 3)")).toBeVisible();
+  });
 });

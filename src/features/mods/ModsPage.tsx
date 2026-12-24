@@ -38,7 +38,7 @@ export function ModsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionState, setActionState] = useState<ModActionState>("idle");
   const [actionOutput, setActionOutput] = useState<string[]>([]);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ headline: string; detail?: string } | null>(null);
 
   const effectiveServerId = selectedServerId || servers[0]?.id || "";
 
@@ -79,11 +79,21 @@ export function ModsPage() {
     setActionError(null);
     try {
       const result = await runLocalServerModuleCommand(effectiveServerId, "mod", [action]);
-      setActionOutput(`${result.stdout}\n${result.stderr ?? ""}`.split("\n").filter(Boolean));
-      if (!result.success) setActionError(commandFailureHeadline(result, "mod", effectiveServerId));
+      const output = `${result.stdout}\n${result.stderr ?? ""}`.split("\n").filter(Boolean);
+      setActionOutput(output);
+      if (!result.success) {
+        const headline = commandFailureHeadline(result, "mod", effectiveServerId);
+        const silent = output.length === 0 && result.exitCode !== null;
+        setActionError({
+          headline: silent ? `${headline} Run Doctor on this server or check the AlphaGSM logs.` : headline,
+          detail: result.exitCode === null
+            ? `mod ${action} (failed)`
+            : `mod ${action} (failed, exit code ${result.exitCode})`,
+        });
+      }
       setActionState(result.success ? "done" : "error");
     } catch (error) {
-      setActionError(errorMessage(error, "Mod command failed."));
+      setActionError({ headline: errorMessage(error, "Mod command failed.") });
       setActionState("error");
     }
   }
@@ -244,8 +254,12 @@ export function ModsPage() {
 
                 {actionState === "error" && actionError ? (
                   <div className="status-banner status-banner-error" role="alert">
-                    {actionError}
+                    {actionError.headline}
                   </div>
+                ) : null}
+
+                {actionState === "error" && actionError?.detail ? (
+                  <p className="panel-copy">{actionError.detail}</p>
                 ) : null}
 
                 {actionOutput.length > 0 ? (

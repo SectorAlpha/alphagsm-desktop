@@ -245,4 +245,9 @@ describe("commandFailureHeadline", () => {
     expect(commandFailureHeadline({ stderr: "Error: no port: none chosen\nHint: Choose a port.\n", exitCode: 1 }, "setup"))
       .toBe("no port: none chosen. Choose a port.");
   });
+
+  it("keeps the next step for a command that never finished", () => {
+    expect(commandFailureHeadline({ exitCode: null }, "start"))
+      .toBe("The operation stopped before it finished. Check the server's status before trying again.");
+  });
 });
