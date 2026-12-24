@@ -220,11 +220,42 @@ pub fn write_config_file(
         .unwrap_or_default();
     let temp_path = parent.join(format!(".{file_name}.{}.{nanos}.tmp", std::process::id()));
 
-    let result = write_temp_and_replace(&temp_path, &target, contents);
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+    {
+        Ok(temp_file) => {
+            let result = write_temp_and_replace(temp_file, &temp_path, &target, contents);
+            if result.is_err() {
+                let _ = fs::remove_file(&temp_path);
+            }
+            result?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // The directory is not writable (e.g. a system config in a root-owned install dir),
+            // but the file itself may be. Fall back to rewriting the file in place, as earlier
+            // versions did. This path is NOT atomic: a crash mid-write can leave a partial file.
+            write_in_place(&target, contents).map_err(|error| {
+                // NotFound: the file does not exist yet and the directory forbids creating it.
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                ) {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "Can't save {}: permission denied. Check that your user can write to this file.",
+                            display_path(path)
+                        ),
+                    )
+                } else {
+                    error
+                }
+            })?;
+        }
+        Err(error) => return Err(error),
     }
-    result?;
 
     Ok(LocalConfigFile {
         scope: scope.as_str().to_string(),
@@ -236,11 +267,22 @@ pub fn write_config_file(
     })
 }
 
-fn write_temp_and_replace(temp_path: &Path, target: &Path, contents: &str) -> io::Result<()> {
+fn write_in_place(target: &Path, contents: &str) -> io::Result<()> {
+    // `create(false)`: never create a file here, the directory would not allow it anyway.
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create_new(true)
-        .open(temp_path)?;
+        .truncate(true)
+        .open(target)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()
+}
+
+fn write_temp_and_replace(
+    mut file: fs::File,
+    temp_path: &Path,
+    target: &Path,
+    contents: &str,
+) -> io::Result<()> {
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
     drop(file);
@@ -655,6 +697,57 @@ mod tests {
             .expect_err("a deleted file must be rejected");
         assert_eq!(error.to_string(), CONFIG_CONFLICT_MESSAGE);
         assert!(!missing.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writable_config_in_read_only_directory_is_saved_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = unique_temp_dir("config-readonly-dir");
+        let config_path = root.join("alphagsm.conf");
+        let blocked_path = root.join("new.conf");
+        fs::write(&config_path, "[runtime]\nbackend = process\n").expect("failed to seed config");
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o666))
+            .expect("failed to make config writable");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555))
+            .expect("failed to make dir read-only");
+
+        // Root ignores directory permissions, so the scenario cannot be reproduced.
+        let probe = root.join(".probe");
+        if fs::write(&probe, "").is_ok() {
+            let _ = fs::remove_file(&probe);
+            let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o755));
+            return;
+        }
+
+        let opened = read_config_file(&config_path, ConfigScope::System).expect("read");
+        let saved = write_config_file(
+            &config_path,
+            ConfigScope::System,
+            "[runtime]\nbackend = docker\n",
+            opened.modified_ms,
+        );
+        let created = write_config_file(&blocked_path, ConfigScope::System, "a = 1\n", None);
+        let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o755));
+
+        let saved = saved.expect("a writable file in a read-only dir should still save");
+        assert_eq!(saved.contents, "[runtime]\nbackend = docker\n");
+        assert_eq!(
+            fs::read_to_string(&config_path).expect("read back"),
+            "[runtime]\nbackend = docker\n"
+        );
+        let entries = fs::read_dir(&root).expect("read dir").count();
+        assert_eq!(entries, 1, "no temp files should be left behind");
+
+        let error = created.expect_err("a new file in a read-only dir cannot be created");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Can't save {}: permission denied. Check that your user can write to this file.",
+                blocked_path.display()
+            )
+        );
     }
 
     #[test]
