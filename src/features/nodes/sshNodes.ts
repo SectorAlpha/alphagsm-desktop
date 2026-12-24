@@ -98,6 +98,14 @@ export async function createSshServerStreaming(
   return invokeSsh<string>("create_ssh_server_streaming", { jobId, nodeId, serverId, moduleId, runSetup, ...(installDirectory !== undefined ? { installDirectory } : {}) });
 }
 
+/**
+ * Stop a running SSH job by closing its connection; the remote command may keep
+ * running. Start, restart and restore are refused.
+ */
+export async function cancelSshJob(jobId: string): Promise<void> {
+  return invokeSsh<void>("cancel_ssh_job", { jobId });
+}
+
 export async function setupSshServerStreaming(jobId: string, nodeId: string, serverId: string, installDirectory?: string): Promise<string> {
   return invokeSsh<string>("setup_ssh_server_streaming", { jobId, nodeId, serverId, ...(installDirectory !== undefined ? { installDirectory } : {}) });
 }

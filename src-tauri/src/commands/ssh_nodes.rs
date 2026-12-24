@@ -281,6 +281,15 @@ pub fn run_ssh_server_job_streaming(
     Ok(job_id)
 }
 
+/// Stop a running SSH job by killing the local ssh. Start, restart and restore
+/// are refused. The remote command may keep running.
+#[tauri::command]
+pub async fn cancel_ssh_job(job_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::alphagsm::ssh_session::cancel_ssh_job(&job_id))
+        .await
+        .map_err(|_| "The cancel task failed.".to_string())?
+}
+
 #[tauri::command]
 pub fn connect_ssh_server_console(
     node_id: String,

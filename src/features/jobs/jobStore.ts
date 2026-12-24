@@ -110,10 +110,10 @@ export function finalizeJobRecord(
  */
 export const UNCANCELLABLE_COMMANDS: ReadonlySet<string> = new Set(["start", "restart", "restore"]);
 
-/** Whether the desktop can cancel this job: a running local server job that is safe to stop part-way. */
+/** Whether the desktop can cancel this job: a running server job that is safe to stop part-way. */
 export function isCancellableJob(job: JobRecord): boolean {
   return (job.status === "running" || job.status === "queued")
-    && job.target?.transport === "local"
+    && job.target !== undefined
     && job.serverId !== null
     && !UNCANCELLABLE_COMMANDS.has(job.command);
 }

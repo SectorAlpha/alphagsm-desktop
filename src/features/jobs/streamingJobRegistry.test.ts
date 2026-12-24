@@ -425,7 +425,7 @@ describe("streaming job registry", () => {
     const started = f.registry.startJob("backup", "friday", "Friday", async (id) => id, { transport: "local" })!;
     await started.completion;
     await f.registry.cancelJob(started.jobId);
-    expect(f.cancel).toHaveBeenCalledWith(started.jobId);
+    expect(f.cancel).toHaveBeenCalledWith(started.jobId, { transport: "local" });
   });
 
   it("reconciles a cancelled native job as cancelled after reopening", async () => {
@@ -439,5 +439,56 @@ describe("streaming job registry", () => {
     });
     await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("cancelled"));
     expect(registry.getSnapshot().history[0]?.error ?? null).toBeNull();
+  });
+});
+
+describe("SSH job endings", () => {
+  const target = { transport: "ssh" as const, nodeId: "n1", nodeName: "Games box" };
+  async function start(command = "setup") {
+    const test = fixture();
+    const run = deferred<string>();
+    const started = test.registry.startJob(command, "friday", "Friday", () => run.promise, target)!;
+    await vi.waitFor(() => expect(test.listenFinish).toHaveBeenCalled());
+    return { ...test, jobId: started.jobId, job: () => test.registry.getSnapshot().jobs[0]! };
+  }
+
+  it("ssh finish with failure shows connection-lost message and \"may still be running\" hint", async () => {
+    const test = await start();
+    test.line(test.jobId, "client_loop: send disconnect: Broken pipe", "stderr");
+    test.finishEvent({
+      jobId: test.jobId, exitCode: 255,
+      failure: { kind: "connection-lost", host: "games.example", message: "The connection to games.example was lost." },
+    });
+    expect(test.job()).toMatchObject({
+      status: "failed",
+      failureKind: "connection-lost",
+      error: "The connection to Games box was lost; the operation may still be running there",
+      errorHint: "Check the server's status before trying again.",
+    });
+  });
+
+  it("shows any other classified SSH failure as the desktop worded it", async () => {
+    const test = await start();
+    const message = "games.example refused the connection on port 22. Is SSH running there?";
+    test.finishEvent({ jobId: test.jobId, exitCode: 255, failure: { kind: "refused", host: "games.example", message } });
+    expect(test.job()).toMatchObject({ status: "failed", failureKind: "refused", error: message, errorHint: null });
+  });
+
+  it("ssh null exit is failed", async () => {
+    const test = await start();
+    test.finish(test.jobId, null);
+    expect(test.job()).toMatchObject({ status: "failed", failureKind: "interrupted" });
+  });
+
+  it("says a cancelled SSH job may still be running on the machine", async () => {
+    const test = await start();
+    await test.registry.cancelJob(test.jobId);
+    expect(test.cancel).toHaveBeenCalledWith(test.jobId, target);
+    test.finishEvent({ jobId: test.jobId, exitCode: null, cancelled: true });
+    expect(test.job()).toMatchObject({
+      status: "cancelled",
+      error: "The connection was closed, but the operation may still be running on Games box.",
+    });
+    expect(test.job().failureKind).toBeUndefined();
   });
 });

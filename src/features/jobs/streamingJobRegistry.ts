@@ -8,6 +8,7 @@ import {
   loadPendingJobs, savePendingJobs, MAX_HISTORY_SIZE, MAX_JOB_LINES, MAX_JOB_PROGRESS, type JobRecord, type JobTarget, type InstallIntent,
 } from "./jobStore";
 import { isHelpStart, summarizeJobFailure, type JobFailureSummary } from "./jobFailure";
+import { cancelSshJob } from "../nodes/sshNodes";
 import { errorMessage } from "../../platform/errors";
 
 type Dispose = () => void;
@@ -22,7 +23,7 @@ export type StreamingJobDependencies = {
   loadPending?: () => JobRecord[];
   savePending?: (jobs: readonly JobRecord[]) => void;
   reconcile?: (jobId: string) => Promise<LocalJobState>;
-  cancel?: (jobId: string) => Promise<void>;
+  cancel?: (jobId: string, target?: JobTarget) => Promise<void>;
   loadHistory?: () => JobRecord[];
   saveHistory?: (jobs: JobRecord[]) => void;
 };
@@ -51,6 +52,24 @@ function remember(tail: DiagnosticTail, line: string, replace = false) {
   tail.redrawing = replace;
   tail.lines.push(line.slice(0, MAX_STDERR_DIAGNOSTIC_LENGTH));
   if (tail.lines.length > DIAGNOSTIC_TAIL_LINES) tail.lines.shift();
+}
+
+/** The machine an SSH job runs on, as the user knows it. */
+function machineName(target: JobTarget | undefined, host?: string): string {
+  if (target?.transport !== "ssh") return host ?? "the remote machine";
+  return target.nodeName ?? host ?? target.nodeId;
+}
+
+type FailureSummary = Omit<JobFailureSummary, "kind"> & { kind: string };
+
+/** A classified SSH failure says more than AlphaGSM's output can. */
+function summarizeSshFailure(failure: NonNullable<JobFinishEvent["failure"]>, target?: JobTarget): FailureSummary {
+  if (failure.kind !== "connection-lost") return { kind: failure.kind, message: failure.message };
+  return {
+    kind: failure.kind,
+    message: `The connection to ${machineName(target, failure.host)} was lost; the operation may still be running there`,
+    hint: "Check the server's status before trying again.",
+  };
 }
 
 function immutableJob(job: JobRecord): JobRecord {
@@ -98,7 +117,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     history = [job, ...history.filter((entry) => entry.id !== job.id)].slice(0, MAX_HISTORY_SIZE);
     persist(history);
   }
-  function settle(collector: Collector, exitCode: number | null, error?: string, summary?: JobFailureSummary, cancelled = false) {
+  function settle(collector: Collector, exitCode: number | null, error?: string, summary?: FailureSummary, cancelled = false) {
     if (collector.settled) return;
     collector.settled = true;
     // A summary is presentation of output already in rawLines, so it is not appended as another output line.
@@ -139,11 +158,23 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
         if (event.jobId !== id) return;
         // Cancelled is not failed: there is no failure reason to summarize.
         if (event.cancelled) {
+          const { target } = collector.job;
+          if (target?.transport === "ssh") {
+            // Closing the connection does not stop what runs on the machine.
+            collector.job = immutableJob({
+              ...collector.job,
+              error: `The connection was closed, but the operation may still be running on ${machineName(target)}.`,
+            });
+          }
           settle(collector, event.exitCode, undefined, undefined, true);
           return;
         }
         if (event.exitCode === 0) {
           settle(collector, 0);
+          return;
+        }
+        if (event.failure) {
+          settle(collector, event.exitCode, undefined, summarizeSshFailure(event.failure, collector.job.target));
           return;
         }
         settle(collector, event.exitCode, undefined, summarizeJobFailure({
@@ -225,7 +256,7 @@ export function createStreamingJobRegistry(dependencies: StreamingJobDependencie
     /** Ask the desktop to stop a running job; the finish event then reports it as cancelled. */
     cancelJob: async (jobId: string): Promise<void> => {
       if (!dependencies.cancel) throw new Error("This job can't be cancelled.");
-      await dependencies.cancel(jobId);
+      await dependencies.cancel(jobId, active.get(jobId)?.job.target);
     },
     addHistoryJob: (job: JobRecord) => {
       if (active.has(job.id)) return;
@@ -249,7 +280,7 @@ export const streamingJobRegistry = createStreamingJobRegistry({
   loadPending: loadPendingJobs,
   savePending: savePendingJobs,
   reconcile: getLocalJobState,
-  cancel: (jobId) => cancelLocalJob(jobId),
+  cancel: (jobId, target) => (target?.transport === "ssh" ? cancelSshJob(jobId) : cancelLocalJob(jobId)),
   listenLine: (handler) => listen<JobLineEvent>(JOB_LINE_EVENT, (event) => handler(event.payload)),
   listenFinish: (handler) => listen<JobFinishEvent>(JOB_FINISH_EVENT, (event) => handler(event.payload)),
 });

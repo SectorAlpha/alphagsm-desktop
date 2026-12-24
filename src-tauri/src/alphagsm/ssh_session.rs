@@ -3,7 +3,7 @@ use super::console_session::{
     ConsoleExitEvent, ConsoleLaunchResult, ConsoleOutputEvent, CONSOLE_EXIT_EVENT,
     CONSOLE_OUTPUT_EVENT,
 };
-use super::runner::{RunnerFinishEvent, RunnerLineEvent};
+use super::runner::{read_output_lines, RunnerFinishEvent, RunnerLineEvent};
 use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
 use super::ssh_inventory::{capture_up_to, CaptureError, DISCOVERY_DEADLINE};
 use super::ssh_target::{
@@ -11,8 +11,8 @@ use super::ssh_target::{
 };
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
@@ -309,7 +309,70 @@ where
     let remote_argv = remote_argv(target, server_id, command, None, None)?;
     // Same guard as run_remote_command: a bad destination never starts ssh.
     let args = ssh_exec_args(target, known_hosts, &remote_argv)?;
-    spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args)
+    let options = StreamOptions {
+        target: target.clone(),
+        cancellable: command.cancellable(),
+        classify_remote_status: true,
+    };
+    spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args, options)
+}
+
+/// ssh's last stderr lines, enough to hold its longest warning.
+const DIAGNOSTIC_LINES: usize = 100;
+
+pub(super) struct StreamOptions {
+    pub target: SshTarget,
+    pub cancellable: bool,
+    /// Whether 127 and 2 mean a missing remote command or data folder. When
+    /// false only ssh's own failures are classified.
+    pub classify_remote_status: bool,
+}
+
+#[derive(serde::Serialize)]
+struct SshFinishEvent {
+    #[serde(flatten)]
+    finish: RunnerFinishEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<SshFailure>,
+}
+
+/// The local ssh of a running job. It leads its own process group, so a jump
+/// ssh it starts is killed with it.
+struct SshJob {
+    child: Mutex<Child>,
+    reaped: Arc<AtomicBool>,
+    cancellable: bool,
+    cancel_requested: AtomicBool,
+}
+
+fn ssh_jobs() -> &'static Mutex<HashMap<String, Arc<SshJob>>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Arc<SshJob>>>> = OnceLock::new();
+    JOBS.get_or_init(Default::default)
+}
+
+/// Kills a running job's ssh. The job's finish event then has `cancelled: true`.
+/// The command may keep running on the remote machine.
+pub fn cancel_ssh_job(job_id: &str) -> Result<(), String> {
+    const NOT_RUNNING: &str = "This job isn't connected yet or has already finished.";
+    const UNAVAILABLE: &str = "Operation state is unavailable.";
+    let job = ssh_jobs()
+        .lock()
+        .map_err(|_| UNAVAILABLE)?
+        .get(job_id)
+        .cloned()
+        .ok_or(NOT_RUNNING)?;
+    if !job.cancellable {
+        return Err(crate::commands::job_state::NOT_CANCELLABLE.into());
+    }
+    let mut child = job.child.lock().map_err(|_| UNAVAILABLE)?;
+    // The waiter reaps through this lock, so the pid cannot be reused here.
+    if !matches!(child.try_wait(), Ok(None)) {
+        return Err(NOT_RUNNING.into());
+    }
+    job.cancel_requested.store(true, Ordering::SeqCst);
+    kill_process_group(child.id());
+    let _ = child.kill();
+    Ok(())
 }
 
 pub(super) fn spawn_streaming_ssh<F>(
@@ -317,67 +380,141 @@ pub(super) fn spawn_streaming_ssh<F>(
     job_id: String,
     executable: PathBuf,
     args: Vec<String>,
+    options: StreamOptions,
 ) -> Result<(), String>
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
     let activity = crate::commands::update_activity::begin_job()?;
-    let mut child = Command::new(&executable)
+    let mut command = Command::new(&executable);
+    command
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(map_spawn_error)?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(map_spawn_error)?;
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
+    let pid = child.id();
+    let job = Arc::new(SshJob {
+        child: Mutex::new(child),
+        reaped: Arc::new(AtomicBool::new(false)),
+        cancellable: options.cancellable,
+        cancel_requested: AtomicBool::new(false),
+    });
+    // Closing the app kills tracked children.
+    track_ssh_process(pid, Arc::clone(&job.reaped));
+    if let Ok(mut jobs) = ssh_jobs().lock() {
+        jobs.insert(job_id.clone(), Arc::clone(&job));
+    }
 
     std::thread::spawn(move || {
         let _activity = activity;
-        let emit_stdout = emit.clone();
-        let stdout_job_id = job_id.clone();
-        let stdout_thread = stdout_pipe.map(|pipe| {
-            let emit_stdout = emit_stdout.clone();
-            let stdout_job_id = stdout_job_id.clone();
+        let diagnostics = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let mut readers = 0;
+        let pipes: [(Option<Box<dyn Read + Send>>, &'static str); 2] = [
+            (
+                stdout_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                "stdout",
+            ),
+            (
+                stderr_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                "stderr",
+            ),
+        ];
+        for (pipe, stream) in pipes {
+            let Some(pipe) = pipe else { continue };
+            readers += 1;
+            let emit = emit.clone();
+            let job_id = job_id.clone();
+            let diagnostics = Arc::clone(&diagnostics);
+            let done = done_tx.clone();
             std::thread::spawn(move || {
-                let reader = BufReader::new(pipe);
-                for line in reader.lines().map_while(|result| result.ok()) {
-                    emit_line(&emit_stdout, &stdout_job_id, line, "stdout");
-                }
-            })
-        });
-
-        let emit_stderr = emit.clone();
-        let stderr_job_id = job_id.clone();
-        let stderr_thread = stderr_pipe.map(|pipe| {
-            let emit_stderr = emit_stderr.clone();
-            let stderr_job_id = stderr_job_id.clone();
-            std::thread::spawn(move || {
-                let reader = BufReader::new(pipe);
-                for line in reader.lines().map_while(|result| result.ok()) {
-                    emit_line(&emit_stderr, &stderr_job_id, line, "stderr");
-                }
-            })
-        });
-
-        if let Some(thread) = stdout_thread {
-            let _ = thread.join();
+                // Lossy decoding: a bad byte must not stop the stream.
+                let _ = read_output_lines(BufReader::new(pipe), |line, replace| {
+                    if stream == "stderr" {
+                        if let Ok(mut tail) = diagnostics.lock() {
+                            tail.push_back(line.clone());
+                            if tail.len() > DIAGNOSTIC_LINES {
+                                tail.pop_front();
+                            }
+                        }
+                    }
+                    emit_line(&emit, &job_id, line, stream, replace);
+                });
+                let _ = done.send(());
+            });
         }
-        if let Some(thread) = stderr_thread {
-            let _ = thread.join();
+        drop(done_tx);
+
+        // Poll rather than block in wait(), so cancel can take the lock.
+        let status = loop {
+            let waited = match job.child.lock() {
+                Ok(mut child) => child.try_wait(),
+                Err(poisoned) => poisoned.into_inner().try_wait(),
+            };
+            match waited {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => break None,
+            }
+        };
+        job.reaped.store(true, Ordering::Release);
+        untrack_ssh_process(pid);
+        let cancelled = job.cancel_requested.load(Ordering::SeqCst);
+        for _ in 0..readers {
+            if cancelled {
+                if done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+                    break;
+                }
+            } else if done_rx.recv().is_err() {
+                break;
+            }
+        }
+        if let Ok(mut jobs) = ssh_jobs().lock() {
+            if jobs
+                .get(&job_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &job))
+            {
+                jobs.remove(&job_id);
+            }
         }
 
-        let exit_code = child.wait().ok().and_then(|status| status.code());
-        let payload =
-            serde_json::to_value(RunnerFinishEvent { job_id, exit_code, cancelled: false }).unwrap_or(Value::Null);
+        let code = status.and_then(|status| status.code());
+        let failure = if cancelled || status.is_some_and(|status| status.success()) {
+            None
+        } else {
+            let stderr = diagnostics
+                .lock()
+                .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
+                .unwrap_or_default();
+            classify_ssh_failure(code, &stderr, &options.target, false)
+                .filter(|_| options.classify_remote_status || matches!(code, Some(255) | None))
+        };
+        let payload = serde_json::to_value(SshFinishEvent {
+            finish: RunnerFinishEvent {
+                job_id,
+                // A signalled ssh has no status. It never means success.
+                exit_code: if cancelled { code } else { code.or(Some(1)) },
+                cancelled,
+            },
+            failure,
+        })
+        .unwrap_or(Value::Null);
         emit(JOB_FINISH_EVENT, payload);
     });
 
     Ok(())
 }
 
-fn emit_line<F>(emit: &F, job_id: &str, line: String, stream: &str)
+fn emit_line<F>(emit: &F, job_id: &str, line: String, stream: &str, replace: bool)
 where
     F: Fn(&str, Value),
 {
@@ -385,7 +522,7 @@ where
         job_id: job_id.to_string(),
         line,
         stream: stream.to_string(),
-        replace: false,
+        replace,
     })
     .unwrap_or(Value::Null);
     emit(JOB_LINE_EVENT, payload);
@@ -2474,6 +2611,159 @@ mod tests {
             "OpenSSH client was not found. Install the ssh client and try the node again."
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Runs a stream of `script` as ssh, calls `during` once it has printed a
+    /// line or finished, and returns its line events and finish payload.
+    #[cfg(unix)]
+    fn stream_script(
+        name: &str,
+        job_id: &str,
+        command: &str,
+        script: &str,
+        during: impl FnOnce(&Path),
+    ) -> (Vec<Value>, Value) {
+        let root = temp_dir(name);
+        let program = write_fake_ssh(&root, script);
+        let (tx, rx) = std::sync::mpsc::channel();
+        stream_remote_command_emitting(
+            move |event, payload| {
+                let _ = tx.send((event.to_string(), payload));
+            },
+            job_id.into(),
+            &program,
+            &sample_target(),
+            &root.join("known_hosts"),
+            "cs2",
+            command,
+        )
+        .unwrap();
+        let mut during = Some(during);
+        let mut lines = Vec::new();
+        let finish = loop {
+            let (event, payload) = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("timed out waiting for a job event");
+            if let Some(during) = during.take() {
+                during(&root);
+            }
+            if event == JOB_FINISH_EVENT {
+                break payload;
+            }
+            lines.push(payload);
+        };
+        let _ = fs::remove_dir_all(&root);
+        (lines, finish)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropped_connection_reports_connection_lost() {
+        let (lines, finish) = stream_script(
+            "ssh-drop",
+            "job-drop",
+            "backup",
+            "#!/bin/sh\nprintf 'Backing up\\n'\nprintf 'client_loop: send disconnect: Broken pipe\\r\\n' >&2\nexit 255\n",
+            |_| {},
+        );
+        assert!(lines.iter().any(|line| line["line"] == "Backing up"));
+        assert_eq!(finish["exitCode"], 255);
+        assert_eq!(finish["failure"]["kind"], "connection-lost");
+        assert_eq!(finish["failure"]["host"], sample_target().host);
+        assert!(finish.get("cancelled").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signalled_ssh_is_a_failed_job() {
+        let (_, finish) = stream_script(
+            "ssh-signal-lost",
+            "job-signal-lost",
+            "stop",
+            "#!/bin/sh\nprintf 'Timeout, server games not responding.\\n' >&2\nkill -9 $$\n",
+            |_| {},
+        );
+        assert_eq!(finish["exitCode"], 1);
+        assert_eq!(finish["failure"]["kind"], "connection-lost");
+
+        let (_, finish) = stream_script(
+            "ssh-signal-quiet",
+            "job-signal-quiet",
+            "stop",
+            "#!/bin/sh\nkill -9 $$\n",
+            |_| {},
+        );
+        assert_eq!(finish["exitCode"], 1);
+        assert!(finish.get("failure").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_utf8_does_not_stop_stream() {
+        let (lines, finish) = stream_script(
+            "ssh-utf8",
+            "job-utf8",
+            "status",
+            "#!/bin/sh\nprintf 'bad \\377 byte\\nafter\\n'\nprintf '\\377\\nerr after\\n' >&2\nexit 0\n",
+            |_| {},
+        );
+        let seen: Vec<&str> = lines.iter().filter_map(|line| line["line"].as_str()).collect();
+        for expected in ["bad \u{fffd} byte", "after", "\u{fffd}", "err after"] {
+            assert!(seen.contains(&expected), "{expected:?} missing from {seen:?}");
+        }
+        assert_eq!(finish["exitCode"], 0);
+        assert!(finish.get("failure").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_ssh_job_kills_ssh() {
+        let mut child_pid = 0;
+        let began = Instant::now();
+        let (_, finish) = stream_script(
+            "ssh-cancel",
+            "job-cancel",
+            "backup",
+            // The background sleep stands in for a jump ssh holding the pipes.
+            "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$!\" > \"$(dirname \"$0\")/../pid\"\nprintf 'started\\n'\nwait\n",
+            |root| {
+                child_pid = fs::read_to_string(root.join("pid"))
+                    .unwrap()
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap();
+                cancel_ssh_job("job-cancel").unwrap();
+            },
+        );
+        assert!(began.elapsed() < Duration::from_secs(8));
+        assert_eq!(finish["cancelled"], true);
+        assert!(finish.get("failure").is_none());
+        let stat = format!("/proc/{child_pid}/stat");
+        let gone = (0..100).any(|_| {
+            let dead = fs::read_to_string(&stat).map_or(true, |text| text.contains(") Z "));
+            std::thread::sleep(Duration::from_millis(20));
+            dead
+        });
+        assert!(gone, "a process ssh started is still running");
+        assert!(cancel_ssh_job("job-cancel").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_over_ssh_refuses_cancel() {
+        let (_, finish) = stream_script(
+            "ssh-no-cancel",
+            "job-no-cancel",
+            "restart",
+            "#!/bin/sh\nprintf 'started\\n'\nsleep 1\nexit 0\n",
+            |_| {
+                assert_eq!(
+                    cancel_ssh_job("job-no-cancel").unwrap_err(),
+                    crate::commands::job_state::NOT_CANCELLABLE
+                );
+            },
+        );
+        assert_eq!(finish["exitCode"], 0);
     }
 
     #[cfg(unix)]

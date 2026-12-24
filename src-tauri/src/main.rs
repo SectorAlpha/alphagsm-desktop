@@ -118,6 +118,7 @@ fn main() {
             commands::ssh_nodes::create_ssh_server_streaming,
             commands::ssh_nodes::setup_ssh_server_streaming,
             commands::ssh_nodes::run_ssh_server_command,
+            commands::ssh_nodes::cancel_ssh_job,
             commands::ssh_nodes::run_ssh_server_job_streaming,
             commands::ssh_nodes::connect_ssh_server_console,
             commands::ssh_nodes::send_ssh_server_console_input,
