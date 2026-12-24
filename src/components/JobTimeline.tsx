@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { activityAnchor, currentJobPercent, jobPhaseLabel } from "../features/jobs/activityPresentation";
 import type { JobRecord } from "../features/jobs/jobStore";
-import { getLatestJobProgress } from "../features/jobs/jobStore";
+import { getLatestJobProgress, isCancellableJob } from "../features/jobs/jobStore";
+import { streamingJobRegistry } from "../features/jobs/streamingJobRegistry";
+import { errorMessage } from "../platform/errors";
 
 function formatDuration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -15,9 +17,11 @@ type JobTimelineProps = {
   jobs: readonly JobRecord[];
   renderActions?: (job: JobRecord) => ReactNode;
   selectedAnchor?: string;
+  /** Stops a running job. Defaults to the shared job registry. */
+  onCancel?: (jobId: string) => Promise<void>;
 };
 
-export function JobTimeline({ jobs, renderActions, selectedAnchor }: JobTimelineProps) {
+export function JobTimeline({ jobs, renderActions, selectedAnchor, onCancel = streamingJobRegistry.cancelJob }: JobTimelineProps) {
   if (jobs.length === 0) {
     return (
       <p className="panel-copy">No active or recent jobs.</p>
@@ -27,15 +31,17 @@ export function JobTimeline({ jobs, renderActions, selectedAnchor }: JobTimeline
   return (
     <div className="job-timeline" role="list" aria-label="Job timeline">
       {jobs.map((job) => (
-        <JobTimelineEntry key={job.id} job={job} actions={renderActions?.(job)} selectedAnchor={selectedAnchor} />
+        <JobTimelineEntry key={job.id} job={job} actions={renderActions?.(job)} selectedAnchor={selectedAnchor} onCancel={onCancel} />
       ))}
     </div>
   );
 }
 
-function JobTimelineEntry({ job, actions, selectedAnchor }: {
-  job: JobRecord; actions?: ReactNode; selectedAnchor?: string;
+function JobTimelineEntry({ job, actions, selectedAnchor, onCancel }: {
+  job: JobRecord; actions?: ReactNode; selectedAnchor?: string; onCancel: (jobId: string) => Promise<void>;
 }) {
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const latestProgress = getLatestJobProgress(job);
   const overallPercent = currentJobPercent(job);
   const statusClass =
@@ -49,7 +55,19 @@ function JobTimelineEntry({ job, actions, selectedAnchor }: {
 
   const phaseLabel = jobPhaseLabel(job);
   const anchor = activityAnchor(job);
+  const failed = job.status === "failed";
   const active = job.status === "running" || job.status === "queued";
+  const cancellable = isCancellableJob(job);
+  async function cancel() {
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      await onCancel(job.id);
+    } catch (error) {
+      setCancelError(errorMessage(error, "The job could not be cancelled."));
+      setCancelling(false);
+    }
+  }
   const operation = job.command === "create" && job.install
     ? job.install.runSetup ? "Install server" : "Register server"
     : job.command;
@@ -102,14 +120,35 @@ function JobTimelineEntry({ job, actions, selectedAnchor }: {
         </div>
       ) : null}
 
-      {latestProgress?.message ? (
-        <p className="job-entry-message">{latestProgress.message}</p>
+      {failed ? (
+        <>
+          <p className="job-entry-error" role="alert">
+            {job.error || (job.rawLines.length > 0
+              ? "This job failed. Check the job output below."
+              : "This job failed. Its output wasn't saved.")}
+          </p>
+          {job.errorHint ? <p className="job-entry-hint">{job.errorHint}</p> : null}
+        </>
+      ) : (
+        <>
+          {latestProgress?.message ? (
+            <p className="job-entry-message">{latestProgress.message}</p>
+          ) : null}
+          {job.error && job.error !== latestProgress?.message ? (
+            <p className="job-entry-message" role="alert">{job.error}</p>
+          ) : null}
+        </>
+      )}
+      {cancellable ? (
+        <div className="button-row">
+          <button className="action-button action-button-secondary" type="button" disabled={cancelling} onClick={() => void cancel()}>
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+        </div>
       ) : null}
-      {job.error && job.error !== latestProgress?.message ? (
-        <p className="job-entry-message" role="alert">{job.error}</p>
-      ) : null}
+      {active && cancelError ? <p className="job-entry-error" role="alert">{cancelError}</p> : null}
       {job.rawLines.length > 0 ? (
-        <details open={selectedAnchor === anchor || undefined}>
+        <details open={failed || selectedAnchor === anchor || undefined}>
           <summary>Job output</summary>
           <pre className="command-output-block" style={{ maxHeight: "20rem", overflow: "auto" }}>
             {job.rawLines.join("\n")}

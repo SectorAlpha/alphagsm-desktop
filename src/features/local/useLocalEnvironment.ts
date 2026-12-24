@@ -3,6 +3,7 @@ import {
   discoverLocalEnvironment,
   type LocalEnvironmentDetails,
 } from "./api";
+import { errorMessage } from "../../platform/errors";
 
 export type LocalEnvironmentStatus = "loading" | "ready" | "error";
 
@@ -10,7 +11,8 @@ export type LocalEnvironmentState = {
   status: LocalEnvironmentStatus;
   environment: LocalEnvironmentDetails | null;
   error: string | null;
-  refresh: () => Promise<void>;
+  /** Pass `true` when the user asks, so the health probes run again. */
+  refresh: (probeAgain?: boolean) => Promise<void>;
 };
 
 export function useLocalEnvironment(): LocalEnvironmentState {
@@ -18,23 +20,21 @@ export function useLocalEnvironment(): LocalEnvironmentState {
   const [environment, setEnvironment] = useState<LocalEnvironmentDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadEnvironment() {
+  async function loadEnvironment(probeAgain = false) {
     startTransition(() => {
       setStatus("loading");
       setError(null);
     });
 
     try {
-      const nextEnvironment = await discoverLocalEnvironment();
+      const nextEnvironment = await discoverLocalEnvironment(probeAgain);
       startTransition(() => {
         setEnvironment(nextEnvironment);
         setStatus("ready");
       });
     } catch (loadError) {
       const message =
-        loadError instanceof Error
-          ? loadError.message
-          : "Failed to discover the local AlphaGSM environment.";
+        errorMessage(loadError, "Failed to discover the local AlphaGSM environment.");
       startTransition(() => {
         setError(message);
         setStatus("error");
@@ -63,9 +63,7 @@ export function useLocalEnvironment(): LocalEnvironmentState {
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : "Failed to discover the local AlphaGSM environment.";
+          errorMessage(loadError, "Failed to discover the local AlphaGSM environment.");
         startTransition(() => {
           setError(message);
           setStatus("error");

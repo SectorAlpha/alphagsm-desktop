@@ -54,7 +54,8 @@ export function JobsPage() {
     }
     const key = installTarget(job);
     const attemptedSetup = job.command === "setup" || job.install?.runSetup === true;
-    if (!scenario && isTauriRuntime() && job.status === "failed" &&
+    // A cancelled install can leave a registered, partly installed server just like a failed one.
+    if (!scenario && isTauriRuntime() && (job.status === "failed" || job.status === "cancelled") &&
         attemptedSetup && key && !busyTargets.has(key) && latestInstall.get(key) === job.id) {
       return <ActivityRecovery job={job} target={job.target} serverId={job.serverId} />;
     }

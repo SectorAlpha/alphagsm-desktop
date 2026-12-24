@@ -1,0 +1,6 @@
+# exit: 1
+--- stdout
+--- stderr
+Cannot connect to the Docker daemon at unix:///nonexistent/docker.sock. Is the docker daemon running?
+Error running Command
+docker attach failed with return value: 1

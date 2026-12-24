@@ -9,21 +9,33 @@ pub struct IndexedServer {
     pub id: String,
     pub path: String,
     pub module: Option<String>,
+    /// The definition exists but AlphaGSM can't read it either: not openable or not a JSON object.
+    pub corrupt: bool,
 }
 
 const MAX_DEFINITION_METADATA_BYTES: u64 = 1024 * 1024;
 
-fn read_module_metadata(path: &Path) -> Option<String> {
+/// Returns the module and whether the definition is corrupt.
+fn read_definition(path: &Path) -> (Option<String>, bool) {
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(MAX_DEFINITION_METADATA_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > MAX_DEFINITION_METADATA_BYTES as usize {
-        return None;
+    let read = fs::File::open(path).and_then(|file| {
+        file.take(MAX_DEFINITION_METADATA_BYTES + 1)
+            .read_to_end(&mut bytes)
+    });
+    if read.is_err() {
+        return (None, true);
     }
-    let metadata: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    // Too large to inspect here; that alone says nothing about its contents.
+    if bytes.len() > MAX_DEFINITION_METADATA_BYTES as usize {
+        return (None, false);
+    }
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(metadata) if metadata.is_object() => (module_name(&metadata), false),
+        _ => (None, true),
+    }
+}
+
+fn module_name(metadata: &serde_json::Value) -> Option<String> {
     let module = metadata.get("module")?.as_str()?;
     if module.len() > 128 || module.chars().any(char::is_control) {
         return None;
@@ -52,14 +64,21 @@ pub fn index_servers(directory: &Path) -> io::Result<Vec<IndexedServer>> {
             continue;
         };
         // Secret stores and hidden metadata share the server definition directory.
-        if id.starts_with('.') || id.to_ascii_lowercase().ends_with(".secrets") || !path.is_file() {
+        if id.starts_with('.') || id.to_ascii_lowercase().ends_with(".secrets") {
             continue;
         }
+        let (module, corrupt) = match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => read_definition(&path),
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => (None, true),
+        };
 
         servers.push(IndexedServer {
             id: id.to_string(),
             path: path.to_string_lossy().into_owned(),
-            module: read_module_metadata(&path),
+            module,
+            corrupt,
         });
     }
 
@@ -189,9 +208,39 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["corrupt", "large.legacy"]
         );
+        // A large definition is merely not inspected; broken JSON is unreadable.
+        assert_eq!(
+            servers.iter().map(|server| server.corrupt).collect::<Vec<_>>(),
+            vec![true, false]
+        );
         for server in servers {
             assert!(serde_json::to_value(server).unwrap()["module"].is_null());
         }
+    }
+
+    #[test]
+    fn marks_only_unreadable_definitions_corrupt_and_keeps_healthy_ones() {
+        let directory = ServerDirectory::new();
+        directory.json("healthy.json");
+        fs::write(directory.0.join("array.json"), "[]").unwrap();
+        fs::write(directory.0.join("bytes.json"), [0xff, 0xfe, 0x00]).unwrap();
+        fs::write(directory.0.join("empty.json"), "").unwrap();
+        fs::write(directory.0.join("bare.json"), "{}").unwrap();
+
+        let servers = index_servers(&directory.0).unwrap();
+        assert_eq!(
+            servers
+                .iter()
+                .map(|server| (server.id.as_str(), server.corrupt))
+                .collect::<Vec<_>>(),
+            vec![
+                ("array", true),
+                ("bare", false),
+                ("bytes", true),
+                ("empty", true),
+                ("healthy", false)
+            ]
+        );
     }
 
     #[test]

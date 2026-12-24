@@ -1,13 +1,15 @@
 use tauri::Manager;
-use crate::alphagsm::discovery::{
-    discover_local_environment as discover_environment, LocalEnvironmentDiscovery,
-};
+use crate::alphagsm::discovery::{report_local_environment, LocalEnvironmentDiscovery};
 use crate::alphagsm::install::{install_local_alphagsm, InstallLocalAlphaGsmResult};
 use crate::alphagsm::setup_checks::LocalSetupReport;
 
 #[tauri::command]
-pub fn discover_local_environment() -> Result<LocalEnvironmentDiscovery, String> {
-    discover_environment().map_err(|error| error.to_string())
+pub async fn discover_local_environment(refresh: Option<bool>) -> Result<LocalEnvironmentDiscovery, String> {
+    // The health checks start programs and can take seconds.
+    super::blocking(move || {
+        report_local_environment(refresh.unwrap_or(false)).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

@@ -1,10 +1,26 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(cleanup);
 import { ModsPage } from "./ModsPage";
+
+const { native, runModMock } = vi.hoisted(() => ({
+  native: { value: false },
+  runModMock: vi.fn(),
+}));
+
+afterEach(() => {
+  native.value = false;
+  runModMock.mockReset();
+});
+
+vi.mock("../../platform/runtime", () => ({ isTauriRuntime: () => native.value }));
+vi.mock("../local/api", () => ({
+  readLocalServerModState: vi.fn(),
+  runLocalServerModuleCommand: runModMock,
+}));
 
 vi.mock("../local/useLocalEnvironment", () => ({
   useLocalEnvironment: () => ({
@@ -102,5 +118,43 @@ describe("ModsPage", () => {
     expect(screen.getByRole("button", { name: "List Mods" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Apply Mods" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cleanup Mods" })).toBeDisabled();
+  });
+
+  function renderNative() {
+    native.value = true;
+    render(
+      <MemoryRouter>
+        <ModsPage />
+      </MemoryRouter>,
+    );
+  }
+
+  it("says why a mod command failed and keeps its stderr", async () => {
+    runModMock.mockResolvedValue({ success: false, exitCode: 1, stdout: "Applying mods\n", stderr: "Error running command\n'dir'\n" });
+    renderNative();
+    fireEvent.click(screen.getByRole("button", { name: "Apply Mods" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This server isn't set up yet. Run Download & set up first.");
+    expect(alert).not.toHaveTextContent("exit code");
+    expect(screen.getByLabelText("Console output")).toHaveTextContent("Applying mods Error running command 'dir'");
+  });
+
+  it("shows the reason when a mod command cannot be run at all", async () => {
+    runModMock.mockRejectedValue("AlphaGSM was not found.");
+    renderNative();
+    fireEvent.click(screen.getByRole("button", { name: "List Mods" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("AlphaGSM was not found.");
+  });
+
+  it("gives the exit code and a next step when a failed command says nothing", async () => {
+    runModMock.mockResolvedValue({ success: false, exitCode: 3, stdout: "", stderr: "" });
+    renderNative();
+    fireEvent.click(screen.getByRole("button", { name: "Apply Mods" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Run Doctor on this server or check the AlphaGSM logs.");
+    expect(screen.getByText("mod apply (failed, exit code 3)")).toBeVisible();
   });
 });

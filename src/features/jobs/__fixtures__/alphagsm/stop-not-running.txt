@@ -1,0 +1,5 @@
+# exit: 1
+--- stdout
+--- stderr
+Error running Command
+Error: Can't stop a server that isn't running
