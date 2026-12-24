@@ -1,4 +1,5 @@
 use super::catalog::LocalGameModule;
+use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
 use super::ssh_session::spawn_streaming_ssh;
 use super::ssh_target::{ssh_bounded_exec_args, SshTarget};
 use serde_json::{json, Value};
@@ -191,7 +192,7 @@ pub fn list_remote_game_modules(
     program: &Path,
     target: &SshTarget,
     known_hosts: &Path,
-) -> Result<Vec<LocalGameModule>, String> {
+) -> Result<Vec<LocalGameModule>, SshError> {
     let args = ssh_bounded_exec_args(
         target,
         known_hosts,
@@ -203,19 +204,27 @@ pub fn list_remote_game_modules(
         .output()
         .map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
-                "OpenSSH client was not found. Install the ssh client and try the node again."
-                    .to_string()
+                SshError::from(SshFailure::ClientMissing)
             } else {
-                format!("Could not run SSH catalog discovery: {error}")
+                SshError::Other(format!("Could not run SSH catalog discovery: {error}"))
             }
         })?;
     if !output.status.success() {
         let diagnostic = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if diagnostic.is_empty() {
+        // Only ssh's own failures (255 or a signal). A 127 here means the remote
+        // python3 is missing, which the connection settings cannot point elsewhere.
+        if matches!(output.status.code(), Some(255) | None) {
+            if let Some(failure) =
+                classify_ssh_failure(output.status.code(), &diagnostic, target, false)
+            {
+                return Err(failure.into());
+            }
+        }
+        return Err(SshError::Other(if diagnostic.is_empty() {
             "Remote AlphaGSM module catalog discovery failed.".into()
         } else {
             diagnostic
-        });
+        }));
     }
     let entries: Vec<LocalGameModule> = serde_json::from_slice(&output.stdout)
         .map_err(|_| "Remote AlphaGSM module catalog returned an invalid response.".to_string())?;
@@ -509,7 +518,13 @@ mod tests {
             fixture("#!/bin/sh\nprintf '%s\\n' 'Host key verification failed.' >&2\nexit 255\n");
         let error =
             list_remote_game_modules(&program, &target, &root.join("known_hosts")).unwrap_err();
-        assert!(error.contains("Host key"), "{error}");
+        assert!(
+            matches!(
+                error,
+                SshError::Failure(SshFailure::HostKeyUnknown { .. })
+            ),
+            "{error}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

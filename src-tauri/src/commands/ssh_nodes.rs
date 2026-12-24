@@ -4,6 +4,7 @@ use crate::alphagsm::console::find_command_in_path;
 use crate::alphagsm::console_session::ConsoleLaunchResult;
 use crate::alphagsm::discovery::DiscoveryContext;
 use crate::alphagsm::ssh_nodes::{load_nodes, remember_host_key, save_nodes};
+use crate::alphagsm::ssh_failure::{SshError, SshFailure};
 use crate::alphagsm::ssh_provision::{
     list_remote_game_modules, stream_remote_provision, validate_provisioning_ids, ProvisionAction,
 };
@@ -117,18 +118,18 @@ pub fn trust_ssh_host_key(
 }
 
 #[tauri::command]
-pub fn read_ssh_host_key(app: tauri::AppHandle, node_id: String) -> Result<String, String> {
+pub fn read_ssh_host_key(app: tauri::AppHandle, node_id: String) -> Result<String, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh-keyscan")?;
-    read_ssh_host_key_in(&dir, &program, &node_id)
+    Ok(read_ssh_host_key_in(&dir, &program, &node_id)?)
 }
 
 #[tauri::command]
 pub async fn list_ssh_node_servers(
     app: tauri::AppHandle,
     node_id: String,
-) -> Result<Vec<SshNodeServer>, String> {
+) -> Result<Vec<SshNodeServer>, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -136,14 +137,14 @@ pub async fn list_ssh_node_servers(
         list_ssh_node_servers_with(&dir, &program, &node_id)
     })
     .await
-    .map_err(|_| "SSH server inventory task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH server inventory task failed.".to_string()))?
 }
 
 #[tauri::command]
 pub async fn list_ssh_game_modules(
     app: tauri::AppHandle,
     node_id: String,
-) -> Result<Vec<LocalGameModule>, String> {
+) -> Result<Vec<LocalGameModule>, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -151,7 +152,7 @@ pub async fn list_ssh_game_modules(
         list_remote_game_modules(&program, &node, &known_hosts)
     })
     .await
-    .map_err(|_| "SSH module catalog task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH module catalog task failed.".to_string()))?
 }
 
 #[tauri::command]
@@ -163,7 +164,7 @@ pub async fn create_ssh_server_streaming(
     module_id: String,
     run_setup: bool,
     install_directory: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_provisioning_ids(&server_id, Some(&module_id))?;
         let dir = node_config_dir(&app)?;
@@ -196,7 +197,7 @@ pub async fn create_ssh_server_streaming(
         Ok(job_id)
     })
     .await
-    .map_err(|_| "The SSH server creation task could not start.".to_string())?
+    .map_err(|_| SshError::Other("The SSH server creation task could not start.".to_string()))?
 }
 
 #[tauri::command]
@@ -206,7 +207,7 @@ pub fn setup_ssh_server_streaming(
     node_id: String,
     server_id: String,
     install_directory: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     validate_provisioning_ids(&server_id, None)?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
@@ -237,7 +238,7 @@ pub async fn run_ssh_server_command(
     command: String,
     input: Option<String>,
     lines: Option<u32>,
-) -> Result<LocalServerCommandResult, String> {
+) -> Result<LocalServerCommandResult, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -253,7 +254,7 @@ pub async fn run_ssh_server_command(
         )
     })
     .await
-    .map_err(|_| "SSH server command task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH server command task failed.".to_string()))?
 }
 
 #[tauri::command]
@@ -263,7 +264,7 @@ pub fn run_ssh_server_job_streaming(
     node_id: String,
     server_id: String,
     command: String,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let (program, node, known_hosts) = begin_streaming_job(&dir, &context, &node_id, &command)?;
@@ -285,7 +286,7 @@ pub fn connect_ssh_server_console(
     server_id: String,
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
-) -> Result<ConsoleLaunchResult, String> {
+) -> Result<ConsoleLaunchResult, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -333,7 +334,7 @@ pub fn start_ssh_node_forward(
     node_id: String,
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
-) -> Result<u16, String> {
+) -> Result<u16, SshError> {
     let _activity = super::update_activity::begin_job()?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
@@ -357,13 +358,13 @@ fn connect_ssh_server_console_with<F>(
     server_id: &str,
     sessions: &SshConsoleSession,
     emit: F,
-) -> Result<ConsoleLaunchResult, String>
+) -> Result<ConsoleLaunchResult, SshError>
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
-    sessions.start(emit, program, &node, &known_hosts_path(dir), server_id)
+    Ok(sessions.start(emit, program, &node, &known_hosts_path(dir), server_id)?)
 }
 
 fn start_ssh_node_forward_with(
@@ -371,7 +372,7 @@ fn start_ssh_node_forward_with(
     program: &Path,
     node_id: &str,
     sessions: &SshConsoleSession,
-) -> Result<u16, String> {
+) -> Result<u16, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     sessions.open_node_forward(node_id, program, &node, &known_hosts_path(dir))
@@ -432,7 +433,7 @@ fn list_ssh_node_servers_with(
     dir: &Path,
     program: &Path,
     node_id: &str,
-) -> Result<Vec<SshNodeServer>, String> {
+) -> Result<Vec<SshNodeServer>, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     // Older Python installations or unreadable definitions must not remove a
@@ -457,7 +458,7 @@ fn run_ssh_server_command_with(
     command: &str,
     input: Option<&str>,
     lines: Option<u32>,
-) -> Result<LocalServerCommandResult, String> {
+) -> Result<LocalServerCommandResult, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     run_remote_command(SshExecRequest {
@@ -476,7 +477,7 @@ fn begin_streaming_job(
     context: &DiscoveryContext,
     node_id: &str,
     command: &str,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     let _parsed = crate::alphagsm::actions::MirroredServerCommand::parse(command)?;
     prepare_ssh_job(dir, context, node_id)
 }
@@ -487,7 +488,7 @@ fn begin_provisioning_job(
     node_id: &str,
     server_id: &str,
     module_id: Option<&str>,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     validate_provisioning_ids(server_id, module_id)?;
     prepare_ssh_job(dir, context, node_id)
 }
@@ -496,7 +497,7 @@ fn prepare_ssh_job(
     dir: &Path,
     context: &DiscoveryContext,
     node_id: &str,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     let program = resolve_command(context, "ssh")?;
@@ -801,8 +802,8 @@ fn known_hosts_path(dir: &Path) -> PathBuf {
     dir.join(KNOWN_HOSTS_FILE)
 }
 
-fn resolve_command(context: &DiscoveryContext, command: &str) -> Result<PathBuf, String> {
-    find_command_in_path(command, context).ok_or_else(|| OPENSSH_MISSING.to_string())
+fn resolve_command(context: &DiscoveryContext, command: &str) -> Result<PathBuf, SshError> {
+    find_command_in_path(command, context).ok_or_else(|| SshFailure::ClientMissing.into())
 }
 
 fn find_node(nodes: &[SshTarget], node_id: &str) -> Result<SshTarget, String> {
@@ -1344,10 +1345,10 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         );
         let rejected =
             run_ssh_server_command_with(&dir, &program, "games-1", "cs2", "dump", None, None)
-                .unwrap_err();
+                .unwrap_err().to_string();
         assert_eq!(rejected, "Unsupported mirrored AlphaGSM command: dump");
         assert!(!marker.exists());
-        let missing = list_ssh_node_servers_with(&dir, &program, "missing").unwrap_err();
+        let missing = list_ssh_node_servers_with(&dir, &program, "missing").unwrap_err().to_string();
         assert_eq!(missing, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1382,10 +1383,14 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let empty = root.join("empty");
         fs::create_dir_all(&empty).unwrap();
         let missing =
-            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err();
+            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err().to_string();
         assert_eq!(missing, OPENSSH_MISSING);
+        assert_eq!(
+            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err(),
+            SshError::Failure(SshFailure::ClientMissing)
+        );
         assert!(!marker.exists());
-        let absent = prepare_ssh_job(&dir, &context_with_path(&root, &bin), "missing").unwrap_err();
+        let absent = prepare_ssh_job(&dir, &context_with_path(&root, &bin), "missing").unwrap_err().to_string();
         assert_eq!(absent, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1406,7 +1411,7 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
             "games-1",
             "dump",
         )
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "Unsupported mirrored AlphaGSM command: dump");
         assert_ne!(error, OPENSSH_MISSING);
         let _ = fs::remove_dir_all(&root);
@@ -1422,13 +1427,13 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let dir = root.join("config");
         for bad in ["--help", "all", "12", "..", "../escape", "start"] {
             let error =
-                begin_provisioning_job(&dir, &context, "missing", bad, Some("tf2")).unwrap_err();
+                begin_provisioning_job(&dir, &context, "missing", bad, Some("tf2")).unwrap_err().to_string();
             assert!(error.starts_with("Server id"), "{bad}: {error}");
             let error = begin_provisioning_job(&dir, &context, "missing", "game-01", Some(bad))
-                .unwrap_err();
+                .unwrap_err().to_string();
             assert!(error.starts_with("Module id"), "{bad}: {error}");
         }
-        let error = begin_provisioning_job(&dir, &context, "missing", "game-01", None).unwrap_err();
+        let error = begin_provisioning_job(&dir, &context, "missing", "game-01", None).unwrap_err().to_string();
         assert_eq!(error, "SSH node missing was not found.");
         let _ = fs::remove_dir_all(root);
     }
@@ -1511,14 +1516,14 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
                 &sessions,
                 |_, _| {},
             )
-            .unwrap_err();
+            .unwrap_err().to_string();
             assert!(error.contains("must not be '.' or '..'"), "{error}");
             assert!(!error.contains('\n'));
             assert!(!marker.exists(), "{server_id}");
         }
         let missing =
             connect_ssh_server_console_with(&dir, &program, "missing", "cs2", &sessions, |_, _| {})
-                .unwrap_err();
+                .unwrap_err().to_string();
         assert_eq!(missing, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1560,7 +1565,7 @@ while true; do sleep 30; done
         );
         let sessions = SshConsoleSession::default();
 
-        let absent = start_ssh_node_forward_with(&dir, &program, "missing", &sessions).unwrap_err();
+        let absent = start_ssh_node_forward_with(&dir, &program, "missing", &sessions).unwrap_err().to_string();
         assert_eq!(absent, "SSH node missing was not found.");
         assert!(!root.join("args").exists());
 
@@ -1568,7 +1573,7 @@ while true; do sleep 30; done
         without_port.id = "games-2".into();
         save_ssh_node_in(&dir, without_port).unwrap();
         let no_port =
-            start_ssh_node_forward_with(&dir, &program, "games-2", &sessions).unwrap_err();
+            start_ssh_node_forward_with(&dir, &program, "games-2", &sessions).unwrap_err().to_string();
         assert!(no_port.contains("remote API port"), "{no_port}");
         assert!(!root.join("args").exists());
 

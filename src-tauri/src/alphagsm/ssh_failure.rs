@@ -5,14 +5,19 @@
 //! output is left for the caller to show.
 
 use super::ssh_target::SshTarget;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+use std::fmt;
 
+/// Serializes as `{ kind, message, ...fields }`, where `message` is `user_message()`.
+// `remote = "Self"` turns the derive into an inherent function that the
+// `Serialize` impl below wraps with the message.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(remote = "Self", tag = "kind", rename_all = "kebab-case")]
 pub enum SshFailure {
     HostKeyUnknown { host: String },
     HostKeyChanged { host: String },
     JumpHostKey { jump: String },
+    JumpHostKeyChanged { jump: String },
     AuthRejected { user: String, host: String },
     DnsFailed { host: String },
     Refused { host: String, port: u16 },
@@ -22,6 +27,58 @@ pub enum SshFailure {
     ClientMissing,
     RemoteCommandMissing { what: String, host: String },
     RemotePathMissing { path: String },
+}
+
+impl Serialize for SshFailure {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            message: String,
+            #[serde(flatten, with = "SshFailure")]
+            failure: &'a SshFailure,
+        }
+        Wire {
+            message: self.user_message(),
+            failure: self,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// The error of an SSH command: an object for a classified failure, otherwise
+/// the plain string the command has always returned.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SshError {
+    Failure(SshFailure),
+    Other(String),
+}
+
+impl From<SshFailure> for SshError {
+    fn from(failure: SshFailure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+impl From<String> for SshError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<SshError> for String {
+    fn from(error: SshError) -> Self {
+        error.to_string()
+    }
+}
+
+impl fmt::Display for SshError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failure(failure) => formatter.write_str(&failure.user_message()),
+            Self::Other(message) => formatter.write_str(message),
+        }
+    }
 }
 
 impl SshFailure {
@@ -35,6 +92,9 @@ impl SshFailure {
             ),
             Self::JumpHostKey { jump } => format!(
                 "The jump host {jump}'s host key isn't trusted yet. Add {jump} as a machine and review its fingerprint first."
+            ),
+            Self::JumpHostKeyChanged { jump } => format!(
+                "The jump host {jump}'s host key has changed since you trusted it. This can mean the server was rebuilt — or that someone is intercepting the connection. Don't continue unless you expected this."
             ),
             Self::AuthRejected { user, host } => format!(
                 "{host} rejected the SSH key for {user}. Check the key or user in this machine's connection settings."
@@ -92,10 +152,12 @@ fn transport_failure(stderr: &str, target: &SshTarget) -> Option<SshFailure> {
                 .split_once(" has changed")
                 .map(|(name, _)| name)
         });
-        let host = named
-            .and_then(|name| jump_host_named(name, target))
-            .unwrap_or_else(|| target.host.clone());
-        return Some(SshFailure::HostKeyChanged { host });
+        return Some(match named.and_then(|name| jump_host_named(name, target)) {
+            Some(jump) => SshFailure::JumpHostKeyChanged { jump },
+            None => SshFailure::HostKeyChanged {
+                host: target.host.clone(),
+            },
+        });
     }
     if stderr.contains("Host key verification failed") {
         let named = stderr.lines().find_map(|line| {
@@ -401,8 +463,8 @@ mod tests {
                 "deploy@jump.example.com",
                 &fixture!("wrong-hostkey").replace("server.example.com", "jump.example.com"),
             ),
-            Some(SshFailure::HostKeyChanged {
-                host: "jump.example.com".into()
+            Some(SshFailure::JumpHostKeyChanged {
+                jump: "jump.example.com".into()
             })
         );
         assert_eq!(
@@ -512,14 +574,113 @@ mod tests {
     }
 
     #[test]
-    fn serializes_with_a_kebab_case_kind() {
+    fn a_changed_key_names_the_hop_even_when_jump_and_node_share_a_name() {
+        let target = target_for(
+            "server.example.com",
+            22,
+            Some("deploy@server.example.com:2222"),
+        );
+        let changed = |name: &str| {
+            let stderr = fixture!("wrong-hostkey").replace(
+                "Host key for server.example.com has changed",
+                &format!("Host key for {name} has changed"),
+            );
+            classify_ssh_failure(Some(255), &stderr, &target, false)
+        };
         assert_eq!(
-            serde_json::to_value(SshFailure::HostKeyUnknown { host: host() }).unwrap(),
-            serde_json::json!({"kind": "host-key-unknown", "host": "server.example.com"})
+            changed("[server.example.com]:2222"),
+            Some(SshFailure::JumpHostKeyChanged { jump: host() })
+        );
+        assert_eq!(
+            changed("server.example.com"),
+            Some(SshFailure::HostKeyChanged { host: host() })
+        );
+        assert_eq!(
+            SshFailure::JumpHostKeyChanged { jump: host() }.user_message(),
+            "The jump host server.example.com's host key has changed since you trusted it. This can mean the server was rebuilt — or that someone is intercepting the connection. Don't continue unless you expected this."
+        );
+    }
+
+    #[test]
+    fn captures_without_stderr_classify_only_through_the_deadline() {
+        for stderr in [fixture!("blackhole"), fixture!("silent-server")] {
+            // Nothing was said, so nothing is guessed: callers keep their own fallback.
+            assert_eq!(classify(255, stderr), None);
+            assert_eq!(classify_ssh_failure(None, stderr, &target(), false), None);
+            assert_eq!(
+                classify_ssh_failure(None, stderr, &target(), true),
+                Some(SshFailure::TimedOut { host: host() })
+            );
+        }
+    }
+
+    #[test]
+    fn remaining_captures() {
+        assert_eq!(
+            classify(255, fixture!("no-route")),
+            Some(SshFailure::DnsFailed {
+                host: "[192.0.2.20]".into()
+            })
+        );
+        assert_eq!(
+            classify(255, fixture!("ssh-banner-hang")),
+            Some(SshFailure::Refused {
+                host: "127.0.0.1".into(),
+                port: 9
+            })
+        );
+        assert_eq!(
+            classify(255, fixture!("dns")),
+            Some(SshFailure::DnsFailed {
+                host: "nosuch-host.invalid".into()
+            })
+        );
+    }
+
+    #[test]
+    fn serializes_kind_message_and_fields() {
+        let failure = SshFailure::Refused {
+            host: host(),
+            port: 2222,
+        };
+        assert_eq!(
+            serde_json::to_value(&failure).unwrap(),
+            serde_json::json!({
+                "kind": "refused",
+                "message": "server.example.com refused the connection on port 2222. Is SSH running there?",
+                "host": "server.example.com",
+                "port": 2222
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(SshFailure::JumpHostKeyChanged { jump: host() }).unwrap()["kind"],
+            "jump-host-key-changed"
         );
         assert_eq!(
             serde_json::to_value(SshFailure::ClientMissing).unwrap(),
-            serde_json::json!({"kind": "client-missing"})
+            serde_json::json!({
+                "kind": "client-missing",
+                "message": "OpenSSH client was not found. Install the ssh client and try the node again."
+            })
         );
+    }
+
+    #[test]
+    fn command_errors_are_objects_when_classified_and_strings_otherwise() {
+        let classified = SshError::from(SshFailure::HostKeyUnknown { host: host() });
+        assert_eq!(
+            serde_json::to_value(&classified).unwrap(),
+            serde_json::json!({
+                "kind": "host-key-unknown",
+                "message": "server.example.com's host key isn't trusted yet. Review its fingerprint to trust it.",
+                "host": "server.example.com"
+            })
+        );
+        let plain = SshError::from("SSH node games-1 was not found.".to_string());
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            serde_json::json!("SSH node games-1 was not found.")
+        );
+        assert_eq!(String::from(plain), "SSH node games-1 was not found.");
     }
 }

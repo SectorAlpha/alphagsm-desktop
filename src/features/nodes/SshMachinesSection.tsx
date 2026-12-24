@@ -12,6 +12,7 @@ import {
   saveSshNode,
   trustSshHostKey,
 } from "./sshNodes";
+import { sshFailureKind } from "./sshFailure";
 
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
 const SSH_HELPER_TEXT =
@@ -114,7 +115,8 @@ export function SshMachinesSection() {
   const [serverListState, setServerListState] = useState<
     Record<string, "loading" | "ready" | "error">
   >({});
-  const [hostKeys, setHostKeys] = useState<Record<string, string>>({});
+  // `reason` is the listing error the key was read for; Trust is offered only while it is shown.
+  const [hostKeys, setHostKeys] = useState<Record<string, { line: string; reason: string }>>({});
   const [nodeErrors, setNodeErrors] = useState<Record<string, string>>({});
   const [trustingIds, setTrustingIds] = useState<Record<string, boolean>>({});
   const [removingIds, setRemovingIds] = useState<Record<string, boolean>>({});
@@ -161,8 +163,12 @@ export function SshMachinesSection() {
         return;
       }
       const message = sshErrorMessage(error);
-      // Match the bridge text exactly. The already-trusted error must not offer replacement.
-      if (message !== untrustedHostKeyMessage(node.host)) {
+      // Only an unknown key may be trusted. Plain string errors are matched by their exact text.
+      const kind = sshFailureKind(error);
+      const untrusted = kind
+        ? kind === "host-key-unknown"
+        : message === untrustedHostKeyMessage(node.host);
+      if (!untrusted) {
         setHostKeys((current) => omitRecordKey(current, node.id));
         setNodeErrors((current) => ({ ...current, [node.id]: message }));
         setServerListState((current) => ({ ...current, [node.id]: "error" }));
@@ -174,7 +180,7 @@ export function SshMachinesSection() {
         if (!isCurrentServerList(node.id, token)) {
           return;
         }
-        setHostKeys((current) => ({ ...current, [node.id]: keyLine }));
+        setHostKeys((current) => ({ ...current, [node.id]: { line: keyLine, reason: message } }));
         setNodeErrors((current) => ({ ...current, [node.id]: message }));
         setServerListState((current) => ({ ...current, [node.id]: "error" }));
       } catch (readError) {
@@ -322,7 +328,7 @@ export function SshMachinesSection() {
   }
 
   async function handleTrust(node: SshNode) {
-    const keyLine = hostKeys[node.id];
+    const keyLine = hostKeys[node.id]?.line;
     if (
       !keyLine || trustInFlight.current.has(node.id) || removeInFlight.current.has(node.id) ||
       (addInFlight.current && editingId === node.id)
@@ -502,7 +508,7 @@ export function SshMachinesSection() {
                 const servers = serversByNode[node.id] ?? [];
                 const hostKey = hostKeys[node.id];
                 const nodeError = nodeErrors[node.id];
-                const offerTrust = Boolean(hostKey) && nodeError === untrustedHostKeyMessage(node.host);
+                const offerTrust = hostKey !== undefined && nodeError === hostKey.reason;
                 const listState = serverListState[node.id] ?? "loading";
                 return (
                   <article className="detail-card page-stack" key={node.id}>
@@ -576,7 +582,7 @@ export function SshMachinesSection() {
 
                     {offerTrust ? (
                       <div className="page-stack">
-                        <pre aria-label={`Host key for ${node.host}`}>{hostKey}</pre>
+                        <pre aria-label={`Host key for ${node.host}`}>{hostKey.line}</pre>
                         <div className="button-row">
                           <button
                             className="action-button"

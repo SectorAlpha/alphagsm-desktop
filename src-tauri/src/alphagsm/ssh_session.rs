@@ -4,7 +4,7 @@ use super::console_session::{
     CONSOLE_OUTPUT_EVENT,
 };
 use super::runner::{RunnerFinishEvent, RunnerLineEvent};
-use super::ssh_failure::{classify_ssh_failure, SshFailure};
+use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
 use super::ssh_target::{
     ssh_bounded_exec_args, ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget,
 };
@@ -30,7 +30,9 @@ pub struct SshExecRequest<'a> {
     pub lines: Option<u32>,
 }
 
-pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerCommandResult, String> {
+pub fn run_remote_command(
+    request: SshExecRequest<'_>,
+) -> Result<LocalServerCommandResult, SshError> {
     let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(request.command)?;
     validate_server_id(request.server_id)?;
@@ -48,8 +50,8 @@ pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerComm
         .output()
         .map_err(map_spawn_error)?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(error) = ssh_failure_message(output.status, &stderr, request.target) {
-        return Err(error);
+    if let Some(failure) = ssh_failure(output.status, &stderr, request.target) {
+        return Err(failure.into());
     }
 
     Ok(LocalServerCommandResult {
@@ -133,11 +135,11 @@ fn quote_arg(arg: &str) -> String {
     quoted
 }
 
-fn map_spawn_error(error: std::io::Error) -> String {
+fn map_spawn_error(error: std::io::Error) -> SshError {
     if error.kind() == ErrorKind::NotFound {
-        SshFailure::ClientMissing.user_message()
+        SshFailure::ClientMissing.into()
     } else {
-        error.to_string()
+        error.to_string().into()
     }
 }
 
@@ -167,7 +169,7 @@ pub fn list_remote_server_ids(
     program: &Path,
     target: &SshTarget,
     known_hosts: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, SshError> {
     let remote_argv = vec![
         "ls".to_string(),
         "-1".to_string(),
@@ -309,20 +311,23 @@ where
     emit(JOB_LINE_EVENT, payload);
 }
 
-fn ssh_failure_message(
+fn ssh_failure(
     status: std::process::ExitStatus,
     stderr: &str,
     target: &SshTarget,
-) -> Option<String> {
-    classify_ssh_failure(status.code(), stderr, target, false).map(|failure| failure.user_message())
+) -> Option<SshFailure> {
+    classify_ssh_failure(status.code(), stderr, target, false)
 }
 
 fn remote_list_failure(
     status: std::process::ExitStatus,
     stderr: &str,
     target: &SshTarget,
-) -> String {
-    ssh_failure_message(status, stderr, target).unwrap_or_else(|| match status.code() {
+) -> SshError {
+    if let Some(failure) = ssh_failure(status, stderr, target) {
+        return failure.into();
+    }
+    SshError::Other(match status.code() {
         Some(code) => format!("Remote server list failed with status {code}."),
         None => "Remote server list failed.".to_string(),
     })
@@ -512,7 +517,7 @@ impl SshConsoleSession {
         program: &Path,
         target: &SshTarget,
         known_hosts: &Path,
-    ) -> Result<u16, String> {
+    ) -> Result<u16, SshError> {
         let _gate = self.lock_forward_gate()?;
         let handle = start_forward(program, target, known_hosts)?;
         let local_port = handle.local_port;
@@ -682,7 +687,7 @@ fn spawn_ssh_console(program: &Path, args: &[String]) -> Result<Child, String> {
         // The child leads a new group so close can signal ssh and anything it spawned locally.
         command.process_group(0);
     }
-    command.spawn().map_err(map_spawn_error)
+    Ok(command.spawn().map_err(map_spawn_error)?)
 }
 
 fn kill_child_group(child: &mut Child) {
@@ -795,7 +800,7 @@ pub fn start_forward(
     program: &Path,
     target: &SshTarget,
     known_hosts: &Path,
-) -> Result<ForwardHandle, String> {
+) -> Result<ForwardHandle, SshError> {
     start_forward_with_elapsed(program, target, known_hosts, |started| started.elapsed())
 }
 
@@ -804,7 +809,7 @@ fn start_forward_with_elapsed(
     target: &SshTarget,
     known_hosts: &Path,
     mut elapsed_since: impl FnMut(Instant) -> Duration,
-) -> Result<ForwardHandle, String> {
+) -> Result<ForwardHandle, SshError> {
     // ssh_forward_args rejects a missing port and an option-like jump or destination.
     // Do that before binding a port and before the process exists.
     ssh_forward_args(target, known_hosts, 1)?;
@@ -832,30 +837,30 @@ fn start_forward_with_elapsed(
                         if !signal_group {
                             kill_child_group(&mut child);
                         }
-                        return Err(error.to_string());
+                        return Err(error.to_string().into());
                     }
                 };
                 let stderr = read_exited_forward_stderr(&mut child);
                 if let Some(status) = status {
-                    if let Some(error) = ssh_failure_message(status, &stderr, target) {
-                        return Err(error);
+                    if let Some(failure) = ssh_failure(status, &stderr, target) {
+                        return Err(failure.into());
                     }
                 }
                 if immediate {
                     failure = format!("SSH forward on 127.0.0.1:{local_port} exited immediately.");
                     continue;
                 }
-                return Err(format!(
+                return Err(SshError::Other(format!(
                     "SSH forward on 127.0.0.1:{local_port} exited before it accepted a connection."
-                ));
+                )));
             }
             Err(error) => {
                 kill_child_group(&mut child);
-                return Err(error);
+                return Err(error.into());
             }
         }
     }
-    Err(failure)
+    Err(failure.into())
 }
 
 fn reserve_loopback_port() -> Result<u16, String> {
@@ -1122,7 +1127,7 @@ fn spawn_ssh_forward(program: &Path, args: &[String]) -> Result<Child, String> {
         // The child leads a new group so stop can signal ssh and a local jump process.
         command.process_group(0);
     }
-    command.spawn().map_err(map_spawn_error)
+    Ok(command.spawn().map_err(map_spawn_error)?)
 }
 
 fn log_info_forward_port(local_port: u16) {
@@ -1351,7 +1356,7 @@ mod tests {
             input,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(!error.contains('\n'), "{error}");
         assert!(
             !marker.exists(),
@@ -1680,7 +1685,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -1702,7 +1707,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(
             missing,
             "OpenSSH client was not found. Install the ssh client and try the node again."
@@ -1724,7 +1729,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(
             host_error,
             "node.example's host key isn't trusted yet. Review its fingerprint to trust it."
@@ -1833,7 +1838,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "SSH destination must not start with a hyphen.");
         assert!(!marker.exists());
 
@@ -1848,7 +1853,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(jump_error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!jump_error.contains('\n'));
         assert!(!marker.exists());
@@ -1948,12 +1953,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_classified_list_failure_stays_structured() {
+        let root = temp_dir("ssh-ls-structured");
+        let known_hosts = root.join("known_hosts");
+        let refused = write_fake_ssh(
+            &root,
+            "#!/bin/sh\nprintf '%s\\n' 'ssh: connect to host games.example port 22: Connection refused' >&2\nexit 255\n",
+        );
+        let error = list_remote_server_ids(&refused, &sample_target(), &known_hosts).unwrap_err();
+        assert_eq!(
+            error,
+            SshError::Failure(SshFailure::Refused {
+                host: "games.example".into(),
+                port: 22
+            })
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn does_not_parse_server_ids_when_ls_fails() {
         let root = temp_dir("ssh-ls-fail");
         let known_hosts = root.join("known_hosts");
         let target = sample_target();
         let failed = write_fake_ssh(&root, "#!/bin/sh\nprintf '%s\\n' 'secret.json'\nexit 1\n");
-        let error = list_remote_server_ids(&failed, &target, &known_hosts).unwrap_err();
+        let error = list_remote_server_ids(&failed, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(error, "Remote server list failed with status 1.");
         assert!(!error.contains("secret"));
         assert!(!error.contains('\n'));
@@ -1962,7 +1987,7 @@ mod tests {
             &root,
             "#!/bin/sh\nprintf '%s\\n' 'cs2.json'\nprintf '%s\\n' 'Host key verification failed.' >&2\nexit 255\n",
         );
-        let host_error = list_remote_server_ids(&untrusted, &target, &known_hosts).unwrap_err();
+        let host_error = list_remote_server_ids(&untrusted, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(
             host_error,
             "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
@@ -1974,7 +1999,7 @@ mod tests {
             &root,
             "#!/bin/sh\nprintf '%s\\n' 'cs2.json'\nprintf '%s\\n' 'nope\\n' >&2\nexit 255\n",
         );
-        let other_error = list_remote_server_ids(&other, &target, &known_hosts).unwrap_err();
+        let other_error = list_remote_server_ids(&other, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(other_error, "Remote server list failed with status 255.");
         assert!(!other_error.contains("cs2"));
 
@@ -1994,7 +2019,7 @@ mod tests {
         );
 
         let missing =
-            list_remote_server_ids(&root.join("missing-ssh"), &target, &known_hosts).unwrap_err();
+            list_remote_server_ids(&root.join("missing-ssh"), &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(
             missing,
             "OpenSSH client was not found. Install the ssh client and try the node again."
@@ -2010,7 +2035,7 @@ mod tests {
         let known_hosts = root.join("known_hosts");
         let mut target = sample_target();
         target.user = "-Fevil".to_string();
-        let error = list_remote_server_ids(&program, &target, &known_hosts).unwrap_err();
+        let error = list_remote_server_ids(&program, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(error, "SSH destination must not start with a hyphen.");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -2624,7 +2649,7 @@ mod tests {
     fn start_forward_errors_when_the_node_has_no_api_port() {
         let target = sample_target();
         let error =
-            start_forward(Path::new("ssh"), &target, Path::new("/tmp/known_hosts")).unwrap_err();
+            start_forward(Path::new("ssh"), &target, Path::new("/tmp/known_hosts")).unwrap_err().to_string();
         assert!(error.contains("remote API port"));
     }
 
@@ -2643,7 +2668,7 @@ mod tests {
         let root = temp_dir("ssh-forward-nospawn");
         let (program, marker) = write_marker_ssh(&root);
         let known_hosts = root.join("known_hosts");
-        let error = start_forward(&program, &sample_target(), &known_hosts).unwrap_err();
+        let error = start_forward(&program, &sample_target(), &known_hosts).unwrap_err().to_string();
         assert!(error.contains("remote API port"), "{error}");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -2651,14 +2676,14 @@ mod tests {
         let mut jump = sample_target();
         jump.remote_api_port = Some(8787);
         jump.jump = Some("-evil@example".into());
-        let jump_error = start_forward(&program, &jump, &known_hosts).unwrap_err();
+        let jump_error = start_forward(&program, &jump, &known_hosts).unwrap_err().to_string();
         assert_eq!(jump_error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!marker.exists());
 
         let mut user = sample_target();
         user.remote_api_port = Some(8787);
         user.user = "-Fevil".into();
-        let user_error = start_forward(&program, &user, &known_hosts).unwrap_err();
+        let user_error = start_forward(&program, &user, &known_hosts).unwrap_err().to_string();
         assert_eq!(user_error, "SSH destination must not start with a hyphen.");
         assert!(!user_error.contains("-Fevil"));
         assert!(!marker.exists());
@@ -2683,7 +2708,7 @@ mod tests {
             elapsed_checks += 1;
             Duration::from_millis(200)
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(error.contains("exited immediately"), "{error}");
         assert!(error.contains("127.0.0.1"), "{error}");
         assert!(!error.contains("0.0.0.0"), "{error}");
@@ -2705,7 +2730,7 @@ mod tests {
         );
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
         assert_eq!(
             error,
             "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
@@ -2724,7 +2749,7 @@ mod tests {
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         let started = std::time::Instant::now();
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "stderr read blocked the forward"
@@ -2791,7 +2816,7 @@ while true; do sleep 30; done
                 &target,
                 &root.join("known_hosts"),
             )
-            .unwrap_err();
+            .unwrap_err().to_string();
         assert!(!error.is_empty());
         assert!(
             process_alive(first_pid),
@@ -2940,7 +2965,7 @@ exit 255
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         let started = std::time::Instant::now();
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
         assert!(
             started.elapsed() >= std::time::Duration::from_millis(400),
             "host-key failure was classified before the handshake"
@@ -3007,7 +3032,7 @@ while true; do sleep 30; done
             elapsed_checks += 1;
             Duration::from_millis(201)
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(
             error.contains("exited before it accepted a connection"),
             "{error}"
