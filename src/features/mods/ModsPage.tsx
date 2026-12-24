@@ -10,6 +10,7 @@ import { isTauriRuntime } from "../../platform/runtime";
 import modsCircuit from "../../assets/page-art/mods-circuit-mesh.svg";
 import modsCircuitLight from "../../assets/page-art/mods-circuit-mesh-light.svg";
 import { errorMessage } from "../../platform/errors";
+import { commandFailureHeadline } from "../jobs/jobFailure";
 
 type ModActionState = "idle" | "running" | "done" | "error";
 
@@ -37,6 +38,7 @@ export function ModsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionState, setActionState] = useState<ModActionState>("idle");
   const [actionOutput, setActionOutput] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const effectiveServerId = selectedServerId || servers[0]?.id || "";
 
@@ -74,14 +76,14 @@ export function ModsPage() {
     if (!effectiveServerId) return;
     setActionState("running");
     setActionOutput([]);
+    setActionError(null);
     try {
       const result = await runLocalServerModuleCommand(effectiveServerId, "mod", [action]);
-      setActionOutput(result.stdout.split("\n").filter(Boolean));
+      setActionOutput(`${result.stdout}\n${result.stderr ?? ""}`.split("\n").filter(Boolean));
+      if (!result.success) setActionError(commandFailureHeadline(result, "mod", effectiveServerId));
       setActionState(result.success ? "done" : "error");
     } catch (error) {
-      setActionOutput([
-        errorMessage(error, "Mod command failed."),
-      ]);
+      setActionError(errorMessage(error, "Mod command failed."));
       setActionState("error");
     }
   }
@@ -181,6 +183,7 @@ export function ModsPage() {
                   setSelectedServerId(e.target.value);
                   setActionOutput([]);
                   setActionState("idle");
+                  setActionError(null);
                 }}
                 value={effectiveServerId}
               >
@@ -236,6 +239,12 @@ export function ModsPage() {
                         {actionState === "running" ? `${label}…` : label}
                       </button>
                     ))}
+                  </div>
+                ) : null}
+
+                {actionState === "error" && actionError ? (
+                  <div className="status-banner status-banner-error" role="alert">
+                    {actionError}
                   </div>
                 ) : null}
 

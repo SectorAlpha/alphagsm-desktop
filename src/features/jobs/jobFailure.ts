@@ -178,3 +178,23 @@ export function summarizeJobFailure(input: JobFailureInput): JobFailureSummary {
   }
   return fromReason(reason, input) ?? { kind: "generic", message: reason, hint: exitHint(input.exitCode) };
 }
+
+/**
+ * One line saying why a finished command failed, for screens that show its output underneath.
+ * The exit-code fallback hint is left out: it belongs with the output, not in the headline.
+ */
+export function commandFailureHeadline(
+  result: { stdout?: string; stderr?: string; exitCode: number | null },
+  command: string,
+  serverId?: string | null,
+): string {
+  const { message, hint } = summarizeJobFailure({
+    stdout: (result.stdout ?? "").split("\n"),
+    stderr: (result.stderr ?? "").split("\n"),
+    exitCode: result.exitCode,
+    command,
+    serverId,
+  });
+  if (!hint || hint === exitHint(result.exitCode)) return message;
+  return `${/[.!?]$/.test(message) ? message : `${message}.`} ${hint}`;
+}

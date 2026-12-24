@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeJobFailure } from "./jobFailure";
+import { commandFailureHeadline, summarizeJobFailure } from "./jobFailure";
 import { createJobRecord, finalizeJobRecord } from "./jobStore";
 import setupNoaskNoport from "./__fixtures__/alphagsm/setup-noask-noport.txt?raw";
 import startNotSetup from "./__fixtures__/alphagsm/start-not-setup.txt?raw";
@@ -232,5 +232,17 @@ describe("summarizeJobFailure rules", () => {
 describe("finalizeJobRecord", () => {
   it("treats a missing exit code as failed", () => {
     expect(finalizeJobRecord(createJobRecord("start"), null).status).toBe("failed");
+  });
+});
+
+describe("commandFailureHeadline", () => {
+  it("leaves the exit-code fallback hint out of the headline", () => {
+    expect(commandFailureHeadline({ stderr: "Something odd happened\n", exitCode: 3 }, "start", "tf2-main"))
+      .toBe("Something odd happened");
+  });
+
+  it("punctuates a reason before its next step", () => {
+    expect(commandFailureHeadline({ stderr: "Error: no port: none chosen\nHint: Choose a port.\n", exitCode: 1 }, "setup"))
+      .toBe("no port: none chosen. Choose a port.");
   });
 });

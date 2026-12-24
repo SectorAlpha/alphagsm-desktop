@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerDetailPage } from "./ServerDetailPage";
+import unknownStart from "../jobs/__fixtures__/alphagsm/unknown-start.txt?raw";
 
 afterEach(cleanup);
 
@@ -329,6 +330,54 @@ describe("ServerDetailPage", () => {
     expect(readLocalServerDetailsMock).not.toHaveBeenCalled();
     expect(runLocalServerCommandMock).not.toHaveBeenCalled();
     expect(connectLocalServerConsoleMock).not.toHaveBeenCalled();
+  });
+
+  function unknownStartResult() {
+    const [, output] = unknownStart.split("--- stdout\n");
+    const [stdout, stderr] = output.split("--- stderr\n");
+    return { success: false, exitCode: 1, stdout, stderr };
+  }
+
+  async function renderLocalDetail() {
+    readLocalServerDetailsMock.mockResolvedValue(null);
+    readLocalServerSettingsMock.mockResolvedValue({ settings: [] });
+    readLocalServerModStateMock.mockResolvedValue({
+      serverId: "tf2-main", moduleId: "tf2", supportsMod: true, enabled: true, autoapply: false,
+      desired: { curated: [], url: [], gamebanana: [], moddb: [], workshop: [] },
+      installed: [], lastApply: null, errors: [],
+    });
+    readLocalServerModuleCommandsMock.mockResolvedValue({ serverId: "tf2-main", moduleId: "tf2", commands: [
+      { name: "mod", description: "Manage server-side mods.", requiredArguments: [], optionalArguments: [], options: [] },
+    ] });
+    render(<MemoryRouter initialEntries={["/servers/tf2-main"]}><Routes>
+      <Route path="/servers/:serverId" element={<ServerDetailPage />} />
+    </Routes></MemoryRouter>);
+  }
+
+  it("leads a failed server command with its reason, not the help dump", async () => {
+    runLocalServerCommandMock.mockResolvedValue({ command: "start", commandPreview: "alphagsm tf2-main start", ...unknownStartResult() });
+    await renderLocalDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+
+    const alert = await screen.findByText("AlphaGSM can't find server 'tf2-main'. Check the server name, or create the server first.");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).not.toHaveTextContent("Top-level commands");
+    expect(alert).not.toHaveTextContent("exit code");
+    expect(screen.getByText("start (failed, exit code 1)")).toBeInTheDocument();
+    expect(screen.getByText(/Top-level commands/)).toBeInTheDocument();
+  });
+
+  it("leads a failed mod command with its reason", async () => {
+    runLocalServerModuleCommandMock.mockResolvedValue({
+      serverId: "tf2-main", command: "mod", args: ["apply"], success: false, exitCode: 1,
+      stdout: "", stderr: "Error running command\n'dir'\n",
+    });
+    await renderLocalDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Apply Mods" }));
+
+    const alert = await screen.findByText("This server isn't set up yet. Run Download & set up first.");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(screen.getByText("mod (failed, exit code 1)")).toBeInTheDocument();
   });
 
   it("puts server actions and console ahead of artwork, metadata and files", () => {

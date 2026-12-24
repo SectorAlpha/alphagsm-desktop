@@ -75,6 +75,7 @@ import {
   type ServerBannerOverrides,
 } from "./serverVisuals";
 import { errorMessage } from "../../platform/errors";
+import { commandFailureHeadline } from "../jobs/jobFailure";
 
 const SERVER_ACTIONS: Array<{
   command: MirroredServerCommandName;
@@ -561,6 +562,10 @@ function UnavailableDetail({ title, message, scenario = "" }: { title: string; m
     <p className="panel-copy">{message}</p>
     <Link className="action-button action-button-secondary" to={`/servers${scenario}`}>Back to Library</Link>
   </section>;
+}
+
+function failedLabel(exitCode: number | null) {
+  return exitCode === null ? "failed" : `failed, exit code ${exitCode}`;
 }
 
 export function ServerDetailPage() {
@@ -1634,7 +1639,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         setCommandError(
           nextResult.success
             ? null
-            : `AlphaGSM ${command} failed with exit code ${nextResult.exitCode ?? "unknown"}.`,
+            : commandFailureHeadline(nextResult, command, serverId),
         );
         setCommandResult(nextResult);
         if (["start", "stop", "restart", "status"].includes(command) && !isRemoteDetail) void checkServerConnection();
@@ -1737,7 +1742,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         setRunningModuleCommand(null);
         setModuleCommandResult(result);
         setModuleCommandError(
-          result.success ? null : `AlphaGSM ${commandName} failed with exit code ${result.exitCode}.`,
+          result.success ? null : commandFailureHeadline(result, commandName, serverId),
         );
         if (refreshedModState) {
           setModState(refreshedModState);
@@ -2647,7 +2652,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                   {commandStatus === "running"
                     ? "Running..."
                     : commandResult
-                      ? `${commandResult.command} (${commandResult.success ? "ok" : "failed"})`
+                      ? `${commandResult.command} (${commandResult.success ? "ok" : failedLabel(commandResult.exitCode)})`
                       : "No command run yet"}
                 </span>
               </div>
@@ -4288,7 +4293,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                 <div className="command-output-header">
                   <p className="eyebrow">Module Command Output</p>
                   <span className="panel-copy">
-                    {moduleCommandResult.command} ({moduleCommandResult.success ? "ok" : "failed"})
+                    {moduleCommandResult.command} ({moduleCommandResult.success ? "ok" : failedLabel(moduleCommandResult.exitCode)})
                   </span>
                 </div>
                 <p className="command-preview">
