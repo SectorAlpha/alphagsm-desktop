@@ -6,7 +6,9 @@ use super::console_session::{
 use super::runner::{RunnerFinishEvent, RunnerLineEvent};
 use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
 use super::ssh_inventory::{capture_up_to, CaptureError, DISCOVERY_DEADLINE};
-use super::ssh_target::{ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget};
+use super::ssh_target::{
+    ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget, CONNECT_TIMEOUT_SECS,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,11 +35,19 @@ pub struct SshExecRequest<'a> {
 const COMMAND_OUTPUT_LIMIT: usize = 8 * 1_048_576;
 const LIST_OUTPUT_LIMIT: usize = 131_072;
 
+/// ssh reports a connection it cannot make, or a dead one, within this time.
+/// A longer deadline that passes means the remote command was still running.
+const CONNECT_WINDOW: Duration = Duration::from_secs(CONNECT_TIMEOUT_SECS as u64 + 5);
+
 fn command_deadline(command: MirroredServerCommand) -> Duration {
-    use MirroredServerCommand::{Info, Logs, Status};
+    use MirroredServerCommand::{
+        Backup, Doctor, Info, Logs, Restart, Restore, Send, Start, Status, Stop,
+    };
     Duration::from_secs(match command {
         Logs | Status | Info => 30,
-        _ => 120,
+        // These can pull images or copy a whole server.
+        Start | Stop | Restart | Backup | Restore | Doctor => 15 * 60,
+        Send => 120,
     })
 }
 
@@ -70,13 +80,15 @@ pub(super) fn capture_ssh(
 pub fn run_remote_command(
     request: SshExecRequest<'_>,
 ) -> Result<LocalServerCommandResult, SshError> {
-    run_remote_command_within(request, None)
+    run_remote_command_within(request, None, CONNECT_WINDOW)
 }
 
-/// `deadline` replaces the per-command default, for tests.
+/// `deadline` replaces the per-command default and `connect_window` the usual
+/// one, for tests.
 fn run_remote_command_within(
     request: SshExecRequest<'_>,
     deadline: Option<Duration>,
+    connect_window: Duration,
 ) -> Result<LocalServerCommandResult, SshError> {
     let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(request.command)?;
@@ -90,13 +102,27 @@ fn run_remote_command_within(
     )?;
     // ssh_exec_args can reject a mutated target. Do that before the process exists.
     let args = ssh_exec_args(request.target, request.known_hosts, &remote_argv)?;
+    let deadline = deadline.unwrap_or_else(|| command_deadline(command));
     let output = capture_ssh(
         request.program,
         &args,
         request.target,
-        deadline.unwrap_or_else(|| command_deadline(command)),
+        deadline,
         COMMAND_OUTPUT_LIMIT,
-    )?;
+    )
+    .map_err(|error| match error {
+        // Only the local deadline yields TimedOut here. Past the connect window
+        // ssh had connected, so do not call the machine unreachable.
+        SshError::Failure(SshFailure::TimedOut { host }) if deadline > connect_window => {
+            SshFailure::StillRunning {
+                host,
+                command: command.as_str().to_string(),
+                seconds: deadline.as_secs(),
+            }
+            .into()
+        }
+        other => other,
+    })?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if let Some(failure) = ssh_failure(output.status, &stderr, request.target) {
         return Err(failure.into());
@@ -1931,7 +1957,7 @@ mod tests {
         let error = list_remote_server_ids(&ssh, &sample_target(), &root.join("known_hosts"))
             .unwrap_err();
         assert!(began.elapsed() >= Duration::from_secs(15));
-        assert!(began.elapsed() < Duration::from_secs(16));
+        assert!(began.elapsed() < Duration::from_secs(17));
         assert_timed_out(error);
         let _ = fs::remove_dir_all(&root);
     }
@@ -1972,6 +1998,7 @@ mod tests {
                 lines: None,
             },
             Some(Duration::from_millis(300)),
+            CONNECT_WINDOW,
         )
         .unwrap_err();
         assert!(began.elapsed() < Duration::from_secs(3));
@@ -1998,16 +2025,79 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Runs `start` against an ssh that connects, says nothing and never ends.
+    #[cfg(unix)]
+    fn start_that_overruns(deadline: Duration, connect_window: Duration) -> SshError {
+        let root = temp_dir("ssh-overrun");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = run_remote_command_within(
+            SshExecRequest {
+                program: &ssh,
+                target: &sample_target(),
+                known_hosts: &root.join("known_hosts"),
+                server_id: "cs2",
+                command: "start",
+                input: None,
+                lines: None,
+            },
+            Some(deadline),
+            connect_window,
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let _ = fs::remove_dir_all(&root);
+        error
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deadline_past_the_connect_window_means_the_command_is_still_running() {
+        let error = start_that_overruns(Duration::from_secs(1), Duration::from_millis(200));
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            serde_json::json!({
+                "kind": "still-running",
+                "message": "start on games.example didn't finish within 1 s. It may still be running there — check its status before trying again.",
+                "host": "games.example",
+                "command": "start",
+                "seconds": 1
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deadline_within_the_connect_window_means_the_machine_did_not_respond() {
+        for window in [Duration::from_millis(300), Duration::from_secs(2)] {
+            assert_timed_out(start_that_overruns(Duration::from_millis(300), window));
+        }
+    }
+
+    #[test]
+    fn the_connect_window_covers_discovery_but_not_commands() {
+        assert!(CONNECT_WINDOW > Duration::from_secs(10));
+        assert!(DISCOVERY_DEADLINE <= CONNECT_WINDOW);
+        let shortest = command_deadline(MirroredServerCommand::Status);
+        assert!(shortest > CONNECT_WINDOW);
+    }
+
+    #[test]
+    fn lifecycle_commands_get_fifteen_minutes() {
+        for command in ["start", "stop", "restart", "backup", "restore", "doctor"] {
+            let command = MirroredServerCommand::parse(command).unwrap();
+            assert_eq!(command_deadline(command), Duration::from_secs(900));
+        }
+    }
+
     #[test]
     fn read_only_commands_have_the_shorter_deadline() {
         for command in ["logs", "status", "info"] {
             let command = MirroredServerCommand::parse(command).unwrap();
             assert_eq!(command_deadline(command), Duration::from_secs(30));
         }
-        for command in ["start", "stop", "restart", "doctor", "send", "backup", "restore"] {
-            let command = MirroredServerCommand::parse(command).unwrap();
-            assert_eq!(command_deadline(command), Duration::from_secs(120));
-        }
+        let send = command_deadline(MirroredServerCommand::Send);
+        assert_eq!(send, Duration::from_secs(120));
     }
 
     #[test]

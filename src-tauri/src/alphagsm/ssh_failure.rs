@@ -23,6 +23,12 @@ pub enum SshFailure {
     Refused { host: String, port: u16 },
     Unreachable { host: String },
     TimedOut { host: String },
+    /// Connected, but the command outlasted its deadline.
+    StillRunning {
+        host: String,
+        command: String,
+        seconds: u64,
+    },
     ConnectionLost { host: String },
     ClientMissing,
     RemoteCommandMissing { what: String, host: String },
@@ -108,6 +114,13 @@ impl SshFailure {
             }
             Self::TimedOut { host } => format!(
                 "{host} didn't respond in time. It may be offline or blocked by a firewall."
+            ),
+            Self::StillRunning {
+                host,
+                command,
+                seconds,
+            } => format!(
+                "{command} on {host} didn't finish within {seconds} s. It may still be running there — check its status before trying again."
             ),
             Self::ConnectionLost { host } => format!("The connection to {host} was lost."),
             Self::ClientMissing => {
