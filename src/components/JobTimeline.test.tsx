@@ -2,7 +2,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { JobTimeline } from "./JobTimeline";
-import { appendJobLine, createJobRecord, finalizeJobRecord } from "../features/jobs/jobStore";
+import { appendJobLine, createJobRecord, finalizeJobRecord, type JobRecord } from "../features/jobs/jobStore";
+import { summarizeJobFailure } from "../features/jobs/jobFailure";
+import startNotSetup from "../features/jobs/__fixtures__/alphagsm/start-not-setup.txt?raw";
 
 afterEach(cleanup);
 
@@ -54,5 +56,49 @@ describe("JobTimeline job attribution and progress", () => {
     expect(screen.getByText("old operation")).toBeInTheDocument();
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.queryByText("Job output")).not.toBeInTheDocument();
+  });
+});
+
+function notSetUpStartJob(): JobRecord {
+  const stderr = startNotSetup.split("--- stderr\n")[1].trim().split("\n");
+  const failure = summarizeJobFailure({ stdout: [], stderr, exitCode: 3, command: "start", serverId: "main" });
+  const job = stderr.reduce(appendJobLine, createJobRecord("start", { serverId: "main" }));
+  return { ...finalizeJobRecord(job, 3), error: failure.message, errorHint: failure.hint, failureKind: failure.kind };
+}
+
+describe("JobTimeline failure visibility", () => {
+  it("failed job shows reason and hint visibly", () => {
+    const { container } = render(<JobTimeline jobs={[notSetUpStartJob()]} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("This server isn't set up yet.");
+    expect(screen.getByText("This server isn't set up yet.")).toBeVisible();
+    expect(screen.getByText("Run Download & set up first.")).toBeVisible();
+    expect(screen.getByText(/'exe_name'/)).toBeVisible();
+    expect(container.querySelector("details")).toHaveAttribute("open");
+  });
+
+  it("never uses a progress message as a failed job's summary", () => {
+    const job = {
+      ...notSetUpStartJob(),
+      error: null,
+      errorHint: null,
+      progress: [{ status: "failed" as const, step: "failed" as const, message: "Error running command" }],
+    };
+    const { container } = render(<JobTimeline jobs={[job]} />);
+    expect(container.querySelector(".job-entry-message")).not.toBeInTheDocument();
+  });
+
+  it("opens the output when a running job fails", () => {
+    const failed = notSetUpStartJob();
+    const view = render(<JobTimeline jobs={[{ ...failed, status: "running", error: null, errorHint: null, finishedAt: null, exitCode: null }]} />);
+    expect(view.container.querySelector("details")).not.toHaveAttribute("open");
+    view.rerender(<JobTimeline jobs={[failed]} />);
+    expect(view.container.querySelector("details")).toHaveAttribute("open");
+  });
+
+  it("completed job keeps output collapsed", () => {
+    const job = finalizeJobRecord(appendJobLine(createJobRecord("start"), "Server started"), 0);
+    const { container } = render(<JobTimeline jobs={[job]} />);
+    expect(container.querySelector("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Server started", { selector: "pre" })).not.toBeVisible();
   });
 });

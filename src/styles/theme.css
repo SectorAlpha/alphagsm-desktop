@@ -1207,6 +1207,18 @@ html[data-theme="light"] .module-hero-credit a {
   letter-spacing: 0.02em;
 }
 
+.job-entry-error {
+  margin: 0;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.job-entry-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
 .job-entry-message {
   margin: 0;
   font-size: 0.8rem;

@@ -81,7 +81,7 @@ vi.mock("../local/api", () => ({
   JOB_LINE_EVENT: "job:line", JOB_FINISH_EVENT: "job:finish",
   createLocalServerStreaming: async (jobId: string, serverId: string, moduleId: string, runSetup: boolean, eulaAccepted?: boolean, setupValues?: Record<string, unknown>, installDirectory?: string) => {
     const result = await (installDirectory !== undefined ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues, installDirectory) : setupValues && Object.keys(setupValues).length ? createLocalServerMock(serverId, moduleId, runSetup, eulaAccepted ?? false, setupValues) : eulaAccepted ? createLocalServerMock(serverId, moduleId, runSetup, true) : createLocalServerMock(serverId, moduleId, runSetup));
-    bridgeHandlers.get("job:line")?.({ payload: { jobId, line: result.stdout, stream: "stdout" } });
+    for (const line of String(result.stdout).split("\n")) bridgeHandlers.get("job:line")?.({ payload: { jobId, line, stream: "stdout" } });
     bridgeHandlers.get("job:finish")?.({ payload: { jobId, exitCode: result.exitCode } });
     return jobId;
   },
@@ -123,6 +123,26 @@ describe("ServerCreatePage", () => {
     createLocalServerMock.mockReset();
     installLocalAlphaGsmMock.mockReset();
     refreshMock.mockClear();
+  });
+
+  it("failed not-set-up create offers Retry setup and leads with the reason and next step", async () => {
+    listLocalGameModulesMock.mockResolvedValue([{ id: "tf2", displayName: "Team Fortress 2", namespace: null, aliases: [], supported: true, disabledReason: null }]);
+    createLocalServerMock.mockImplementation(async () => {
+      Object.assign(environmentState, { servers: [{ id: "friday-night", path: "/test/conf/friday-night.json" }] });
+      return { stdout: "Error running command\n'exe_name'", exitCode: 3 };
+    });
+    render(<MemoryRouter initialEntries={["/servers/create?module=tf2"]}><ServerCreatePage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Server name"), { target: { value: "Friday night" } });
+    await screen.findByLabelText("Selected installation folder");
+    fireEvent.click(screen.getByRole("button", { name: "Download & set up" }));
+    expect(await screen.findByRole("button", { name: "Retry setup" })).toBeInTheDocument();
+    const banner = await waitFor(() => {
+      const found = screen.getAllByRole("alert").find((entry) => entry.classList.contains("status-banner"));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(banner).toHaveTextContent("This server isn't set up yet.");
+    expect(banner).toHaveTextContent("Run Download & set up first.");
   });
 
   it.each([true, false])("retries local failed new creates in the captured folder (override=%s)", async (override) => {

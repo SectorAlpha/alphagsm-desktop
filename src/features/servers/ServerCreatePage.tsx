@@ -112,6 +112,8 @@ function ServerCreateJourney({
   }, [state.job?.id, state.job?.status]);
   const { activeJobs, jobs } = useSharedJobs();
   const busy = state.isRunning || checking;
+  // Only while the banner is showing the job's own reason; form validation messages have no job hint.
+  const failureHint = state.job?.status === "failed" && submissionError === state.job.error ? state.job.errorHint : null;
   const gameChoiceLocked = Boolean(draft?.operationId || (submission && state.job));
   const available = ssh ? Boolean(node) : localReady;
   const canSubmitOperation = available && (ssh || !runSetup || canDownloadLocally(local?.environment));
@@ -205,7 +207,7 @@ function ServerCreateJourney({
     } else
       setSubmissionError(
         job.error ||
-          "AlphaGSM reported a non-zero exit code during create/setup.",
+          "Setup failed. Check the job output for details.",
       );
     // useSshFleet owns SSH terminal refreshes, including failures and jobs finished after navigation.
     if (submission.target.transport === "local") void local?.refresh();
@@ -555,6 +557,7 @@ function ServerCreateJourney({
         {submissionError ? (
           <div className="status-banner status-banner-error" role="alert">
             {submissionError}
+            {failureHint ? <p>{failureHint}</p> : null}
           </div>
         ) : null}
         {draft?.operationId && !busy && <button className="action-button action-button-secondary" type="button" onClick={onNew}>

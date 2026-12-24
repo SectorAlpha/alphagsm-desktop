@@ -49,6 +49,7 @@ function JobTimelineEntry({ job, actions, selectedAnchor }: {
 
   const phaseLabel = jobPhaseLabel(job);
   const anchor = activityAnchor(job);
+  const failed = job.status === "failed";
   const active = job.status === "running" || job.status === "queued";
   const operation = job.command === "create" && job.install
     ? job.install.runSetup ? "Install server" : "Register server"
@@ -102,14 +103,23 @@ function JobTimelineEntry({ job, actions, selectedAnchor }: {
         </div>
       ) : null}
 
-      {latestProgress?.message ? (
-        <p className="job-entry-message">{latestProgress.message}</p>
-      ) : null}
-      {job.error && job.error !== latestProgress?.message ? (
-        <p className="job-entry-message" role="alert">{job.error}</p>
-      ) : null}
+      {failed ? (
+        <>
+          {job.error ? <p className="job-entry-error" role="alert">{job.error}</p> : null}
+          {job.errorHint ? <p className="job-entry-hint">{job.errorHint}</p> : null}
+        </>
+      ) : (
+        <>
+          {latestProgress?.message ? (
+            <p className="job-entry-message">{latestProgress.message}</p>
+          ) : null}
+          {job.error && job.error !== latestProgress?.message ? (
+            <p className="job-entry-message" role="alert">{job.error}</p>
+          ) : null}
+        </>
+      )}
       {job.rawLines.length > 0 ? (
-        <details open={selectedAnchor === anchor || undefined}>
+        <details open={failed || selectedAnchor === anchor || undefined}>
           <summary>Job output</summary>
           <pre className="command-output-block" style={{ maxHeight: "20rem", overflow: "auto" }}>
             {job.rawLines.join("\n")}
