@@ -308,7 +308,12 @@ export function ConfigPage() {
             <button
               className="action-button action-button-secondary"
               disabled={configStatus !== "idle" || !environment?.supported}
-              onClick={() => setReloadToken((token) => token + 1)}
+              onClick={() => {
+                // Reloading replaces the editor, so ask before throwing away unsaved edits.
+                const unsaved = configFile !== null && editorValue !== configFile.contents;
+                if (unsaved && !window.confirm("Discard your unsaved changes and reload the config from disk?")) return;
+                setReloadToken((token) => token + 1);
+              }}
               type="button"
             >
               Reload from disk

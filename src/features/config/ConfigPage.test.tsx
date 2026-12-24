@@ -256,4 +256,40 @@ describe("ConfigPage", () => {
       expect(readLocalConfigMock).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("asks before Reload from disk discards unsaved edits, and not when nothing changed", async () => {
+    readLocalConfigMock.mockReset().mockResolvedValue({
+      scope: "user",
+      path: "/home/user/.alphagsm/alphagsm.conf",
+      exists: true,
+      contents: "[runtime]\nbackend = docker\n",
+      readError: null,
+      modifiedMs: 1700000000000,
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      render(<MemoryRouter><ConfigPage /></MemoryRouter>);
+      const editor = await screen.findByLabelText("AlphaGSM config contents");
+      await waitFor(() => expect(editor).toHaveValue("[runtime]\nbackend = docker\n"));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Reload from disk" })).toBeEnabled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+      await waitFor(() => expect(readLocalConfigMock).toHaveBeenCalledTimes(2));
+      expect(confirm).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Reload from disk" })).toBeEnabled());
+
+      fireEvent.change(editor, { target: { value: "[runtime]\nbackend = subprocess\n" } });
+      fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(editor).toHaveValue("[runtime]\nbackend = subprocess\n");
+      expect(readLocalConfigMock).toHaveBeenCalledTimes(2);
+
+      confirm.mockReturnValue(true);
+      fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+      await waitFor(() => expect(readLocalConfigMock).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(editor).toHaveValue("[runtime]\nbackend = docker\n"));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
 });
