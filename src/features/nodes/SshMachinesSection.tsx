@@ -140,6 +140,8 @@ function omitRecordKey<T>(current: Record<string, T>, key: string): Record<strin
 export function SshMachinesSection() {
   const scenario = useScreenshotScenario();
   const desktop = isTauriRuntime() && !scenario;
+  // A scenario with classified failures shows the real cards, with every action disabled.
+  const preview = Boolean(scenario?.sshFailureKindsByNode);
   const fleet = useSshFleet();
   const { nodes, inventoryByNode } = fleet;
   const inventoryRef = useRef(inventoryByNode);
@@ -380,7 +382,7 @@ export function SshMachinesSection() {
     }
   }
 
-  if (scenario)
+  if (scenario && !preview)
     return (
       <section className="panel page-stack ssh-machines-section" id="ssh-machines">
         <div>
@@ -440,52 +442,61 @@ export function SshMachinesSection() {
         <h3>Your machines</h3>
       </div>
 
-      {desktop ? (
+      {desktop || preview ? (
         <>
-          <p className="panel-copy">{SSH_HELPER_TEXT}</p>
-          <p className="panel-copy">{SSH_CONFIG_HELPER_TEXT}</p>
-          <form className="page-stack ssh-connection-form" onSubmit={(event) => void handleSave(event)}>
-            {editingId ? <p className="eyebrow">Edit connection · {editingId}</p> : null}
-            <fieldset className="ssh-connection-fields" disabled={saving}>
-              <div className="inline-form-row">
-                <SshField label="SSH name" onChange={setName} value={name} />
-                <SshField label="SSH user" onChange={setUser} value={user} />
-                <SshField label="SSH host" onChange={setHost} value={host} />
-              </div>
-              <details className="ssh-advanced-settings">
-                <summary>Advanced connection settings</summary>
-                <div className="inline-form-row">
-                  <SshField label="SSH port" onChange={setPort} value={port} />
-                  <SshField
-                    hint="The identity file must be an absolute path, such as /home/me/.ssh/id_ed25519."
-                    label="SSH identity file"
-                    onChange={setIdentityFile}
-                    value={identityFile}
-                  />
-                  <SshField label="SSH jump" onChange={setJump} value={jump} />
-                  <SshField label="Remote binary" onChange={setRemoteBin} value={remoteBin} />
-                  <SshField label="Remote data path" onChange={setRemoteDataPath} value={remoteDataPath} />
-                  <SshField label="Remote API port" onChange={setRemoteApiPort} value={remoteApiPort} />
+          {preview ? (
+            <p className="status-banner">
+              Preview only. SSH connections require the desktop app without a
+              preview scenario.
+            </p>
+          ) : (
+            <>
+              <p className="panel-copy">{SSH_HELPER_TEXT}</p>
+              <p className="panel-copy">{SSH_CONFIG_HELPER_TEXT}</p>
+              <form className="page-stack ssh-connection-form" onSubmit={(event) => void handleSave(event)}>
+                {editingId ? <p className="eyebrow">Edit connection · {editingId}</p> : null}
+                <fieldset className="ssh-connection-fields" disabled={saving}>
+                  <div className="inline-form-row">
+                    <SshField label="SSH name" onChange={setName} value={name} />
+                    <SshField label="SSH user" onChange={setUser} value={user} />
+                    <SshField label="SSH host" onChange={setHost} value={host} />
+                  </div>
+                  <details className="ssh-advanced-settings">
+                    <summary>Advanced connection settings</summary>
+                    <div className="inline-form-row">
+                      <SshField label="SSH port" onChange={setPort} value={port} />
+                      <SshField
+                        hint="The identity file must be an absolute path, such as /home/me/.ssh/id_ed25519."
+                        label="SSH identity file"
+                        onChange={setIdentityFile}
+                        value={identityFile}
+                      />
+                      <SshField label="SSH jump" onChange={setJump} value={jump} />
+                      <SshField label="Remote binary" onChange={setRemoteBin} value={remoteBin} />
+                      <SshField label="Remote data path" onChange={setRemoteDataPath} value={remoteDataPath} />
+                      <SshField label="Remote API port" onChange={setRemoteApiPort} value={remoteApiPort} />
+                    </div>
+                  </details>
+                </fieldset>
+                <div className="button-row">
+                  <button
+                    className="action-button"
+                    disabled={saving || Boolean(editingId && (trustingIds[editingId] || removingIds[editingId]))}
+                    type="submit"
+                  >
+                    {saving
+                      ? (editingId ? "Saving changes…" : "Adding SSH node...")
+                      : editingId ? "Save changes" : "Add SSH node"}
+                  </button>
+                  {editingId ? (
+                    <button className="action-button action-button-secondary" disabled={saving} onClick={resetForm} type="button">
+                      Cancel
+                    </button>
+                  ) : null}
                 </div>
-              </details>
-            </fieldset>
-            <div className="button-row">
-              <button
-                className="action-button"
-                disabled={saving || Boolean(editingId && (trustingIds[editingId] || removingIds[editingId]))}
-                type="submit"
-              >
-                {saving
-                  ? (editingId ? "Saving changes…" : "Adding SSH node...")
-                  : editingId ? "Save changes" : "Add SSH node"}
-              </button>
-              {editingId ? (
-                <button className="action-button action-button-secondary" disabled={saving} onClick={resetForm} type="button">
-                  Cancel
-                </button>
-              ) : null}
-            </div>
-          </form>
+              </form>
+            </>
+          )}
 
           {formError || fleet.error ? (
             <div className="status-banner status-banner-error" role="alert">
@@ -501,8 +512,11 @@ export function SshMachinesSection() {
                 const loading = inventory?.loading ?? true;
                 const listError = loading ? null : inventory?.error ?? null;
                 const kind = loading ? undefined : failureKindOf(node, inventory);
-                const scan = scans[node.id]?.attempt === inventory?.attempt && listError ? scans[node.id] : undefined;
-                const actionError = actionErrors[node.id]?.attempt === inventory?.attempt && listError
+                const nodeScan: HostKeyScan | undefined = preview
+                  ? { attempt: inventory?.attempt, ...scenario?.sshHostKeyScansByNode?.[node.id] }
+                  : scans[node.id];
+                const scan = nodeScan?.attempt === inventory?.attempt && listError ? nodeScan : undefined;
+                const actionError = node.id in actionErrors && actionErrors[node.id].attempt === inventory?.attempt && listError
                   ? actionErrors[node.id].message : undefined;
                 // The changed-key warning is never replaced: a later scan or Replace error goes under it.
                 const keepWarning = kind === "host-key-changed" || kind === "jump-host-key-changed";
@@ -511,7 +525,7 @@ export function SshMachinesSection() {
                 const offeredLine = actionError === undefined && kind === "host-key-unknown" ? scan?.line : undefined;
                 const change = actionError === undefined && kind === "host-key-changed" ? scan?.change : undefined;
                 const editHint = kind ? EDIT_HINTS[kind] : undefined;
-                const busy = Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id);
+                const busy = preview || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id);
                 const check = checks[node.id];
                 const testing = check !== undefined && !check.health && !check.error;
                 const refreshLabel = loading ? "Refreshing servers…"
@@ -531,7 +545,7 @@ export function SshMachinesSection() {
                       <div className="button-row">
                         <button
                           className={editHint ? PRIMARY : SECONDARY}
-                          disabled={saving || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id])}
+                          disabled={preview || saving || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id])}
                           onClick={() => handleEdit(node)}
                           type="button"
                         >
@@ -539,7 +553,7 @@ export function SshMachinesSection() {
                         </button>
                         <button
                           className="action-button action-button-secondary"
-                          disabled={Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
+                          disabled={preview || Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
                           onClick={() => void handleDelete(node.id)}
                           type="button"
                         >
@@ -553,7 +567,7 @@ export function SshMachinesSection() {
                       <div><dt>Remote data path</dt><dd>{node.remoteDataPath}</dd></div>
                     </dl>
                     <div className="button-row">
-                      <Link className="action-button" to={createServerHref({ transport: "ssh", nodeId: node.id })}>Create server on this machine</Link>
+                      <Link className="action-button" to={createServerHref({ transport: "ssh", nodeId: node.id }, scenario?.name)}>Create server on this machine</Link>
                       {kind === "client-missing" ? null : (
                         <button
                           className={refreshIsNextStep ? PRIMARY : SECONDARY}
@@ -584,7 +598,7 @@ export function SshMachinesSection() {
                         <ul>
                           {servers.map((server) => (
                             <li key={server.serverId}>
-                              <Link to={serverHref({ transport: "ssh", nodeId: node.id }, server.serverId)}>
+                              <Link to={serverHref({ transport: "ssh", nodeId: node.id }, server.serverId, scenario?.name)}>
                                 {server.serverId}
                               </Link>
                             </li>

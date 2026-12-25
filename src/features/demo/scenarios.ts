@@ -15,13 +15,16 @@ import type {
   LocalServerSettingsPayload,
 } from "../local/api";
 import type { LocalEnvironmentState } from "../local/useLocalEnvironment";
+import type { SshHostKeyChange } from "../nodes/sshNodes";
+import type { SshFailureKind } from "../nodes/sshFailure";
 
 export type ScreenshotScenarioName =
   | "local"
   | "local-missing-install"
   | "local-placeholder"
   | "authed-remote"
-  | "ssh-fleet";
+  | "ssh-fleet"
+  | "ssh-unreachable";
 
 export type ScreenshotScenario = {
   name: ScreenshotScenarioName;
@@ -43,6 +46,10 @@ export type ScreenshotScenario = {
   sshNodes?: SshNode[];
   sshServersByNode?: Record<string, SshNodeServer[]>;
   sshErrorsByNode?: Record<string, string>;
+  /** Classified failures. When present, the Nodes page previews the full failure cards. */
+  sshFailureKindsByNode?: Record<string, SshFailureKind>;
+  /** What a host key scan would have read, for the machines that offer Trust or Replace. */
+  sshHostKeyScansByNode?: Record<string, { line?: string; change?: SshHostKeyChange }>;
   sshGameModulesByNode?: Record<string, LocalGameModule[]>;
 };
 
@@ -585,7 +592,64 @@ const sshPreviewNodes: SshNode[] = [
   { id: "ssh-offline", name: "Pending SSH Machine", host: "pending.ssh.example", user: "operator", port: 22, identityFile: null, jump: null, remoteBin: "alphagsm", remoteDataPath: "/home/operator/.alphagsm/conf", remoteApiPort: null },
 ];
 
+/** One machine per SSH failure kind. Messages mirror `user_message()` in ssh_failure.rs. */
+const sshUnreachableCases: [SshFailureKind, name: string, host: string, jump: string | null, message: string][] = [
+  ["host-key-unknown", "New machine", "new.example.com", null,
+    "new.example.com's host key isn't trusted yet. Review its fingerprint to trust it."],
+  ["host-key-changed", "Rebuilt machine", "rebuilt.example.com", null,
+    "rebuilt.example.com's host key has changed since you trusted it. This can mean the server was rebuilt — or that someone is intercepting the connection. Don't continue unless you expected this."],
+  ["jump-host-key", "Behind a new jump host", "192.0.2.40", "operator@jump.example.com",
+    "The jump host jump.example.com's host key isn't trusted yet. Add jump.example.com as a machine and review its fingerprint first."],
+  ["jump-host-key-changed", "Behind a rebuilt jump host", "192.0.2.41", "operator@bastion.example.com",
+    "The jump host bastion.example.com's host key has changed since you trusted it. This can mean the server was rebuilt — or that someone is intercepting the connection. Don't continue unless you expected this."],
+  ["auth-rejected", "Key rejected", "locked.example.com", null,
+    "locked.example.com rejected the SSH key for operator. Check the key or user in this machine's connection settings."],
+  ["dns-failed", "Unknown address", "typo.example.com", null,
+    "Can't find typo.example.com. Check the address."],
+  ["refused", "SSH not running", "192.0.2.10", null,
+    "192.0.2.10 refused the connection on port 22. Is SSH running there?"],
+  ["unreachable", "No route", "192.0.2.20", null,
+    "192.0.2.20 can't be reached from this computer (network unreachable)."],
+  ["timed-out", "Not answering", "192.0.2.30", null,
+    "192.0.2.30 didn't respond in time. It may be offline or blocked by a firewall."],
+  ["connection-lost", "Dropped connection", "flaky.example.com", null,
+    "The connection to flaky.example.com was lost."],
+  ["still-running", "Slow command", "busy.example.com", null,
+    "start on busy.example.com didn't finish within 900 s. It may still be running there — check its status before trying again."],
+  ["client-missing", "No SSH client", "server.example.com", null,
+    "OpenSSH client was not found. Install the ssh client and try the node again."],
+  ["remote-command-missing", "AlphaGSM not found", "bare.example.com", null,
+    "alphagsm wasn't found on bare.example.com. Set the full path in this machine's connection settings."],
+  ["remote-path-missing", "Data folder missing", "empty.example.com", null,
+    "The AlphaGSM data folder .alphagsm/conf doesn't exist on the remote machine."],
+];
+
+const sshUnreachableNodes: SshNode[] = sshUnreachableCases.map(([kind, name, host, jump]) => (
+  { id: `ssh-${kind}`, name, host, user: "operator", port: 22, identityFile: null, jump, remoteBin: "alphagsm", remoteDataPath: ".alphagsm/conf", remoteApiPort: null }
+));
+
 const screenshotScenarios: Record<ScreenshotScenarioName, ScreenshotScenario> = {
+  "ssh-unreachable": {
+    name: "ssh-unreachable",
+    label: "Unreachable SSH machines preview",
+    actorLabel: "Preview operator session",
+    localEnvironmentState: { status: "ready", environment: localEnvironment, error: null, refresh: createNoopRefresh },
+    remoteServers: [],
+    remoteNodes: [],
+    configFiles: { user: localEnvironment.userConfig, system: localEnvironment.systemConfig },
+    gameModules: localGameModules,
+    serverDetails: localServerDetails,
+    sshNodes: sshUnreachableNodes,
+    sshErrorsByNode: Object.fromEntries(sshUnreachableCases.map(([kind, , , , message]) => [`ssh-${kind}`, message])),
+    sshFailureKindsByNode: Object.fromEntries(sshUnreachableCases.map(([kind]) => [`ssh-${kind}`, kind])),
+    sshHostKeyScansByNode: {
+      "ssh-host-key-unknown": { line: "new.example.com ssh-ed25519 AAAAexample-preview-key" },
+      "ssh-host-key-changed": { change: {
+        oldKeyType: "ssh-ed25519", oldFingerprint: "SHA256:example-trusted-fingerprint",
+        newKeyType: "ssh-ed25519", newFingerprint: "SHA256:example-offered-fingerprint",
+      } },
+    },
+  },
   "ssh-fleet": {
     name: "ssh-fleet",
     label: "Mixed local, controller and SSH fleet preview",
@@ -734,7 +798,8 @@ export function useScreenshotScenario(): ScreenshotScenario | null {
     scenarioName === "local-missing-install" ||
     scenarioName === "local-placeholder" ||
     scenarioName === "authed-remote" ||
-    scenarioName === "ssh-fleet"
+    scenarioName === "ssh-fleet" ||
+    scenarioName === "ssh-unreachable"
   ) {
     return screenshotScenarios[scenarioName];
   }
