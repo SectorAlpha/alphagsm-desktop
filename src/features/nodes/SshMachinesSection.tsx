@@ -473,7 +473,10 @@ export function SshMachinesSection() {
                 const scan = scans[node.id]?.attempt === inventory?.attempt && listError ? scans[node.id] : undefined;
                 const actionError = actionErrors[node.id]?.attempt === inventory?.attempt && listError
                   ? actionErrors[node.id].message : undefined;
-                const nodeError = actionError ?? scan?.error ?? listError;
+                // The changed-key warning is never replaced: a later scan or Replace error goes under it.
+                const keepWarning = kind === "host-key-changed" || kind === "jump-host-key-changed";
+                const followUpError = actionError ?? scan?.error;
+                const nodeError = keepWarning ? listError : followUpError ?? listError;
                 const offeredLine = actionError === undefined && kind === "host-key-unknown" ? scan?.line : undefined;
                 const change = actionError === undefined && kind === "host-key-changed" ? scan?.change : undefined;
                 const editHint = kind ? EDIT_HINTS[kind] : undefined;
@@ -554,6 +557,7 @@ export function SshMachinesSection() {
                     {nodeError ? (
                       <div className="status-banner status-banner-error" role="alert">
                         {nodeError}
+                        {keepWarning && followUpError ? <p>{followUpError}</p> : null}
                       </div>
                     ) : null}
 
