@@ -14,6 +14,7 @@ import venv
 REPO = Path(__file__).resolve().parents[2]
 HELPER = REPO / "src-tauri/src/alphagsm/ssh_provision_helper.py"
 GUARD = REPO / "src-tauri/scripts/installation_folder_guard.py"
+PRELUDE = REPO / "src-tauri/src/alphagsm/ssh_provision_prelude.py"
 RUNTIME = REPO / "src-tauri/resources/runtime/AlphaGSM"
 
 
@@ -25,7 +26,7 @@ def framed(stdout):
 
 def script():
     """The program the desktop writes to the node's `python3 -u -` stdin."""
-    source = json.dumps(GUARD.read_text() + "\n" + HELPER.read_text())
+    source = json.dumps("\n".join(path.read_text() for path in (PRELUDE, GUARD, HELPER)))
     return "_ALPHAGSM_SOURCE = " + source + "\nexec(compile(_ALPHAGSM_SOURCE, '<alphagsm-provision>', 'exec'))\n"
 
 

@@ -16,6 +16,7 @@ import unittest
 
 
 HERE = Path(__file__).resolve().parent
+PRELUDE = HERE / "ssh_provision_prelude.py"
 HELPER = HERE / "ssh_provision_helper.py"
 GUARD = HERE.parents[1] / "scripts/installation_folder_guard.py"
 NOTICE = "Waiting for another provisioning job on this server\u2026"
@@ -51,7 +52,7 @@ settings = Settings()
 
 
 def source():
-    return GUARD.read_text(encoding="utf-8") + "\n" + HELPER.read_text(encoding="utf-8")
+    return "\n".join(path.read_text(encoding="utf-8") for path in (PRELUDE, GUARD, HELPER))
 
 
 def stdin_script():
@@ -75,7 +76,7 @@ def shortened_waits(give_up):
 
 class SourceTests(unittest.TestCase):
     def test_remote_sources_parse_as_python_3_8_and_are_ascii(self):
-        for path in (HELPER, GUARD):
+        for path in (PRELUDE, HELPER, GUARD):
             with self.subTest(path=path.name):
                 text = path.read_bytes().decode("ascii")
                 ast.parse(text, feature_version=(3, 8))
@@ -227,6 +228,28 @@ class HelperTests(unittest.TestCase):
         result = self.run_helper("create", "new-01", "tf2", program=program)
         self.assertTrue(marker.exists(), result.stderr)
         # Reaching the guard's own import shows the restarted copy ran.
+        self.assertIn("Python module not found: alphagsm_absent_dependency.", result.stderr)
+
+    def test_modules_in_the_remote_home_do_not_shadow_the_standard_library(self):
+        stray = "raise SystemExit('stray module from the home folder was imported')\n"
+        for name in ("json", "subprocess", "pathlib", "shutil", "shlex", "contextlib"):
+            (self.home / (name + ".py")).write_text(stray)
+        result = self.run_helper("catalog")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ALPHAGSM-JSON:", result.stdout)
+        # The restart under AlphaGSM's Python runs the source with -c instead.
+        shim = self.home / "bin/python3"
+        shim.parent.mkdir()
+        marker = self.home / "shim-used"
+        shim.write_text(
+            "#!/bin/sh\n: > '" + str(marker) + "'\nexec '" + sys.executable + "' \"$@\"\n"
+        )
+        shim.chmod(0o700)
+        self.env["PATH"] = str(shim.parent) + os.pathsep + self.env["PATH"]
+        self.cli.write_text("#!/usr/bin/env python3\n")
+        (self.src / "server/server.py").write_text("import alphagsm_absent_dependency\n")
+        result = self.run_helper("create", "new-01", "tf2", program=self.with_install_folder())
+        self.assertTrue(marker.exists(), result.stderr)
         self.assertIn("Python module not found: alphagsm_absent_dependency.", result.stderr)
 
 

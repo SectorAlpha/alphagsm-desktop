@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
+const PRELUDE: &str = include_str!("ssh_provision_prelude.py");
 const HELPER: &str = include_str!("ssh_provision_helper.py");
 const FOLDER_GUARD: &str = include_str!("../../scripts/installation_folder_guard.py");
 const CATALOG_OUTPUT_LIMIT: usize = 4 * 1_048_576;
@@ -72,7 +73,7 @@ pub fn validate_remote_install_directory(folder: &str) -> Result<(), String> {
 /// as a literal (a JSON string is a valid Python one) because the helper may
 /// restart itself under AlphaGSM's Python and stdin cannot be read twice.
 fn helper_script() -> Vec<u8> {
-    let source = Value::from(format!("{FOLDER_GUARD}\n{HELPER}"));
+    let source = Value::from(format!("{PRELUDE}\n{FOLDER_GUARD}\n{HELPER}"));
     format!(
         "_ALPHAGSM_SOURCE = {source}\nexec(compile(_ALPHAGSM_SOURCE, '<alphagsm-provision>', 'exec'))\n"
     )
