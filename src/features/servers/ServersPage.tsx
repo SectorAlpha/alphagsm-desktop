@@ -353,7 +353,11 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
       <div className="library-diagnostics">
         {error && <p className="status-banner status-banner-error" role="alert">{error}</p>}
         {remoteLoadState === "loading" && <p role="status">Loading controller servers…</p>}
-        {remoteLoadState === "error" && <p className="status-banner status-banner-error" role="alert">{remoteLoadError ?? "Controller inventory unavailable."}</p>}
+        {remoteLoadState === "error" && <div role="alert" className="status-banner status-banner-error">
+          <p>{remoteLoadError ?? "Controller inventory unavailable."}</p>
+          <button className="action-button action-button-secondary" type="button"
+            onClick={() => setRemoteRefresh((value) => value + 1)}>Retry controller</button>
+        </div>}
         {showRemoteAccessCallout && <RemoteAccessCallout title="Sign In For Remote Fleet Access"
           message={remoteAuthAvailable ? "Sign in to load the servers shared with this account." : "Review your controller connection in Session & Auth."}
           to={`/session${scenarioSearch}`} />}

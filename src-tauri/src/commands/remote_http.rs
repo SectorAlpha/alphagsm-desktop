@@ -1,4 +1,4 @@
-use crate::alphagsm::platform_auth::{self, TokenPair, DEFAULT_AUTH_BASE_URL};
+use crate::alphagsm::platform_auth::{self, RefreshError, TokenPair, DEFAULT_AUTH_BASE_URL};
 use crate::commands::auth::{
     read_remote_auth_session, resolve_auth_base_url, AuthStore, KeyringAuthStore,
     StoredRemoteAuthSession, StoredSessionRead,
@@ -12,6 +12,9 @@ const SESSION_EXPIRED: &str =
     "Remote controller session expired. Sign in through Sector Alpha again.";
 const SESSION_REQUIRED: &str =
     "Remote controller session required. Sign in through Sector Alpha first.";
+const CONTROLLER_UNREACHABLE: &str =
+    "Could not reach the controller. Check the connection and try again.";
+const AUTH_UNREACHABLE: &str = "Sector Alpha could not renew the session. Try again.";
 const CONTROLLER_URL_MISSING: &str = "Remote controller base URL is not configured.";
 const CONTROLLER_URL_INSECURE: &str =
     "Controller base URL must use https://, or http:// only for localhost and 127.0.0.1.";
@@ -241,7 +244,15 @@ fn perform_request(
         return Err("Auth base URL is not configured.".to_string());
     }
     let auth_base_url = resolve_auth_base_url(Some(auth_base_url.to_string()))?;
-    let refreshed = platform_auth::refresh(&auth_base_url, &tokens.refresh_token)?;
+    let refreshed = match platform_auth::refresh(&auth_base_url, &tokens.refresh_token) {
+        Ok(refreshed) => refreshed,
+        Err(RefreshError::Rejected) => {
+            ctx.tokens = None;
+            return Err(SESSION_EXPIRED.to_string());
+        }
+        Err(RefreshError::Unreachable) => return Err(AUTH_UNREACHABLE.to_string()),
+        Err(RefreshError::Failed(message)) => return Err(message),
+    };
     ctx.tokens = Some(refreshed.clone());
     let retry = send_controller(
         &controller_base_url,
@@ -310,9 +321,14 @@ fn send_controller(
             .header("Content-Type", "application/json")
             .body(body.to_string());
     }
-    let response = request.send().map_err(|error| error.to_string())?;
+    // reqwest errors quote the request URL, so none of their text is passed on.
+    let response = request
+        .send()
+        .map_err(|_| CONTROLLER_UNREACHABLE.to_string())?;
     let status = response.status().as_u16();
-    let body = response.text().map_err(|error| error.to_string())?;
+    let body = response
+        .text()
+        .map_err(|_| CONTROLLER_UNREACHABLE.to_string())?;
     Ok(RemoteHttpResponse { status, body })
 }
 
@@ -668,14 +684,43 @@ mod tests {
     }
 
     #[test]
-    fn refresh_failure_keeps_the_old_pair() {
-        let auth = serve_two_responses(vec![http_json(401, r#"{"detail":"Not Authorized"}"#)]);
+    fn refresh_rejected_maps_to_session_expired() {
+        for status in [400, 401] {
+            let auth =
+                serve_two_responses(vec![http_json(status, r#"{"detail":"Not Authorized"}"#)]);
+            let controller = serve_two_responses(vec![http_json(401, r#"{"detail":"expired"}"#)]);
+            let mut ctx = test_context(auth.base_url, controller.base_url);
+            ctx.tokens = Some(pair("access-old", "refresh-old"));
+            let error = perform_request(&mut ctx, "GET", "/api/v1/servers", None).unwrap_err();
+            assert_eq!(error, SESSION_EXPIRED, "{status}");
+            assert!(ctx.tokens.is_none(), "{status}");
+        }
+    }
+
+    #[test]
+    fn refresh_server_error_keeps_the_old_pair() {
+        let auth = serve_two_responses(vec![http_json(502, "<html>bad gateway</html>")]);
         let controller = serve_two_responses(vec![http_json(401, r#"{"detail":"expired"}"#)]);
         let mut ctx = test_context(auth.base_url, controller.base_url);
         ctx.tokens = Some(pair("access-old", "refresh-old"));
         let error = perform_request(&mut ctx, "GET", "/api/v1/servers", None).unwrap_err();
-        assert_eq!(error, "Not Authorized");
+        assert_eq!(error, "Alpha Platform auth request failed (502)");
         assert_eq!(ctx.tokens.unwrap().access_token, "access-old");
+    }
+
+    #[test]
+    fn unreachable_hosts_are_reported_without_their_urls() {
+        let mut ctx = test_context("http://127.0.0.1:9", "http://127.0.0.1:9");
+        ctx.tokens = Some(pair("access", "refresh"));
+        let error = perform_request(&mut ctx, "GET", "/api/v1/servers", None).unwrap_err();
+        assert_eq!(error, CONTROLLER_UNREACHABLE);
+
+        let controller = serve_two_responses(vec![http_json(401, r#"{"detail":"expired"}"#)]);
+        let mut ctx = test_context("http://127.0.0.1:9", controller.base_url);
+        ctx.tokens = Some(pair("access", "refresh"));
+        let error = perform_request(&mut ctx, "GET", "/api/v1/servers", None).unwrap_err();
+        assert_eq!(error, AUTH_UNREACHABLE);
+        assert!(ctx.tokens.is_some());
     }
 
     #[test]

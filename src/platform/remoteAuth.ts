@@ -190,6 +190,12 @@ function parseErrorDetail(payload: unknown, status: number, fallback: string): s
   return `${fallback} (${status}).`;
 }
 
+export class AlphaPlatformError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function alphaPlatformRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const baseUrl = getAlphaPlatformBaseUrl();
   if (!baseUrl) {
@@ -220,8 +226,9 @@ async function alphaPlatformRequest<T>(path: string, init?: RequestInit): Promis
       payload = null;
     }
 
-    throw new Error(
+    throw new AlphaPlatformError(
       parseErrorDetail(payload, response.status, "Alpha Platform auth request failed"),
+      response.status,
     );
   }
 
