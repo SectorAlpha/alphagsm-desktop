@@ -126,7 +126,7 @@ describe("SshMachinesSection", () => {
     listSshNodeServersMock
       .mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([{ nodeId: "games-1", serverId: "cs2" }]);
-    readSshHostKeyMock.mockResolvedValue(keyLine);
+    readSshHostKeyMock.mockResolvedValue({ line: keyLine, fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementation(() => {
       if (trustSshHostKeyMock.mock.calls.length === 1) {
         screen.getByRole("button", { name: "Trust this host key" }).dispatchEvent(
@@ -159,7 +159,7 @@ describe("SshMachinesSection", () => {
     listSshNodeServersMock.mockRejectedValueOnce(
       new SshNodeError("Reworded: unknown host key.", "host-key-unknown", { host: "games.example" }),
     );
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 AAA");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" });
 
     renderSection();
 
@@ -204,7 +204,7 @@ describe("SshMachinesSection", () => {
       }
       return Promise.resolve([{ nodeId: "beta", serverId: "cs2" }]);
     });
-    readSshHostKeyMock.mockResolvedValue("beta.example ssh-ed25519 AAA");
+    readSshHostKeyMock.mockResolvedValue({ line: "beta.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockResolvedValue(undefined);
 
     renderSection();
@@ -285,9 +285,7 @@ describe("SshMachinesSection", () => {
     listSshNodeServersMock.mockRejectedValue(
       new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."),
     );
-    readSshHostKeyMock.mockResolvedValue(
-      "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake",
-    );
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake", fingerprint: "SHA256:example-offered-fingerprint" });
 
     renderSection();
 
@@ -361,11 +359,11 @@ describe("SshMachinesSection", () => {
   });
 
   it("ignores a host key read from before the connection was edited", async () => {
-    let resolveKey: ((key: string) => void) | undefined;
+    let resolveKey: ((key: { line: string; fingerprint: string }) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValueOnce([]);
-    readSshHostKeyMock.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveKey = resolve; }));
+    readSshHostKeyMock.mockImplementationOnce(() => new Promise<{ line: string; fingerprint: string }>((resolve) => { resolveKey = resolve; }));
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
     renderSection();
     await waitFor(() => expect(readSshHostKeyMock).toHaveBeenCalledTimes(1));
@@ -374,7 +372,7 @@ describe("SshMachinesSection", () => {
     await userEvent.type(screen.getByLabelText("SSH host"), "192.0.2.4");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByText("No servers reported for this machine yet.");
-    await act(async () => resolveKey?.("games.example ssh-ed25519 OLD"));
+    await act(async () => resolveKey?.({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" }));
     expect(screen.queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
     expect(screen.queryByText(/OLD/)).not.toBeInTheDocument();
     expect(trustSshHostKeyMock).not.toHaveBeenCalled();
@@ -385,7 +383,7 @@ describe("SshMachinesSection", () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockImplementationOnce(() => new Promise<SshNodeServer[]>((resolve) => { resolveRefresh = resolve; }));
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
     renderSection();
     await screen.findByRole("button", { name: "Trust this host key" });
@@ -460,7 +458,7 @@ describe("SshMachinesSection", () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
       resolveTrust = resolve;
       rejectTrust = reject;
@@ -494,7 +492,7 @@ describe("SshMachinesSection", () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveTrust = resolve; }));
     deleteSshNodeMock.mockResolvedValue(undefined);
     renderSection();

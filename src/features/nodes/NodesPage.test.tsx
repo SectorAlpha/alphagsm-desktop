@@ -364,12 +364,14 @@ describe("NodesPage", () => {
     listSshNodeServersMock
       .mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValueOnce([{ nodeId: "games-1", serverId: "cs2" }]);
-    readSshHostKeyMock.mockResolvedValue(keyLine);
+    readSshHostKeyMock.mockResolvedValue({ line: keyLine, fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockResolvedValue(undefined);
 
     renderPage();
 
     expect(await screen.findByText(keyLine)).toBeInTheDocument();
+    expect(screen.getByText("Offered fingerprint")).toBeInTheDocument();
+    expect(screen.getByText("SHA256:example-offered-fingerprint")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Trust this host key" }));
 
     expect(trustSshHostKeyMock).toHaveBeenCalledWith("games-1", keyLine);
@@ -399,7 +401,7 @@ describe("NodesPage", () => {
     listSshNodeServersMock.mockRejectedValue(
       new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."),
     );
-    readSshHostKeyMock.mockResolvedValue(keyLine);
+    readSshHostKeyMock.mockResolvedValue({ line: keyLine, fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockRejectedValue(
       new Error("Host key for games.example is already trusted. Refusing to replace it."),
     );

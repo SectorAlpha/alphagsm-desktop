@@ -75,8 +75,14 @@ export async function trustSshHostKey(nodeId: string, keyLine: string): Promise<
   await invokeSsh<void>("trust_ssh_host_key", { nodeId, keyLine });
 }
 
-export async function readSshHostKey(nodeId: string): Promise<string> {
-  return invokeSsh<string>("read_ssh_host_key", { nodeId });
+export type SshHostKeyOffer = {
+  /** The exact line to save if the user trusts it. */
+  line: string;
+  fingerprint: string;
+};
+
+export async function readSshHostKey(nodeId: string): Promise<SshHostKeyOffer> {
+  return invokeSsh<SshHostKeyOffer>("read_ssh_host_key", { nodeId });
 }
 
 export type SshHostKeyChange = {

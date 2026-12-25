@@ -51,6 +51,7 @@ const SECONDARY = "action-button action-button-secondary";
 type HostKeyScan = {
   attempt: number | undefined;
   line?: string;
+  fingerprint?: string;
   change?: SshHostKeyChange;
   error?: string;
 };
@@ -213,7 +214,7 @@ export function SshMachinesSection() {
       }
       scanRequests.current.set(node.id, attempt);
       const scan: Promise<Omit<HostKeyScan, "attempt">> = kind === "host-key-unknown"
-        ? readSshHostKey(node.id).then((line) => ({ line }))
+        ? readSshHostKey(node.id)
         : readSshHostKeyChange(node.id).then((change) => ({ change }));
       void scan
         .catch((error: unknown) => ({ error: sshErrorMessage(error) }))
@@ -627,6 +628,12 @@ export function SshMachinesSection() {
 
                     {offeredLine !== undefined ? (
                       <div className="page-stack">
+                        <dl className="detail-list">
+                          <div><dt>Offered fingerprint</dt><dd><strong>{scan?.fingerprint}</strong></dd></div>
+                        </dl>
+                        <p className="panel-copy">
+                          Trust it only if it matches the fingerprint shown on {node.host} itself.
+                        </p>
                         <pre aria-label={`Host key for ${node.host}`}>{offeredLine}</pre>
                         <div className="button-row">
                           <button

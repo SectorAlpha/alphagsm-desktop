@@ -49,7 +49,7 @@ export type ScreenshotScenario = {
   /** Classified failures. When present, the Nodes page previews the full failure cards. */
   sshFailureKindsByNode?: Record<string, SshFailureKind>;
   /** What a host key scan would have read, for the machines that offer Trust or Replace. */
-  sshHostKeyScansByNode?: Record<string, { line?: string; change?: SshHostKeyChange }>;
+  sshHostKeyScansByNode?: Record<string, { line?: string; fingerprint?: string; change?: SshHostKeyChange }>;
   sshGameModulesByNode?: Record<string, LocalGameModule[]>;
 };
 
@@ -643,7 +643,10 @@ const screenshotScenarios: Record<ScreenshotScenarioName, ScreenshotScenario> = 
     sshErrorsByNode: Object.fromEntries(sshUnreachableCases.map(([kind, , , , message]) => [`ssh-${kind}`, message])),
     sshFailureKindsByNode: Object.fromEntries(sshUnreachableCases.map(([kind]) => [`ssh-${kind}`, kind])),
     sshHostKeyScansByNode: {
-      "ssh-host-key-unknown": { line: "new.example.com ssh-ed25519 AAAAexample-preview-key" },
+      "ssh-host-key-unknown": {
+        line: "new.example.com ssh-ed25519 AAAAexample-preview-key",
+        fingerprint: "SHA256:example-offered-fingerprint",
+      },
       "ssh-host-key-changed": { change: {
         oldKeyType: "ssh-ed25519", oldFingerprint: "SHA256:example-trusted-fingerprint",
         newKeyType: "ssh-ed25519", newFingerprint: "SHA256:example-offered-fingerprint",
