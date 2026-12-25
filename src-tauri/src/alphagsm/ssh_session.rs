@@ -124,7 +124,8 @@ fn run_remote_command_within(
         other => other,
     })?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(failure) = ssh_failure(output.status, &stderr, request.target) {
+    if let Some(failure) = ssh_failure(output.status, &stderr, request.target, request.known_hosts)
+    {
         return Err(failure.into());
     }
 
@@ -265,7 +266,12 @@ fn list_remote_server_ids_within(
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     // A failed ls can print names on stdout. Do not treat those as server ids.
     if !output.status.success() {
-        return Err(remote_list_failure(output.status, &stderr, target));
+        return Err(remote_list_failure(
+            output.status,
+            &stderr,
+            target,
+            known_hosts,
+        ));
     }
     Ok(parse_server_list(&String::from_utf8_lossy(&output.stdout)))
 }
@@ -313,6 +319,7 @@ where
         target: target.clone(),
         cancellable: command.cancellable(),
         classify_remote_status: true,
+        known_hosts: known_hosts.to_path_buf(),
     };
     spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args, options)
 }
@@ -326,6 +333,8 @@ pub(super) struct StreamOptions {
     /// Whether 127 and 2 mean a missing remote command or data folder. When
     /// false only ssh's own failures are classified.
     pub classify_remote_status: bool,
+    /// Tells a changed host key from an unknown one.
+    pub known_hosts: PathBuf,
 }
 
 #[derive(serde::Serialize)]
@@ -496,6 +505,7 @@ where
                 .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
                 .unwrap_or_default();
             classify_ssh_failure(code, &stderr, &options.target, false)
+                .map(|failure| failure.knowing_trusted_keys(&options.known_hosts, &options.target))
                 .filter(|_| options.classify_remote_status || matches!(code, Some(255) | None))
         };
         let payload = serde_json::to_value(SshFinishEvent {
@@ -532,16 +542,19 @@ fn ssh_failure(
     status: std::process::ExitStatus,
     stderr: &str,
     target: &SshTarget,
+    known_hosts: &Path,
 ) -> Option<SshFailure> {
     classify_ssh_failure(status.code(), stderr, target, false)
+        .map(|failure| failure.knowing_trusted_keys(known_hosts, target))
 }
 
 fn remote_list_failure(
     status: std::process::ExitStatus,
     stderr: &str,
     target: &SshTarget,
+    known_hosts: &Path,
 ) -> SshError {
-    if let Some(failure) = ssh_failure(status, stderr, target) {
+    if let Some(failure) = ssh_failure(status, stderr, target, known_hosts) {
         return failure.into();
     }
     SshError::Other(match status.code() {
@@ -655,6 +668,7 @@ impl SshConsoleSession {
         self.spawn_supervisor(
             emit,
             target.clone(),
+            known_hosts.to_path_buf(),
             session_id.clone(),
             child,
             stdout,
@@ -827,6 +841,7 @@ impl SshConsoleSession {
         &self,
         emit: F,
         target: SshTarget,
+        known_hosts: PathBuf,
         session_id: String,
         mut child: Child,
         stdout: Option<std::process::ChildStdout>,
@@ -875,6 +890,7 @@ impl SshConsoleSession {
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
                         let stderr = String::from_utf8_lossy(&tail);
                         classify_ssh_failure(exit_code, &stderr, &target, false)
+                            .map(|failure| failure.knowing_trusted_keys(&known_hosts, &target))
                     })
                     .flatten();
                 emit_console_exit(&emit, &session_id, exit_code, failure);
@@ -1112,7 +1128,7 @@ fn start_forward_with_elapsed(
                 };
                 let stderr = read_exited_forward_stderr(&mut child);
                 if let Some(status) = status {
-                    if let Some(failure) = ssh_failure(status, &stderr, target) {
+                    if let Some(failure) = ssh_failure(status, &stderr, target, known_hosts) {
                         return Err(failure.into());
                     }
                 }
@@ -2724,6 +2740,39 @@ mod tests {
         assert_eq!(finish["failure"]["kind"], "connection-lost");
         assert_eq!(finish["failure"]["host"], sample_target().host);
         assert!(finish.get("cancelled").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_reports_a_dropped_key_type_as_a_changed_key() {
+        let root = temp_dir("ssh-type-gone-job");
+        let program = write_fake_ssh(&root, "#!/bin/sh\nprintf 'Host key verification failed.\\n' >&2\nexit 255\n");
+        let known_hosts = root.join("known_hosts");
+        fs::write(&known_hosts, format!("{} ssh-rsa aGVsbG8=\n", sample_target().host)).unwrap();
+        assert_eq!(sample_target().port, 22);
+        let (tx, rx) = std::sync::mpsc::channel();
+        stream_remote_command_emitting(
+            move |event, payload| {
+                let _ = tx.send((event.to_string(), payload));
+            },
+            "job-type-gone".into(),
+            &program,
+            &sample_target(),
+            &known_hosts,
+            "cs2",
+            "backup",
+        )
+        .unwrap();
+        let finish = loop {
+            let (event, payload) = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("timed out waiting for a job event");
+            if event == JOB_FINISH_EVENT {
+                break payload;
+            }
+        };
+        assert_eq!(finish["failure"]["kind"], "host-key-changed");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

@@ -215,7 +215,7 @@ pub fn list_remote_game_modules(
             if let Some(failure) =
                 classify_ssh_failure(output.status.code(), &diagnostic, target, false)
             {
-                return Err(failure.into());
+                return Err(failure.knowing_trusted_keys(known_hosts, target).into());
             }
         }
         return Err(SshError::Other(if diagnostic.is_empty() {
@@ -323,6 +323,7 @@ where
             target: target.clone(),
             cancellable: true,
             classify_remote_status: false,
+            known_hosts: known_hosts.to_path_buf(),
         },
     );
     if let Err(error) = &result {
