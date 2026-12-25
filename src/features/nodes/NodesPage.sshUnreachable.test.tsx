@@ -1,7 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isTauriRuntime } from "../../platform/runtime";
 import { NodesPage } from "./NodesPage";
 
 afterEach(cleanup);
@@ -40,7 +41,7 @@ describe("Nodes page in the ssh-unreachable preview", () => {
     if (action.button !== "Replace trusted key") expect(card.queryByRole("button", { name: "Replace trusted key" })).not.toBeInTheDocument();
   });
 
-  it("shows both fingerprints for a changed key, offers no retry without a client, and calls nothing native", () => {
+  it("shows both fingerprints for a changed key, and offers no retry without a client", () => {
     render(<MemoryRouter initialEntries={["/nodes?scenario=ssh-unreachable"]}><NodesPage /></MemoryRouter>);
     const card = (name: string) => within(screen.getByRole("heading", { name }).closest("article")!);
     expect(card("Rebuilt machine").getByText("Trusted fingerprint")).toBeInTheDocument();
@@ -48,6 +49,46 @@ describe("Nodes page in the ssh-unreachable preview", () => {
     expect(card("No SSH client").queryByRole("button", { name: /retry|refresh|check status/i })).not.toBeInTheDocument();
     expect(screen.getByText(/Preview only/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add SSH node" })).not.toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("the ssh-unreachable preview inside the desktop app", () => {
+  const sshCalls = () => invoke.mock.calls.map(([command]) => String(command)).filter((command) => /ssh/i.test(command));
+
+  beforeEach(() => {
+    Object.assign(window, { __TAURI_INTERNALS__: {} });
+    invoke.mockReset();
+    invoke.mockImplementation(async (command: string) => command === "list_ssh_nodes"
+      ? [{ id: "games-1", name: "Games", user: "operator", host: "server.example.com", port: 22, identityFile: null, jump: null, remoteBin: "alphagsm", remoteDataPath: ".alphagsm/conf", remoteApiPort: null }]
+      : command === "list_ssh_node_servers" ? []
+      : command === "read_sector_alpha_status" ? { authenticated: false } : null);
+  });
+  afterEach(() => { delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
+
+  // The scenario is honoured in Tauri mode: fixtures only, so no SSH or host key command can run.
+  it("shows the fixtures with every card button disabled and runs no SSH command", async () => {
+    expect(isTauriRuntime()).toBe(true);
+    render(<MemoryRouter initialEntries={["/nodes?scenario=ssh-unreachable"]}><NodesPage /></MemoryRouter>);
+    const cards = cases.map(([, name]) => screen.getByRole("heading", { name }).closest("article")!);
+    const buttons = cards.flatMap((card) => within(card).getAllByRole("button"));
+    for (const button of buttons) {
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(screen.queryByRole("button", { name: "Add SSH node" })).not.toBeInTheDocument();
+    // Let any effect or click handler reach its native call before checking.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sshCalls()).toEqual([]);
+  });
+
+  it("keeps the action buttons enabled without a scenario", async () => {
+    render(<MemoryRouter initialEntries={["/nodes"]}><NodesPage /></MemoryRouter>);
+    const card = within((await screen.findByRole("heading", { name: "Games" })).closest("article")!);
+    await waitFor(() => {
+      for (const name of ["Edit connection", "Remove Games", "Refresh servers", "Test connection"]) {
+        expect(card.getByRole("button", { name })).toBeEnabled();
+      }
+    });
+    expect(sshCalls()).toContain("list_ssh_nodes");
   });
 });
