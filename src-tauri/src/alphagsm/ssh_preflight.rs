@@ -271,7 +271,7 @@ fn timeout_check(available: bool, target: &SshTarget) -> Check<()> {
         }
     } else {
         failed(format!(
-            "GNU timeout isn't available on {}; status checks will use a slower fallback",
+            "GNU timeout isn't available on {}; status checks won't work until it's installed",
             target.host
         ))
     }
@@ -373,7 +373,7 @@ mod tests {
         );
         assert_eq!(
             health.timeout_cmd.detail,
-            "GNU timeout isn't available on games.example; status checks will use a slower fallback"
+            "GNU timeout isn't available on games.example; status checks won't work until it's installed"
         );
         assert_eq!(
             health.alphagsm.detail,

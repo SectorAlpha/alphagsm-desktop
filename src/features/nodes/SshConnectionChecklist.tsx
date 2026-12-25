@@ -14,17 +14,16 @@ function rows(host: string, health: SshNodeHealth) {
   if (!reachable.ok) {
     return [connection];
   }
-  const row = (label: string, check: { ok: boolean; detail: string }, failed = "Problem") => ({
+  const row = (label: string, check: { ok: boolean; detail: string }) => ({
     label,
-    state: check.ok ? "OK" : failed,
+    state: check.ok ? "OK" : "Problem",
     detail: check.detail,
   });
   return [
     connection,
     row("AlphaGSM", health.alphagsm),
     row("Python", health.python),
-    // Without GNU timeout the machine is still usable.
-    row("GNU timeout", health.timeoutCmd, "Warning"),
+    row("GNU timeout", health.timeoutCmd),
     row("Data folder", health.dataPath),
   ];
 }
