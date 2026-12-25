@@ -7,6 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const NODES_FILE: &str = "ssh-nodes.json";
 
+/// Host key types that can be trusted, most preferred first.
+pub const HOST_KEY_TYPES: [&str; 5] = [
+    "ssh-ed25519",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "ssh-rsa",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostKeyState {
     Unknown,
@@ -146,6 +155,20 @@ pub fn trusted_host_key_fingerprint(known_hosts: &Path, host: &str, port: u16) -
     Some(openssh_fingerprint(&raw_key))
 }
 
+/// The type of the key trusted for this host.
+pub fn trusted_host_key_type(known_hosts: &Path, host: &str, port: u16) -> Option<&'static str> {
+    let contents = fs::read_to_string(known_hosts).ok()?;
+    let line = find_host_line(&contents, host, port)?;
+    parse_key_line(line, host, port).ok()?;
+    let key_type = line
+        .strip_prefix(&host_marker(host, port))?
+        .split(' ')
+        .next()?;
+    HOST_KEY_TYPES
+        .into_iter()
+        .find(|supported| *supported == key_type)
+}
+
 pub fn host_key_line_fingerprint(key_line: &str, host: &str, port: u16) -> Result<String, String> {
     let raw_key = parse_key_line(one_key_line(key_line)?, host, port)?;
     Ok(openssh_fingerprint(&raw_key))
@@ -272,18 +295,16 @@ fn parse_key_line(line: &str, host: &str, port: u16) -> Result<Vec<u8>, String> 
     let marker = host_marker(host, port);
     let Some(rest) = line.strip_prefix(&marker) else {
         return Err(
-            "SSH host key line must start with the host marker, then ssh-ed25519 or ssh-rsa and one base64 blob.".to_string(),
+            "SSH host key line must start with the host marker, then a key type and one base64 blob."
+                .to_string(),
         );
     };
     let mut parts = rest.split(' ');
     let key_type = parts.next().unwrap_or("");
     let blob = parts.next().unwrap_or("");
-    if parts.next().is_some()
-        || blob.is_empty()
-        || (key_type != "ssh-ed25519" && key_type != "ssh-rsa")
-    {
+    if parts.next().is_some() || blob.is_empty() || !HOST_KEY_TYPES.contains(&key_type) {
         return Err(
-            "SSH host key line must be ssh-ed25519 or ssh-rsa followed by one base64 blob."
+            "SSH host key line must be an ed25519, ecdsa or rsa key type followed by one base64 blob."
                 .to_string(),
         );
     }
@@ -924,5 +945,29 @@ mod tests {
         let known_hosts = dir.join("ssh-known-hosts");
         assert!(replace_host_key(&known_hosts, "games.example", 22, "SHA256:x", NEW_LINE).is_err());
         assert!(!known_hosts.exists());
+    }
+
+    #[test]
+    fn stores_ed25519_ecdsa_and_rsa_keys_and_reports_the_trusted_type() {
+        let dir = temp_dir("ssh-key-types");
+        let known_hosts = dir.join("ssh-known-hosts");
+        assert_eq!(trusted_host_key_type(&known_hosts, "a.example", 22), None);
+        for (index, key_type) in HOST_KEY_TYPES.iter().enumerate() {
+            let host = format!("h{index}.example");
+            let line = format!("{host} {key_type} aGVsbG8=");
+            remember_host_key(&known_hosts, &host, 22, &line).unwrap();
+            assert_eq!(
+                trusted_host_key_type(&known_hosts, &host, 22),
+                Some(*key_type)
+            );
+        }
+        // A signature algorithm is not a known_hosts key type.
+        assert!(remember_host_key(
+            &known_hosts,
+            "sig.example",
+            22,
+            "sig.example rsa-sha2-512 aGVsbG8="
+        )
+        .is_err());
     }
 }

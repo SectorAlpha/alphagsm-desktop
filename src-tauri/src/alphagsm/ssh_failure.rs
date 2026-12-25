@@ -200,6 +200,29 @@ fn transport_failure(stderr: &str, target: &SshTarget) -> Option<SshFailure> {
         })
 }
 
+/// Why `ssh-keyscan` got no key, from its stderr. Its wording differs from
+/// ssh's, and it prints nothing for a refused connection or its own timeout.
+pub fn classify_keyscan_failure(stderr: &str, host: &str, port: u16) -> Option<SshFailure> {
+    stderr.lines().find_map(|line| {
+        let host_name = || host.to_string();
+        if line.starts_with("getaddrinfo ") {
+            return Some(SshFailure::DnsFailed { host: host_name() });
+        }
+        if line.ends_with(": Connection closed by remote host") {
+            return Some(SshFailure::ConnectionLost { host: host_name() });
+        }
+        let reason = if let Some(rest) = line.strip_prefix("connect (`") {
+            rest.split_once("'): ")?.1
+        } else {
+            line.strip_prefix("read (")?.split_once("): ")?.1
+        };
+        if reason.trim() == "Connection reset by peer" {
+            return Some(SshFailure::ConnectionLost { host: host_name() });
+        }
+        reason_failure(reason, host, port)
+    })
+}
+
 /// The jump host's name, when `name` (`host` or `[host]:port`) is the jump hop
 /// and not the target itself.
 fn jump_host_named(name: &str, target: &SshTarget) -> Option<String> {
@@ -695,5 +718,33 @@ mod tests {
             serde_json::json!("SSH node games-1 was not found.")
         );
         assert_eq!(String::from(plain), "SSH node games-1 was not found.");
+    }
+
+    #[test]
+    fn keyscan_stderr_names_the_reason() {
+        let scan = |stderr: &str| classify_keyscan_failure(stderr, "server.example.com", 22);
+        // Captured from OpenSSH 9.6 ssh-keyscan, which repeats a line per key type.
+        assert_eq!(
+            scan("getaddrinfo server.example.com: Name or service not known\r\ngetaddrinfo server.example.com: Name or service not known\r\n"),
+            Some(SshFailure::DnsFailed { host: host() })
+        );
+        assert_eq!(
+            scan("server.example.com: Connection closed by remote host\r\n"),
+            Some(SshFailure::ConnectionLost { host: host() })
+        );
+        assert_eq!(
+            scan("connect (`server.example.com'): Network is unreachable\r\n"),
+            Some(SshFailure::Unreachable { host: host() })
+        );
+        assert_eq!(
+            scan("read (server.example.com): No route to host\r\n"),
+            Some(SshFailure::Unreachable { host: host() })
+        );
+        assert_eq!(
+            scan("read (server.example.com): Connection reset by peer\r\n"),
+            Some(SshFailure::ConnectionLost { host: host() })
+        );
+        assert_eq!(scan("# server.example.com:22 SSH-2.0-OpenSSH_9.6\n"), None);
+        assert_eq!(scan(""), None);
     }
 }
