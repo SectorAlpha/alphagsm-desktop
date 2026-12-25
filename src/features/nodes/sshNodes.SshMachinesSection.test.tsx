@@ -73,7 +73,12 @@ describe("SshMachinesSection", () => {
     listSshNodeServersMock.mockReset();
     listSshNodeServersMock.mockResolvedValue([]);
     readSshHostKeyChangeMock.mockReset();
-    readSshHostKeyChangeMock.mockResolvedValue({ oldFingerprint: "SHA256:oldold", newFingerprint: "SHA256:newnew" });
+    readSshHostKeyChangeMock.mockResolvedValue({
+      oldKeyType: "ssh-rsa",
+      oldFingerprint: "SHA256:oldold",
+      newKeyType: "ssh-ed25519",
+      newFingerprint: "SHA256:newnew",
+    });
     replaceSshHostKeyMock.mockReset();
   });
 
@@ -544,6 +549,8 @@ describe("SshMachinesSection", () => {
 
     expect(await within(card).findByText("SHA256:oldold")).toBeInTheDocument();
     expect(within(card).getByText("SHA256:newnew")).toBeInTheDocument();
+    expect(within(card).getByText("ssh-rsa")).toBeInTheDocument();
+    expect(within(card).getByText("ssh-ed25519")).toBeInTheDocument();
     expect(readSshHostKeyChangeMock).toHaveBeenCalledWith("games-1");
     expect(within(card).queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
 
@@ -596,7 +603,12 @@ describe("SshMachinesSection", () => {
   });
 
   it("does not offer to replace a key with the one already trusted", async () => {
-    readSshHostKeyChangeMock.mockResolvedValue({ oldFingerprint: "SHA256:same", newFingerprint: "SHA256:same" });
+    readSshHostKeyChangeMock.mockResolvedValue({
+      oldKeyType: "ssh-ed25519",
+      oldFingerprint: "SHA256:same",
+      newKeyType: "ssh-ed25519",
+      newFingerprint: "SHA256:same",
+    });
     const card = await failWith("host-key-changed");
     expect(await within(card).findByText(/matches the trusted one/i)).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: /replace/i })).not.toBeInTheDocument();

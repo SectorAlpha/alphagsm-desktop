@@ -93,7 +93,8 @@ pub fn inspect_ssh(
         // Only the status probe decides whether the machine can be used.
         if operation == "status" {
             failure = match &output {
-                Ok(output) => classify_ssh_failure(output.exit_code, &output.stderr, target, false),
+                Ok(output) => classify_ssh_failure(output.exit_code, &output.stderr, target, false)
+                    .map(|failure| failure.knowing_trusted_keys(known_hosts, target)),
                 Err(error) if error == PROBE_TIMED_OUT => {
                     classify_ssh_failure(None, "", target, true)
                 }

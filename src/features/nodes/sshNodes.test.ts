@@ -244,10 +244,10 @@ describe("sshNodes", () => {
 
   it("reads and replaces a changed host key with both fingerprints", async () => {
     isTauriRuntimeMock.mockReturnValue(true);
-    invokeMock.mockResolvedValue({ oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new" });
+    invokeMock.mockResolvedValue({ oldKeyType: "ssh-rsa", oldFingerprint: "SHA256:old", newKeyType: "ssh-rsa", newFingerprint: "SHA256:new" });
     const { readSshHostKeyChange, replaceSshHostKey } = await import("./sshNodes");
 
-    await expect(readSshHostKeyChange("games-1")).resolves.toEqual({ oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new" });
+    await expect(readSshHostKeyChange("games-1")).resolves.toEqual({ oldKeyType: "ssh-rsa", oldFingerprint: "SHA256:old", newKeyType: "ssh-rsa", newFingerprint: "SHA256:new" });
     expect(invokeMock).toHaveBeenLastCalledWith("read_ssh_host_key_change", { nodeId: "games-1" });
     await replaceSshHostKey("games-1", "SHA256:old", "SHA256:new");
     expect(invokeMock).toHaveBeenLastCalledWith("replace_ssh_host_key", {

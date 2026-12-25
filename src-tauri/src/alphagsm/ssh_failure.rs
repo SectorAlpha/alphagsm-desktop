@@ -4,9 +4,11 @@
 //! from the remote shell and `ls`. Any other status belongs to AlphaGSM, so its
 //! output is left for the caller to show.
 
+use super::ssh_nodes::trusted_host_key_type;
 use super::ssh_target::SshTarget;
 use serde::{Serialize, Serializer};
 use std::fmt;
+use std::path::Path;
 
 /// Serializes as `{ kind, message, ...fields }`, where `message` is `user_message()`.
 // `remote = "Self"` turns the derive into an inherent function that the
@@ -88,6 +90,24 @@ impl fmt::Display for SshError {
 }
 
 impl SshFailure {
+    /// OpenSSH calls a key unknown, not changed, when the only trusted line is
+    /// for a key type the host no longer has. With a line stored, it is a change.
+    pub fn knowing_trusted_keys(self, known_hosts: &Path, target: &SshTarget) -> Self {
+        let trusted =
+            |host: &str, port: u16| trusted_host_key_type(known_hosts, host, port).is_some();
+        match self {
+            Self::HostKeyUnknown { host } if trusted(&target.host, target.port) => {
+                Self::HostKeyChanged { host }
+            }
+            Self::JumpHostKey { jump }
+                if jump_address(target).is_some_and(|(host, port)| trusted(host, port)) =>
+            {
+                Self::JumpHostKeyChanged { jump }
+            }
+            other => other,
+        }
+    }
+
     pub fn user_message(&self) -> String {
         match self {
             Self::HostKeyUnknown { host } => format!(
@@ -223,14 +243,18 @@ pub fn classify_keyscan_failure(stderr: &str, host: &str, port: u16) -> Option<S
     })
 }
 
+fn jump_address(target: &SshTarget) -> Option<(&str, u16)> {
+    let (_, address) = target.jump.as_deref()?.split_once('@')?;
+    match address.rsplit_once(':') {
+        Some((host, port)) => Some((host, port.parse().ok()?)),
+        None => Some((address, 22)),
+    }
+}
+
 /// The jump host's name, when `name` (`host` or `[host]:port`) is the jump hop
 /// and not the target itself.
 fn jump_host_named(name: &str, target: &SshTarget) -> Option<String> {
-    let (_, address) = target.jump.as_deref()?.split_once('@')?;
-    let (jump_host, jump_port) = match address.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse::<u16>().ok()?),
-        None => (address, 22),
-    };
+    let (jump_host, jump_port) = jump_address(target)?;
     let (host, port) = name
         .strip_prefix('[')
         .and_then(|rest| rest.split_once("]:"))
@@ -746,5 +770,40 @@ mod tests {
         );
         assert_eq!(scan("# server.example.com:22 SSH-2.0-OpenSSH_9.6\n"), None);
         assert_eq!(scan(""), None);
+    }
+
+    #[test]
+    fn an_unknown_key_for_a_host_with_a_trusted_line_is_a_changed_key() {
+        let dir = std::env::temp_dir().join(format!("ssh-failure-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let known_hosts = dir.join("known_hosts");
+        std::fs::write(&known_hosts, "[jump.example]:2201 ssh-rsa aGVsbG8=\n").unwrap();
+        let behind_jump = target_for("server.example.com", 22, Some("ops@jump.example:2201"));
+        let unknown_jump = || SshFailure::JumpHostKey {
+            jump: "jump.example".into(),
+        };
+        assert_eq!(
+            unknown_jump().knowing_trusted_keys(&known_hosts, &behind_jump),
+            SshFailure::JumpHostKeyChanged {
+                jump: "jump.example".into()
+            }
+        );
+        let unknown = SshFailure::HostKeyUnknown { host: host() };
+        assert_eq!(
+            unknown
+                .clone()
+                .knowing_trusted_keys(&known_hosts, &behind_jump),
+            unknown
+        );
+        std::fs::write(&known_hosts, "server.example.com ssh-rsa aGVsbG8=\n").unwrap();
+        assert_eq!(
+            unknown.knowing_trusted_keys(&known_hosts, &behind_jump),
+            SshFailure::HostKeyChanged { host: host() }
+        );
+        assert_eq!(
+            unknown_jump().knowing_trusted_keys(&known_hosts, &behind_jump),
+            unknown_jump()
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -80,7 +80,9 @@ export async function readSshHostKey(nodeId: string): Promise<string> {
 }
 
 export type SshHostKeyChange = {
+  oldKeyType: string;
   oldFingerprint: string;
+  newKeyType: string;
   newFingerprint: string;
 };
 

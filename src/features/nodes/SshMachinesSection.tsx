@@ -587,7 +587,9 @@ export function SshMachinesSection() {
                     {change ? (
                       <div className="page-stack">
                         <dl className="detail-list">
+                          <div><dt>Trusted key type</dt><dd>{change.oldKeyType}</dd></div>
                           <div><dt>Trusted fingerprint</dt><dd>{change.oldFingerprint}</dd></div>
+                          <div><dt>Offered key type</dt><dd>{change.newKeyType}</dd></div>
                           <div><dt>Offered now</dt><dd>{change.newFingerprint}</dd></div>
                         </dl>
                         {change.oldFingerprint === change.newFingerprint ? (

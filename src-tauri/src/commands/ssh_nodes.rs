@@ -61,7 +61,9 @@ pub struct SshNodeServer {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshHostKeyChange {
+    pub old_key_type: String,
     pub old_fingerprint: String,
+    pub new_key_type: String,
     pub new_fingerprint: String,
 }
 
@@ -133,11 +135,16 @@ pub fn trust_ssh_host_key(
 }
 
 #[tauri::command]
-pub fn read_ssh_host_key(app: tauri::AppHandle, node_id: String) -> Result<String, SshError> {
+pub async fn read_ssh_host_key(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<String, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh-keyscan")?;
-    read_ssh_host_key_in(&dir, &program, &node_id)
+    tauri::async_runtime::spawn_blocking(move || read_ssh_host_key_in(&dir, &program, &node_id))
+        .await
+        .map_err(|_| SshError::Other("SSH host key scan task failed.".to_string()))?
 }
 
 /// The trusted and the offered fingerprint of a node whose host key changed.
@@ -485,7 +492,13 @@ fn trust_ssh_host_key_in(dir: &Path, node_id: &str, key_line: &str) -> Result<()
 fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<String, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
-    scan_node_key(dir, program, &node, None)
+    let trusted = trusted_host_key_type(&known_hosts_path(dir), &node.host, node.port);
+    let line = scan_node_key(dir, program, &node, trusted)?;
+    // Another type is never offered for trust beside a trusted line.
+    if trusted.is_some_and(|key_type| key_line_type(&line) != key_type) {
+        return Err(SshFailure::HostKeyChanged { host: node.host }.into());
+    }
+    Ok(line)
 }
 
 fn scan_node_key(
@@ -515,11 +528,13 @@ fn read_ssh_host_key_change_in(
     let known_hosts = known_hosts_path(dir);
     let old_fingerprint = trusted_host_key_fingerprint(&known_hosts, &node.host, node.port)
         .ok_or_else(|| format!("No trusted host key is saved for {}.", node.host))?;
-    // Only a key of the trusted type says whether that key changed.
-    let key_type = trusted_host_key_type(&known_hosts, &node.host, node.port);
-    let offered = scan_node_key(dir, program, &node, key_type)?;
+    let old_key_type = trusted_host_key_type(&known_hosts, &node.host, node.port);
+    // The trusted type if the host still offers it; otherwise the type changed too.
+    let offered = scan_node_key(dir, program, &node, old_key_type)?;
     Ok(SshHostKeyChange {
+        old_key_type: old_key_type.unwrap_or_default().to_string(),
         old_fingerprint,
+        new_key_type: key_line_type(&offered).to_string(),
         new_fingerprint: host_key_line_fingerprint(&offered, &node.host, node.port)?,
     })
 }
@@ -735,7 +750,7 @@ fn read_offered_host_key_through_jump(
         .recv_timeout(Duration::from_secs(1))
         .unwrap_or_default();
     if let Some(failure) = classify_ssh_failure(Some(255), &stderr, route, false) {
-        return Err(failure.into());
+        return Err(failure.knowing_trusted_keys(known_hosts, route).into());
     }
     scanned.unwrap_or_else(|| Err(no_host_key(host)))
 }
@@ -953,11 +968,6 @@ fn scan_host_key(
     if let Some(line) = offered_key_line(&offered, key_type, marker_host, marker_port) {
         return Ok(line);
     }
-    if let (Some(key_type), false) = (key_type, offered.is_empty()) {
-        return Err(SshError::Other(format!(
-            "{marker_host} didn't offer a {key_type} host key, the type you trusted. Nothing was replaced."
-        )));
-    }
     let stderr = String::from_utf8_lossy(&output.stderr);
     if let Some(failure) = classify_keyscan_failure(&stderr, marker_host, marker_port) {
         return Err(failure.into());
@@ -1013,18 +1023,24 @@ fn offered_keys(stdout: &str) -> Vec<(&'static str, &str)> {
         .collect()
 }
 
-/// The known_hosts line for `key_type`, or for the most preferred type offered.
+/// The known_hosts line for `key_type` when the host offers it, otherwise for
+/// the most preferred type offered. Callers check which they got.
 fn offered_key_line(
     offered: &[(&str, &str)],
     key_type: Option<&str>,
     host: &str,
     port: u16,
 ) -> Option<String> {
-    HOST_KEY_TYPES
+    key_type
         .into_iter()
-        .filter(|candidate| key_type.map_or(true, |wanted| wanted == *candidate))
+        .chain(HOST_KEY_TYPES)
         .find_map(|candidate| offered.iter().find(|(offered, _)| *offered == candidate))
         .map(|(key_type, blob)| format!("{}{key_type} {blob}", host_marker(host, port)))
+}
+
+/// The key type of a `marker type blob` line.
+fn key_line_type(line: &str) -> &str {
+    line.split(' ').nth(1).unwrap_or_default()
 }
 
 fn is_key_blob(blob: &str) -> bool {
@@ -1344,27 +1360,83 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_host_without_its_trusted_key_type_is_not_compared_or_replaced() {
+    fn a_host_that_dropped_its_trusted_key_type_is_a_key_change() {
         let root = temp_dir("ssh-cmd-type-gone");
-        let program = root.join("bin").join("ssh-keyscan");
+        let keyscan = root.join("bin").join("ssh-keyscan");
+        let ssh = root.join("bin").join("ssh");
         let dir = root.join("config");
         fs::create_dir_all(&dir).unwrap();
         save_ssh_node_in(&dir, sample_write()).unwrap();
+        let known_hosts = dir.join(KNOWN_HOSTS_FILE);
+        let other = "other.example ssh-rsa b3RoZXI=";
+        remember_host_key(&known_hosts, "other.example", 22, other).unwrap();
         let trusted = "games.example ssh-rsa b2xk";
         trust_ssh_host_key_in(&dir, "games-1", trusted).unwrap();
-        offering_keyscan(&program, &["ssh-ed25519 ZWQ="]);
-        let expected =
-            "games.example didn't offer a ssh-rsa host key, the type you trusted. Nothing was replaced.";
-        let error = read_ssh_host_key_change_in(&dir, &program, "games-1").unwrap_err();
-        assert_eq!(error.to_string(), expected);
-        let old = host_key_line_fingerprint(trusted, "games.example", 22).unwrap();
-        let error =
-            replace_ssh_host_key_in(&dir, &program, "games-1", &old, "SHA256:other").unwrap_err();
-        assert_eq!(error.to_string(), expected);
+        let stored = format!("{other}\n{trusted}\n");
+        let changed = || {
+            SshError::Failure(SshFailure::HostKeyChanged {
+                host: "games.example".into(),
+            })
+        };
+
+        // ssh itself calls this an unknown key.
+        write_executable(&ssh, "#!/bin/sh\nprintf '%s\\n' 'No ED25519 host key is known for games.example and you have requested strict checking.' 'Host key verification failed.' >&2\nexit 255\n");
+        let error = list_ssh_node_servers_with(&dir, &ssh, "games-1").unwrap_err();
+        assert_eq!(error, changed());
+
+        offering_keyscan(&keyscan, &["ssh-ed25519 ZWQ="]);
+        let error = read_ssh_host_key_in(&dir, &keyscan, "games-1").unwrap_err();
+        assert_eq!(error, changed());
+        let new_line = "games.example ssh-ed25519 ZWQ=";
+        let error = trust_ssh_host_key_in(&dir, "games-1", new_line).unwrap_err();
+        assert!(error.contains("already trusted"), "{error}");
+        assert_eq!(fs::read_to_string(&known_hosts).unwrap(), stored);
+
+        let change = read_ssh_host_key_change_in(&dir, &keyscan, "games-1").unwrap();
+        let fingerprint =
+            |line: &str| host_key_line_fingerprint(line, "games.example", 22).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.join(KNOWN_HOSTS_FILE)).unwrap(),
-            format!("{trusted}\n")
+            change,
+            SshHostKeyChange {
+                old_key_type: "ssh-rsa".into(),
+                old_fingerprint: fingerprint(trusted),
+                new_key_type: "ssh-ed25519".into(),
+                new_fingerprint: fingerprint(new_line),
+            }
         );
+        assert_eq!(fs::read_to_string(&known_hosts).unwrap(), stored);
+        replace_ssh_host_key_in(
+            &dir,
+            &keyscan,
+            "games-1",
+            &change.old_fingerprint,
+            &change.new_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&known_hosts).unwrap(),
+            format!("{other}\n{new_line}\n")
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_still_offers_its_trusted_key_type_shows_no_change() {
+        let root = temp_dir("ssh-cmd-type-kept");
+        let keyscan = root.join("bin").join("ssh-keyscan");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        trust_ssh_host_key_in(&dir, "games-1", "games.example ssh-rsa b2xk").unwrap();
+        offering_keyscan(&keyscan, &["ssh-ed25519 ZWQ=", "ssh-rsa b2xk"]);
+        assert_eq!(
+            read_ssh_host_key_in(&dir, &keyscan, "games-1").unwrap(),
+            "games.example ssh-rsa b2xk"
+        );
+        let change = read_ssh_host_key_change_in(&dir, &keyscan, "games-1").unwrap();
+        assert_eq!(change.old_fingerprint, change.new_fingerprint);
+        assert_eq!(change.old_key_type, change.new_key_type);
         let _ = fs::remove_dir_all(root);
     }
 
