@@ -328,6 +328,23 @@ describe("ServersPage", () => {
     );
   });
 
+  it("retries the controller from its error banner", async () => {
+    remoteAccessState.controllerConfigured = true;
+    remoteAccessState.enabled = true;
+    listRemoteServersMock.mockRejectedValueOnce(new Error("The controller returned an unexpected response"));
+    render(
+      <MemoryRouter>
+        <ServersPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText("The controller returned an unexpected response")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Retry controller" }));
+
+    await waitFor(() => expect(screen.getByText("EU Remote One")).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry controller" })).not.toBeInTheDocument());
+  });
+
   it("supports switching to a remote-first fleet view while keeping local servers selectable", async () => {
     remoteAccessState.controllerConfigured = true;
     remoteAccessState.enabled = true;
