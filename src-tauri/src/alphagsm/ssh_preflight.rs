@@ -265,11 +265,12 @@ fn timeout_check(available: bool, target: &SshTarget) -> Check<()> {
             value: Some(()),
         }
     } else {
-        failed(format!(
-            "GNU timeout isn't available on {}; status checks won't work until it's installed",
-            target.host
-        ))
+        failed(missing_timeout_message(&target.host))
     }
+}
+
+pub(super) fn missing_timeout_message(host: &str) -> String {
+    format!("GNU timeout isn't available on {host}; status checks won't work until it's installed")
 }
 
 fn data_path_check(facts: DataPathFacts, target: &SshTarget) -> Check<DataFolder> {
