@@ -24,6 +24,7 @@ import {
   subscribeServerBannerOverrides,
   type ServerBannerOverrides,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 const heroPhoto = { sourceUrl: "https://unsplash.com/photos/aerial-shot-of-forest-2Hzmz15wGik", photographerName: "pine watt" };
 
@@ -138,9 +139,12 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
     };
   }
 
-  const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server) =>
-    instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
-      ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null));
+  const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server): LibraryInstance => ({
+    ...instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
+      ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null),
+    definitionUnreadable: server.corrupt,
+  }));
+  const localIssues = desktop && environment?.supported && !isRemoteScenario ? environment.issues : [];
   const controllerInstances = controllerServers.map((server) => ({
     ...instance(server.id, server.name, { transport: "controller" }, "Remote controller",
       remoteLoadState === "error" ? "Unavailable" : server.status === "running" ? "Online" : server.status === "stopped" ? "Offline" : "Unavailable",
@@ -236,9 +240,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         startTransition(() => {
           setRemoteLoadState("error");
           setRemoteLoadError(
-            remoteFailure instanceof Error
-              ? remoteFailure.message
-              : "Failed to load remote servers.",
+            errorMessage(remoteFailure, "Failed to load remote servers."),
           );
         });
       });
@@ -254,7 +256,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   }, [liveRemoteEnabled]);
 
   function refreshFleet() {
-    void Promise.allSettled([refresh(), sshFleet.refresh(), telemetry.refresh()]);
+    void Promise.allSettled([refresh(true), sshFleet.refresh(), telemetry.refresh()]);
     if (liveRemoteEnabled) setRemoteRefresh((current) => current + 1);
   }
 
@@ -288,6 +290,9 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
           <h2 id="library-results-heading">Your servers</h2>
           <button type="button" className="action-button action-button-secondary" onClick={refreshFleet} aria-label="Refresh library">Refresh</button>
         </div>
+        {localIssues.length > 0 && <div className="status-banner status-banner-warning" role="status">
+          <ul>{localIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+        </div>}
         {instances.length > 0 && <>
           <div className="library-toolbar">
             <label className="library-search"><span>Search servers</span>
@@ -348,7 +353,11 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
       <div className="library-diagnostics">
         {error && <p className="status-banner status-banner-error" role="alert">{error}</p>}
         {remoteLoadState === "loading" && <p role="status">Loading controller servers…</p>}
-        {remoteLoadState === "error" && <p className="status-banner status-banner-error" role="alert">{remoteLoadError ?? "Controller inventory unavailable."}</p>}
+        {remoteLoadState === "error" && <div role="alert" className="status-banner status-banner-error">
+          <p>{remoteLoadError ?? "Controller inventory unavailable."}</p>
+          <button className="action-button action-button-secondary" type="button"
+            onClick={() => setRemoteRefresh((value) => value + 1)}>Retry controller</button>
+        </div>}
         {showRemoteAccessCallout && <RemoteAccessCallout title="Sign In For Remote Fleet Access"
           message={remoteAuthAvailable ? "Sign in to load the servers shared with this account." : "Review your controller connection in Session & Auth."}
           to={`/session${scenarioSearch}`} />}
@@ -357,8 +366,13 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         </div>}
         {failedNodes.map((node) => <section key={node.id} className="status-banner status-banner-error">
           <h3>{node.name}</h3><p role="alert">{sshFleet.inventoryByNode[node.id].error}</p>
-          <div className="button-row"><button className="action-button action-button-secondary" type="button"
-            disabled={sshFleet.inventoryByNode[node.id].loading} onClick={() => void sshFleet.retryNode(node.id)}>Retry</button>
+          {sshFleet.inventoryByNode[node.id].lastSeen && sshFleet.inventoryByNode[node.id].servers.length > 0
+            ? <p className="panel-copy">Servers shown from this machine: Last seen {new Date(sshFleet.inventoryByNode[node.id].lastSeen!).toLocaleTimeString()}</p>
+            : null}
+          <div className="button-row">{sshFleet.inventoryByNode[node.id].kind === "client-missing" ? null
+            : <button className="action-button action-button-secondary" type="button"
+              disabled={sshFleet.inventoryByNode[node.id].loading} onClick={() => void sshFleet.retryNode(node.id)}>
+              {sshFleet.inventoryByNode[node.id].kind === "still-running" ? "Check status" : "Retry"}</button>}
             <Link className="action-button action-button-secondary" to={`/nodes${scenarioSearch}#ssh-machines`}>Connection settings</Link>
           </div>
         </section>)}

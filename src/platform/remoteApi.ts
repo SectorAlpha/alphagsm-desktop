@@ -17,13 +17,16 @@ import type {
   LocalServerSettingsPayload,
   MirroredServerCommandName,
 } from "../features/local/api";
+import { errorMessage } from "./errors";
 import {
+  AlphaPlatformError,
   clearRemoteAuthSession,
   getRemoteAuthSession,
   hasRemoteAuthSession,
   hydrateRemoteAuthSession,
   refreshRemoteAuthSession,
   remoteAuthSessionGeneration,
+  type RemoteAuthSession,
 } from "./remoteAuth";
 import { isTauriRuntime } from "./runtime";
 
@@ -481,14 +484,127 @@ async function sendRemoteRequest(
   accessToken: string,
   refreshToken: string,
 ): Promise<Response> {
-  return fetch(`${baseUrl}${path}`, {
-    ...init,
-    headers: buildRemoteRequestHeaders(init, accessToken, refreshToken),
-  });
+  const headers = buildRemoteRequestHeaders(init, accessToken, refreshToken);
+  try {
+    return await fetch(`${baseUrl}${path}`, { ...init, headers });
+  } catch {
+    throw new Error(normalizeRemoteError("network", null).message);
+  }
+}
+
+export type RemoteErrorKind = "auth" | "forbidden" | "validation" | "network" | "server";
+
+const UNEXPECTED_RESPONSE = "The controller returned an unexpected response";
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/(\w+:\/\/)[^\s/?#]*@/g, "$1")
+    .replace(/\bBearer\s+[\w.~+/=-]+/gi, "Bearer [hidden]");
+}
+
+/** The `detail` of a FastAPI error body: a string, a list of `msg` entries, or nothing usable. */
+function remoteErrorDetail(payload: unknown): string {
+  const detail = (payload as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") {
+    return detail.trim();
+  }
+  if (!Array.isArray(detail)) {
+    return "";
+  }
+
+  return detail
+    .map((entry: unknown) => (entry as { msg?: unknown } | null)?.msg)
+    .filter((msg): msg is string => typeof msg === "string" && msg.trim().length > 0)
+    .join("; ");
+}
+
+/** Turns a controller failure into a message that is safe to show. `body` is raw text or parsed JSON. */
+export function normalizeRemoteError(
+  status: number | "network",
+  body: unknown,
+): { kind: RemoteErrorKind; message: string } {
+  if (status === "network") {
+    return { kind: "network", message: "Could not reach the controller. Check the connection and try again." };
+  }
+  if (status === 403) {
+    return { kind: "forbidden", message: "You don't have access to operate this server." };
+  }
+
+  const kind: RemoteErrorKind = status === 401 ? "auth" : status >= 400 && status < 500 ? "validation" : "server";
+  let payload = body;
+  if (typeof body === "string") {
+    try {
+      payload = JSON.parse(body) as unknown;
+    } catch {
+      return { kind, message: UNEXPECTED_RESPONSE };
+    }
+  }
+
+  const detail = remoteErrorDetail(payload);
+  if (detail.startsWith("<")) {
+    return { kind, message: UNEXPECTED_RESPONSE };
+  }
+
+  const fallback = kind === "auth"
+    ? "The controller did not accept this sign-in. Sign in through Sector Alpha again."
+    : `Remote API request failed with status ${status}.`;
+  return { kind, message: errorMessage(redactSecrets(detail), fallback) };
+}
+
+async function throwIfRemoteError(response: Response): Promise<Response> {
+  if (response.ok) {
+    return response;
+  }
+
+  const body = await response.text().catch(() => "");
+  throw new Error(normalizeRemoteError(response.status, body).message);
 }
 
 const REMOTE_SESSION_EXPIRED_ERROR =
   "Remote controller session expired. Sign in through Sector Alpha again.";
+const REMOTE_SESSION_RENEWAL_ERROR = "Sector Alpha could not renew the session. Try again.";
+
+let pendingRefresh: { sent: string; session: Promise<RemoteAuthSession> } | null = null;
+
+/** The session to retry with after `sent` got a 401. Only a rejected refresh token signs the user out. */
+async function renewBrowserSession(sent: RemoteAuthSession): Promise<RemoteAuthSession> {
+  // Another request or a new sign-in may already have replaced the pair we sent.
+  const current = getRemoteAuthSession();
+  if (!current) {
+    throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+  }
+  if (current.refreshToken !== sent.refreshToken) {
+    return current;
+  }
+
+  // Refresh tokens rotate, so requests that expire together must share one refresh.
+  if (pendingRefresh?.sent !== sent.refreshToken) {
+    const started = {
+      sent: sent.refreshToken,
+      session: refreshRemoteAuthSession().finally(() => {
+        if (pendingRefresh === started) pendingRefresh = null;
+      }),
+    };
+    pendingRefresh = started;
+  }
+  try {
+    return await pendingRefresh.session;
+  } catch (error) {
+    const latest = getRemoteAuthSession();
+    if (!latest) {
+      throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+    }
+    if (latest.refreshToken !== sent.refreshToken) {
+      return latest;
+    }
+    const rejected = error instanceof AlphaPlatformError && (error.status === 400 || error.status === 401);
+    if (!rejected) {
+      throw new Error(REMOTE_SESSION_RENEWAL_ERROR);
+    }
+    await clearRemoteAuthSession();
+    throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+  }
+}
 
 type RemoteHttpProxyResponse = {
   status: number;
@@ -544,7 +660,8 @@ async function invokeRemoteHttp(path: string, init?: RequestInit): Promise<Respo
           // In-memory sign-out already happened. Keep the expired-session error.
         }
       }
-      throw error instanceof Error ? error : new Error(REMOTE_SESSION_EXPIRED_ERROR);
+      if (error instanceof Error) throw error;
+      throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
     }
 
     throw error;
@@ -553,21 +670,7 @@ async function invokeRemoteHttp(path: string, init?: RequestInit): Promise<Respo
 
 async function fetchRemote(path: string, init?: RequestInit): Promise<Response> {
   if (isTauriRuntime()) {
-    const response = await invokeRemoteHttp(path, init);
-    if (!response.ok) {
-      let detail = `Remote API request failed with status ${response.status}.`;
-      try {
-        const payload = (await response.json()) as { detail?: string };
-        if (payload.detail) {
-          detail = payload.detail;
-        }
-      } catch {
-        // Ignore parse failures and fall back to the generic message.
-      }
-      throw new Error(detail);
-    }
-
-    return response;
+    return throwIfRemoteError(await invokeRemoteHttp(path, init));
   }
 
   const baseUrl = getConfiguredRemoteApiBaseUrl();
@@ -589,40 +692,27 @@ async function fetchRemote(path: string, init?: RequestInit): Promise<Response> 
   );
 
   if (response.status === 401) {
-    try {
-      const refreshedSession = await refreshRemoteAuthSession();
-      response = await sendRemoteRequest(
-        baseUrl,
-        path,
-        init,
-        refreshedSession.accessToken,
-        refreshedSession.refreshToken,
-      );
-    } catch {
-      await clearRemoteAuthSession();
-      throw new Error("Remote controller session expired. Sign in through Alpha Platform again.");
-    }
+    const renewed = await renewBrowserSession(session);
+    response = await sendRemoteRequest(
+      baseUrl,
+      path,
+      init,
+      renewed.accessToken,
+      renewed.refreshToken,
+    );
   }
 
-  if (!response.ok) {
-    let detail = `Remote API request failed with status ${response.status}.`;
-    try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) {
-        detail = payload.detail;
-      }
-    } catch {
-      // Ignore parse failures and fall back to the generic message.
-    }
-    throw new Error(detail);
-  }
-
-  return response;
+  return throwIfRemoteError(response);
 }
 
 export async function fetchRemoteJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetchRemote(path, init);
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch {
+    // The parser's own message quotes the body, which may be a proxy's HTML page.
+    throw new Error(UNEXPECTED_RESPONSE);
+  }
 }
 
 function mapRemoteServerSummary(server: ServerSummaryWire): ServerSummary {

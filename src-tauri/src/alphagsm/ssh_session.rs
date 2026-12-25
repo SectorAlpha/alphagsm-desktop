@@ -3,17 +3,19 @@ use super::console_session::{
     ConsoleExitEvent, ConsoleLaunchResult, ConsoleOutputEvent, CONSOLE_EXIT_EVENT,
     CONSOLE_OUTPUT_EVENT,
 };
-use super::runner::{RunnerFinishEvent, RunnerLineEvent};
+use super::runner::{read_output_lines, RunnerFinishEvent, RunnerLineEvent};
+use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
+use super::ssh_inventory::{capture_with_input, CaptureError, DISCOVERY_DEADLINE};
 use super::ssh_target::{
-    ssh_bounded_exec_args, ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget,
+    ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget, CONNECT_TIMEOUT_SECS,
 };
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -29,7 +31,92 @@ pub struct SshExecRequest<'a> {
     pub lines: Option<u32>,
 }
 
-pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerCommandResult, String> {
+/// Room for `logs -n` with long lines.
+const COMMAND_OUTPUT_LIMIT: usize = 8 * 1_048_576;
+const LIST_OUTPUT_LIMIT: usize = 131_072;
+
+/// ssh reports a connection it cannot make, or a dead one, within this time.
+/// A longer deadline that passes means the remote command was still running.
+const CONNECT_WINDOW: Duration = Duration::from_secs(CONNECT_TIMEOUT_SECS as u64 + 5);
+
+fn command_deadline(command: MirroredServerCommand) -> Duration {
+    use MirroredServerCommand::{
+        Backup, Doctor, Info, Logs, Restart, Restore, Send, Start, Status, Stop,
+    };
+    Duration::from_secs(match command {
+        Logs | Status | Info => 30,
+        // These can pull images or copy a whole server.
+        Start | Stop | Restart | Backup | Restore | Doctor => 15 * 60,
+        Send => 120,
+    })
+}
+
+/// The JSON of the last line starting with `frame`, so banners and MOTD text
+/// around it are ignored. `None` when there is no such line or it isn't valid.
+pub(super) fn parse_framed<T: serde::de::DeserializeOwned>(stdout: &str, frame: &str) -> Option<T> {
+    let line = stdout
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(frame))?;
+    serde_json::from_str(line).ok()
+}
+
+/// Runs one non-interactive ssh call to completion or until `deadline`, which
+/// kills the local ssh and reports the machine as not responding.
+pub(super) fn capture_ssh(
+    program: &Path,
+    args: &[String],
+    target: &SshTarget,
+    deadline: Duration,
+    output_limit: usize,
+) -> Result<Output, SshError> {
+    capture_ssh_with_input(program, args, None, target, deadline, output_limit)
+}
+
+pub(super) fn capture_ssh_with_input(
+    program: &Path,
+    args: &[String],
+    input: Option<&[u8]>,
+    target: &SshTarget,
+    deadline: Duration,
+    output_limit: usize,
+) -> Result<Output, SshError> {
+    if program.is_absolute() && !program.is_file() {
+        return Err(SshFailure::ClientMissing.into());
+    }
+    capture_with_input(
+        Command::new(program).args(args),
+        input,
+        deadline,
+        output_limit,
+    )
+    .map_err(|error| {
+        match error {
+            CaptureError::TimedOut => classify_ssh_failure(None, "", target, true)
+                .map(SshError::from)
+                .unwrap_or_else(|| SshError::Other("SSH timed out.".to_string())),
+            CaptureError::TooMuchOutput => SshError::Other(format!(
+                "{} sent more output than AlphaGSM Desktop can read.",
+                target.host
+            )),
+            CaptureError::Spawn(error) => SshError::Other(error),
+        }
+    })
+}
+
+pub fn run_remote_command(
+    request: SshExecRequest<'_>,
+) -> Result<LocalServerCommandResult, SshError> {
+    run_remote_command_within(request, None, CONNECT_WINDOW)
+}
+
+/// `deadline` replaces the per-command default and `connect_window` the usual
+/// one, for tests.
+fn run_remote_command_within(
+    request: SshExecRequest<'_>,
+    deadline: Option<Duration>,
+    connect_window: Duration,
+) -> Result<LocalServerCommandResult, SshError> {
     let _activity = crate::commands::update_activity::begin_job()?;
     let command = MirroredServerCommand::parse(request.command)?;
     validate_server_id(request.server_id)?;
@@ -42,13 +129,31 @@ pub fn run_remote_command(request: SshExecRequest<'_>) -> Result<LocalServerComm
     )?;
     // ssh_exec_args can reject a mutated target. Do that before the process exists.
     let args = ssh_exec_args(request.target, request.known_hosts, &remote_argv)?;
-    let output = Command::new(request.program)
-        .args(&args)
-        .output()
-        .map_err(map_spawn_error)?;
+    let deadline = deadline.unwrap_or_else(|| command_deadline(command));
+    let output = capture_ssh(
+        request.program,
+        &args,
+        request.target,
+        deadline,
+        COMMAND_OUTPUT_LIMIT,
+    )
+    .map_err(|error| match error {
+        // Only the local deadline yields TimedOut here. Past the connect window
+        // ssh had connected, so do not call the machine unreachable.
+        SshError::Failure(SshFailure::TimedOut { host }) if deadline > connect_window => {
+            SshFailure::StillRunning {
+                host,
+                command: command.as_str().to_string(),
+                seconds: deadline.as_secs(),
+            }
+            .into()
+        }
+        other => other,
+    })?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(error) = untrusted_host_key_error(output.status, &stderr, &request.target.host) {
-        return Err(error);
+    if let Some(failure) = ssh_failure(output.status, &stderr, request.target, request.known_hosts)
+    {
+        return Err(failure.into());
     }
 
     Ok(LocalServerCommandResult {
@@ -132,11 +237,11 @@ fn quote_arg(arg: &str) -> String {
     quoted
 }
 
-fn map_spawn_error(error: std::io::Error) -> String {
+fn map_spawn_error(error: std::io::Error) -> SshError {
     if error.kind() == ErrorKind::NotFound {
-        "OpenSSH client was not found. Install the ssh client and try the node again.".to_string()
+        SshFailure::ClientMissing.into()
     } else {
-        error.to_string()
+        error.to_string().into()
     }
 }
 
@@ -166,7 +271,16 @@ pub fn list_remote_server_ids(
     program: &Path,
     target: &SshTarget,
     known_hosts: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, SshError> {
+    list_remote_server_ids_within(program, target, known_hosts, DISCOVERY_DEADLINE)
+}
+
+fn list_remote_server_ids_within(
+    program: &Path,
+    target: &SshTarget,
+    known_hosts: &Path,
+    deadline: Duration,
+) -> Result<Vec<String>, SshError> {
     let remote_argv = vec![
         "ls".to_string(),
         "-1".to_string(),
@@ -174,18 +288,17 @@ pub fn list_remote_server_ids(
         target.remote_data_path.clone(),
     ];
     // ssh_exec_args can reject the target. Do that before the process exists.
-    let args = ssh_bounded_exec_args(target, known_hosts, &remote_argv)?;
-    if program.is_absolute() && !program.is_file() {
-        return Err(map_spawn_error(std::io::Error::new(ErrorKind::NotFound, "missing SSH client")));
-    }
-    let output = super::ssh_inventory::capture(Command::new(program).args(&args), Duration::from_secs(6))?;
+    let args = ssh_exec_args(target, known_hosts, &remote_argv)?;
+    let output = capture_ssh(program, &args, target, deadline, LIST_OUTPUT_LIMIT)?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if let Some(error) = untrusted_host_key_error(output.status, &stderr, &target.host) {
-        return Err(error);
-    }
     // A failed ls can print names on stdout. Do not treat those as server ids.
     if !output.status.success() {
-        return Err(remote_list_failure(output.status));
+        return Err(remote_list_failure(
+            output.status,
+            &stderr,
+            target,
+            known_hosts,
+        ));
     }
     Ok(parse_server_list(&String::from_utf8_lossy(&output.stdout)))
 }
@@ -229,7 +342,76 @@ where
     let remote_argv = remote_argv(target, server_id, command, None, None)?;
     // Same guard as run_remote_command: a bad destination never starts ssh.
     let args = ssh_exec_args(target, known_hosts, &remote_argv)?;
-    spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args)
+    let options = StreamOptions {
+        target: target.clone(),
+        cancellable: command.cancellable(),
+        classify_remote_status: true,
+        known_hosts: known_hosts.to_path_buf(),
+        input: None,
+    };
+    spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args, options)
+}
+
+/// ssh's last stderr lines, enough to hold its longest warning.
+const DIAGNOSTIC_LINES: usize = 100;
+
+pub(super) struct StreamOptions {
+    pub target: SshTarget,
+    pub cancellable: bool,
+    /// Whether 127 and 2 mean a missing remote command or data folder. When
+    /// false only ssh's own failures are classified.
+    pub classify_remote_status: bool,
+    /// Tells a changed host key from an unknown one.
+    pub known_hosts: PathBuf,
+    /// Written to ssh's stdin, which is then closed.
+    pub input: Option<Vec<u8>>,
+}
+
+#[derive(serde::Serialize)]
+struct SshFinishEvent {
+    #[serde(flatten)]
+    finish: RunnerFinishEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<SshFailure>,
+}
+
+/// The local ssh of a running job. It leads its own process group, so a jump
+/// ssh it starts is killed with it.
+struct SshJob {
+    child: Mutex<Child>,
+    reaped: Arc<AtomicBool>,
+    cancellable: bool,
+    cancel_requested: AtomicBool,
+}
+
+fn ssh_jobs() -> &'static Mutex<HashMap<String, Arc<SshJob>>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Arc<SshJob>>>> = OnceLock::new();
+    JOBS.get_or_init(Default::default)
+}
+
+/// Kills a running job's ssh. The job's finish event then has `cancelled: true`.
+/// The command may keep running on the remote machine.
+pub fn cancel_ssh_job(job_id: &str) -> Result<(), String> {
+    const NOT_RUNNING: &str = "This job isn't connected yet or has already finished.";
+    const UNAVAILABLE: &str = "Operation state is unavailable.";
+    let job = ssh_jobs()
+        .lock()
+        .map_err(|_| UNAVAILABLE)?
+        .get(job_id)
+        .cloned()
+        .ok_or(NOT_RUNNING)?;
+    if !job.cancellable {
+        return Err(crate::commands::job_state::NOT_CANCELLABLE.into());
+    }
+    let mut child = job.child.lock().map_err(|_| UNAVAILABLE)?;
+    // The waiter reaps through this lock, so the pid cannot be reused here.
+    if !matches!(child.try_wait(), Ok(None)) {
+        return Err(NOT_RUNNING.into());
+    }
+    job.cancel_requested.store(true, Ordering::SeqCst);
+    kill_process_group(child.id());
+    let _ = child.kill();
+    Ok(())
 }
 
 pub(super) fn spawn_streaming_ssh<F>(
@@ -237,67 +419,153 @@ pub(super) fn spawn_streaming_ssh<F>(
     job_id: String,
     executable: PathBuf,
     args: Vec<String>,
+    options: StreamOptions,
 ) -> Result<(), String>
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
     let activity = crate::commands::update_activity::begin_job()?;
-    let mut child = Command::new(&executable)
+    let mut command = Command::new(&executable);
+    command
         .args(&args)
-        .stdin(Stdio::null())
+        .stdin(if options.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(map_spawn_error)?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(map_spawn_error)?;
+    // Written from a thread so a slow connection does not hold up the caller.
+    if let (Some(input), Some(mut stdin)) = (options.input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            // A process that exits early closes the pipe; its status says why.
+            let _ = stdin.write_all(&input);
+        });
+    }
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
+    let pid = child.id();
+    let job = Arc::new(SshJob {
+        child: Mutex::new(child),
+        reaped: Arc::new(AtomicBool::new(false)),
+        cancellable: options.cancellable,
+        cancel_requested: AtomicBool::new(false),
+    });
+    // Closing the app kills tracked children.
+    track_ssh_process(pid, Arc::clone(&job.reaped));
+    if let Ok(mut jobs) = ssh_jobs().lock() {
+        jobs.insert(job_id.clone(), Arc::clone(&job));
+    }
 
     std::thread::spawn(move || {
         let _activity = activity;
-        let emit_stdout = emit.clone();
-        let stdout_job_id = job_id.clone();
-        let stdout_thread = stdout_pipe.map(|pipe| {
-            let emit_stdout = emit_stdout.clone();
-            let stdout_job_id = stdout_job_id.clone();
+        let diagnostics = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let mut readers = 0;
+        let pipes: [(Option<Box<dyn Read + Send>>, &'static str); 2] = [
+            (
+                stdout_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                "stdout",
+            ),
+            (
+                stderr_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+                "stderr",
+            ),
+        ];
+        for (pipe, stream) in pipes {
+            let Some(pipe) = pipe else { continue };
+            readers += 1;
+            let emit = emit.clone();
+            let job_id = job_id.clone();
+            let diagnostics = Arc::clone(&diagnostics);
+            let done = done_tx.clone();
             std::thread::spawn(move || {
-                let reader = BufReader::new(pipe);
-                for line in reader.lines().map_while(|result| result.ok()) {
-                    emit_line(&emit_stdout, &stdout_job_id, line, "stdout");
-                }
-            })
-        });
-
-        let emit_stderr = emit.clone();
-        let stderr_job_id = job_id.clone();
-        let stderr_thread = stderr_pipe.map(|pipe| {
-            let emit_stderr = emit_stderr.clone();
-            let stderr_job_id = stderr_job_id.clone();
-            std::thread::spawn(move || {
-                let reader = BufReader::new(pipe);
-                for line in reader.lines().map_while(|result| result.ok()) {
-                    emit_line(&emit_stderr, &stderr_job_id, line, "stderr");
-                }
-            })
-        });
-
-        if let Some(thread) = stdout_thread {
-            let _ = thread.join();
+                // Lossy decoding: a bad byte must not stop the stream.
+                let _ = read_output_lines(BufReader::new(pipe), |line, replace| {
+                    if stream == "stderr" {
+                        if let Ok(mut tail) = diagnostics.lock() {
+                            tail.push_back(line.clone());
+                            if tail.len() > DIAGNOSTIC_LINES {
+                                tail.pop_front();
+                            }
+                        }
+                    }
+                    emit_line(&emit, &job_id, line, stream, replace);
+                });
+                let _ = done.send(());
+            });
         }
-        if let Some(thread) = stderr_thread {
-            let _ = thread.join();
+        drop(done_tx);
+
+        // Poll rather than block in wait(), so cancel can take the lock.
+        let status = loop {
+            let waited = match job.child.lock() {
+                Ok(mut child) => child.try_wait(),
+                Err(poisoned) => poisoned.into_inner().try_wait(),
+            };
+            match waited {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => break None,
+            }
+        };
+        job.reaped.store(true, Ordering::Release);
+        untrack_ssh_process(pid);
+        let cancelled = job.cancel_requested.load(Ordering::SeqCst);
+        for _ in 0..readers {
+            if cancelled {
+                if done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+                    break;
+                }
+            } else if done_rx.recv().is_err() {
+                break;
+            }
+        }
+        if let Ok(mut jobs) = ssh_jobs().lock() {
+            if jobs
+                .get(&job_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &job))
+            {
+                jobs.remove(&job_id);
+            }
         }
 
-        let exit_code = child.wait().ok().and_then(|status| status.code());
-        let payload =
-            serde_json::to_value(RunnerFinishEvent { job_id, exit_code }).unwrap_or(Value::Null);
+        let code = status.and_then(|status| status.code());
+        let failure = if cancelled || status.is_some_and(|status| status.success()) {
+            None
+        } else {
+            let stderr = diagnostics
+                .lock()
+                .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
+                .unwrap_or_default();
+            classify_ssh_failure(code, &stderr, &options.target, false)
+                .map(|failure| failure.knowing_trusted_keys(&options.known_hosts, &options.target))
+                .filter(|_| options.classify_remote_status || matches!(code, Some(255) | None))
+        };
+        let payload = serde_json::to_value(SshFinishEvent {
+            finish: RunnerFinishEvent {
+                job_id,
+                // A signalled ssh has no status. It never means success.
+                exit_code: if cancelled { code } else { code.or(Some(1)) },
+                cancelled,
+            },
+            failure,
+        })
+        .unwrap_or(Value::Null);
         emit(JOB_FINISH_EVENT, payload);
     });
 
     Ok(())
 }
 
-fn emit_line<F>(emit: &F, job_id: &str, line: String, stream: &str)
+fn emit_line<F>(emit: &F, job_id: &str, line: String, stream: &str, replace: bool)
 where
     F: Fn(&str, Value),
 {
@@ -305,28 +573,35 @@ where
         job_id: job_id.to_string(),
         line,
         stream: stream.to_string(),
+        replace,
     })
     .unwrap_or(Value::Null);
     emit(JOB_LINE_EVENT, payload);
 }
 
-fn untrusted_host_key_error(
+fn ssh_failure(
     status: std::process::ExitStatus,
     stderr: &str,
-    host: &str,
-) -> Option<String> {
-    if status.code() == Some(255) && stderr.contains("Host key verification failed") {
-        Some(format!("Host key for {host} is not trusted yet."))
-    } else {
-        None
-    }
+    target: &SshTarget,
+    known_hosts: &Path,
+) -> Option<SshFailure> {
+    classify_ssh_failure(status.code(), stderr, target, false)
+        .map(|failure| failure.knowing_trusted_keys(known_hosts, target))
 }
 
-fn remote_list_failure(status: std::process::ExitStatus) -> String {
-    match status.code() {
+fn remote_list_failure(
+    status: std::process::ExitStatus,
+    stderr: &str,
+    target: &SshTarget,
+    known_hosts: &Path,
+) -> SshError {
+    if let Some(failure) = ssh_failure(status, stderr, target, known_hosts) {
+        return failure.into();
+    }
+    SshError::Other(match status.code() {
         Some(code) => format!("Remote server list failed with status {code}."),
         None => "Remote server list failed.".to_string(),
-    }
+    })
 }
 
 fn server_id_pattern() -> &'static Regex {
@@ -338,6 +613,8 @@ fn send_input_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"^[\x20-\x7E]{1,200}$").expect("send input pattern"))
 }
+
+const CONSOLE_DIAGNOSTIC_BYTES: usize = 8_192;
 
 #[derive(Clone)]
 pub struct SshConsoleSession {
@@ -431,6 +708,8 @@ impl SshConsoleSession {
         }
         self.spawn_supervisor(
             emit,
+            target.clone(),
+            known_hosts.to_path_buf(),
             session_id.clone(),
             child,
             stdout,
@@ -513,7 +792,7 @@ impl SshConsoleSession {
         program: &Path,
         target: &SshTarget,
         known_hosts: &Path,
-    ) -> Result<u16, String> {
+    ) -> Result<u16, SshError> {
         let _gate = self.lock_forward_gate()?;
         let handle = start_forward(program, target, known_hosts)?;
         let local_port = handle.local_port;
@@ -602,6 +881,8 @@ impl SshConsoleSession {
     fn spawn_supervisor<F>(
         &self,
         emit: F,
+        target: SshTarget,
+        known_hosts: PathBuf,
         session_id: String,
         mut child: Child,
         stdout: Option<std::process::ChildStdout>,
@@ -620,7 +901,11 @@ impl SshConsoleSession {
             });
             let stderr_emit = emit.clone();
             let stderr_session = session_id.clone();
+            // With -tt the remote's stderr arrives on stdout, so this is ssh's own.
+            let diagnostics = Arc::new(Mutex::new(Vec::new()));
+            let tail = Arc::clone(&diagnostics);
             let stderr_thread = stderr.map(|pipe| {
+                let pipe = TailReader { pipe, tail };
                 std::thread::spawn(move || read_console_pipe(stderr_emit, stderr_session, pipe))
             });
 
@@ -638,7 +923,18 @@ impl SshConsoleSession {
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {
-                emit_console_exit(&emit, &session_id, exit_code);
+                // Only ssh's own failures: any other status belongs to the console.
+                let failure = matches!(exit_code, Some(255) | None)
+                    .then(|| {
+                        let tail = diagnostics
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let stderr = String::from_utf8_lossy(&tail);
+                        classify_ssh_failure(exit_code, &stderr, &target, false)
+                            .map(|failure| failure.knowing_trusted_keys(&known_hosts, &target))
+                    })
+                    .flatten();
+                emit_console_exit(&emit, &session_id, exit_code, failure);
             }
             {
                 let (lock, cvar) = &*finished;
@@ -683,7 +979,7 @@ fn spawn_ssh_console(program: &Path, args: &[String]) -> Result<Child, String> {
         // The child leads a new group so close can signal ssh and anything it spawned locally.
         command.process_group(0);
     }
-    command.spawn().map_err(map_spawn_error)
+    Ok(command.spawn().map_err(map_spawn_error)?)
 }
 
 fn kill_child_group(child: &mut Child) {
@@ -717,7 +1013,9 @@ fn kill_process_group(pid: u32) {
     }
     #[cfg(not(unix))]
     {
-        let _ = Command::new("taskkill")
+        let mut taskkill = Command::new("taskkill");
+        super::runtime_paths::configure_background_command(&mut taskkill);
+        let _ = taskkill
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -764,13 +1062,48 @@ where
     emit(CONSOLE_OUTPUT_EVENT, payload);
 }
 
-fn emit_console_exit<F>(emit: &F, session_id: &str, exit_code: Option<i32>)
-where
+/// Remembers the end of what passes through it.
+struct TailReader<R> {
+    pipe: R,
+    tail: Arc<Mutex<Vec<u8>>>,
+}
+
+impl<R: Read> Read for TailReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.pipe.read(buffer)?;
+        let mut tail = self
+            .tail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tail.extend_from_slice(&buffer[..read]);
+        let excess = tail.len().saturating_sub(CONSOLE_DIAGNOSTIC_BYTES);
+        tail.drain(..excess);
+        Ok(read)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SshConsoleExitEvent {
+    #[serde(flatten)]
+    exit: ConsoleExitEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<SshFailure>,
+}
+
+fn emit_console_exit<F>(
+    emit: &F,
+    session_id: &str,
+    exit_code: Option<i32>,
+    failure: Option<SshFailure>,
+) where
     F: Fn(&str, Value),
 {
-    let payload = serde_json::to_value(ConsoleExitEvent {
-        session_id: session_id.to_string(),
-        exit_code,
+    let payload = serde_json::to_value(SshConsoleExitEvent {
+        exit: ConsoleExitEvent {
+            session_id: session_id.to_string(),
+            exit_code,
+        },
+        failure,
     })
     .unwrap_or(Value::Null);
     emit(CONSOLE_EXIT_EVENT, payload);
@@ -796,7 +1129,7 @@ pub fn start_forward(
     program: &Path,
     target: &SshTarget,
     known_hosts: &Path,
-) -> Result<ForwardHandle, String> {
+) -> Result<ForwardHandle, SshError> {
     start_forward_with_elapsed(program, target, known_hosts, |started| started.elapsed())
 }
 
@@ -805,7 +1138,7 @@ fn start_forward_with_elapsed(
     target: &SshTarget,
     known_hosts: &Path,
     mut elapsed_since: impl FnMut(Instant) -> Duration,
-) -> Result<ForwardHandle, String> {
+) -> Result<ForwardHandle, SshError> {
     // ssh_forward_args rejects a missing port and an option-like jump or destination.
     // Do that before binding a port and before the process exists.
     ssh_forward_args(target, known_hosts, 1)?;
@@ -833,30 +1166,30 @@ fn start_forward_with_elapsed(
                         if !signal_group {
                             kill_child_group(&mut child);
                         }
-                        return Err(error.to_string());
+                        return Err(error.to_string().into());
                     }
                 };
                 let stderr = read_exited_forward_stderr(&mut child);
                 if let Some(status) = status {
-                    if let Some(error) = untrusted_host_key_error(status, &stderr, &target.host) {
-                        return Err(error);
+                    if let Some(failure) = ssh_failure(status, &stderr, target, known_hosts) {
+                        return Err(failure.into());
                     }
                 }
                 if immediate {
                     failure = format!("SSH forward on 127.0.0.1:{local_port} exited immediately.");
                     continue;
                 }
-                return Err(format!(
+                return Err(SshError::Other(format!(
                     "SSH forward on 127.0.0.1:{local_port} exited before it accepted a connection."
-                ));
+                )));
             }
             Err(error) => {
                 kill_child_group(&mut child);
-                return Err(error);
+                return Err(error.into());
             }
         }
     }
-    Err(failure)
+    Err(failure.into())
 }
 
 fn reserve_loopback_port() -> Result<u16, String> {
@@ -1123,7 +1456,7 @@ fn spawn_ssh_forward(program: &Path, args: &[String]) -> Result<Child, String> {
         // The child leads a new group so stop can signal ssh and a local jump process.
         command.process_group(0);
     }
-    command.spawn().map_err(map_spawn_error)
+    Ok(command.spawn().map_err(map_spawn_error)?)
 }
 
 fn log_info_forward_port(local_port: u16) {
@@ -1352,7 +1685,7 @@ mod tests {
             input,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(!error.contains('\n'), "{error}");
         assert!(
             !marker.exists(),
@@ -1681,7 +2014,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -1703,7 +2036,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(
             missing,
             "OpenSSH client was not found. Install the ssh client and try the node again."
@@ -1725,8 +2058,11 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
-        assert_eq!(host_error, "Host key for node.example is not trusted yet.");
+        .unwrap_err().to_string();
+        assert_eq!(
+            host_error,
+            "node.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!host_error.contains("Host key verification failed"));
         assert!(!host_error.contains('\n'));
         let _ = fs::remove_dir_all(&root);
@@ -1757,7 +2093,7 @@ mod tests {
         assert_eq!(result.command, "info");
         assert_eq!(result.stdout, "partial\n");
         assert_eq!(result.stderr, "Connection refused\n");
-        assert!(!result.stderr.contains("not trusted yet"));
+        assert!(!result.stderr.contains("isn't trusted yet"));
 
         let phrase_on_stdout = write_fake_ssh(
             &root,
@@ -1831,7 +2167,7 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "SSH destination must not start with a hyphen.");
         assert!(!marker.exists());
 
@@ -1846,11 +2182,171 @@ mod tests {
             input: None,
             lines: None,
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(jump_error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!jump_error.contains('\n'));
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn assert_timed_out(error: SshError) {
+        let value = serde_json::to_value(&error).unwrap();
+        assert_eq!(value["kind"], "timed-out", "{value}");
+        assert_eq!(value["host"], "games.example");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blackholed_list_times_out_with_timed_out_kind() {
+        // The one test that waits out the real deadline.
+        let root = temp_dir("ssh-blackhole");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = list_remote_server_ids(&ssh, &sample_target(), &root.join("known_hosts"))
+            .unwrap_err();
+        assert!(began.elapsed() >= Duration::from_secs(15));
+        assert!(began.elapsed() < Duration::from_secs(17));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn silent_server_times_out() {
+        // Output that arrived before the server went quiet is not a result.
+        let root = temp_dir("ssh-silent");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nprintf 'cs2.json\\n'\nsleep 60\n");
+        let began = Instant::now();
+        let error = list_remote_server_ids_within(
+            &ssh,
+            &sample_target(),
+            &root.join("known_hosts"),
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_remote_command_has_deadline() {
+        let root = temp_dir("ssh-run-deadline");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = run_remote_command_within(
+            SshExecRequest {
+                program: &ssh,
+                target: &sample_target(),
+                known_hosts: &root.join("known_hosts"),
+                server_id: "cs2",
+                command: "status",
+                input: None,
+                lines: None,
+            },
+            Some(Duration::from_millis(300)),
+            CONNECT_WINDOW,
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_timed_out(error);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_remote_command_keeps_long_output() {
+        let root = temp_dir("ssh-run-long");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nhead -c 1000000 /dev/zero\n");
+        let result = run_remote_command(SshExecRequest {
+            program: &ssh,
+            target: &sample_target(),
+            known_hosts: &root.join("known_hosts"),
+            server_id: "cs2",
+            command: "logs",
+            input: None,
+            lines: Some(10_000),
+        })
+        .unwrap();
+        assert_eq!(result.stdout.len(), 1_000_000);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Runs `start` against an ssh that connects, says nothing and never ends.
+    #[cfg(unix)]
+    fn start_that_overruns(deadline: Duration, connect_window: Duration) -> SshError {
+        let root = temp_dir("ssh-overrun");
+        let ssh = write_fake_ssh(&root, "#!/bin/sh\nsleep 60\n");
+        let began = Instant::now();
+        let error = run_remote_command_within(
+            SshExecRequest {
+                program: &ssh,
+                target: &sample_target(),
+                known_hosts: &root.join("known_hosts"),
+                server_id: "cs2",
+                command: "start",
+                input: None,
+                lines: None,
+            },
+            Some(deadline),
+            connect_window,
+        )
+        .unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let _ = fs::remove_dir_all(&root);
+        error
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deadline_past_the_connect_window_means_the_command_is_still_running() {
+        let error = start_that_overruns(Duration::from_secs(1), Duration::from_millis(200));
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            serde_json::json!({
+                "kind": "still-running",
+                "message": "start on games.example didn't finish within 1 s. It may still be running there — check its status before trying again.",
+                "host": "games.example",
+                "command": "start",
+                "seconds": 1
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_deadline_within_the_connect_window_means_the_machine_did_not_respond() {
+        for window in [Duration::from_millis(300), Duration::from_secs(2)] {
+            assert_timed_out(start_that_overruns(Duration::from_millis(300), window));
+        }
+    }
+
+    #[test]
+    fn the_connect_window_covers_discovery_but_not_commands() {
+        assert!(CONNECT_WINDOW > Duration::from_secs(10));
+        assert!(DISCOVERY_DEADLINE <= CONNECT_WINDOW);
+        let shortest = command_deadline(MirroredServerCommand::Status);
+        assert!(shortest > CONNECT_WINDOW);
+    }
+
+    #[test]
+    fn lifecycle_commands_get_fifteen_minutes() {
+        for command in ["start", "stop", "restart", "backup", "restore", "doctor"] {
+            let command = MirroredServerCommand::parse(command).unwrap();
+            assert_eq!(command_deadline(command), Duration::from_secs(900));
+        }
+    }
+
+    #[test]
+    fn read_only_commands_have_the_shorter_deadline() {
+        for command in ["logs", "status", "info"] {
+            let command = MirroredServerCommand::parse(command).unwrap();
+            assert_eq!(command_deadline(command), Duration::from_secs(30));
+        }
+        let send = command_deadline(MirroredServerCommand::Send);
+        assert_eq!(send, Duration::from_secs(120));
     }
 
     #[test]
@@ -1911,7 +2407,7 @@ mod tests {
                 "foo.bar".to_string()
             ]
         );
-        let expected = ssh_bounded_exec_args(
+        let expected = ssh_exec_args(
             &target,
             &known_hosts,
             &[
@@ -1946,12 +2442,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_classified_list_failure_stays_structured() {
+        let root = temp_dir("ssh-ls-structured");
+        let known_hosts = root.join("known_hosts");
+        let refused = write_fake_ssh(
+            &root,
+            "#!/bin/sh\nprintf '%s\\n' 'ssh: connect to host games.example port 22: Connection refused' >&2\nexit 255\n",
+        );
+        let error = list_remote_server_ids(&refused, &sample_target(), &known_hosts).unwrap_err();
+        assert_eq!(
+            error,
+            SshError::Failure(SshFailure::Refused {
+                host: "games.example".into(),
+                port: 22
+            })
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn does_not_parse_server_ids_when_ls_fails() {
         let root = temp_dir("ssh-ls-fail");
         let known_hosts = root.join("known_hosts");
         let target = sample_target();
         let failed = write_fake_ssh(&root, "#!/bin/sh\nprintf '%s\\n' 'secret.json'\nexit 1\n");
-        let error = list_remote_server_ids(&failed, &target, &known_hosts).unwrap_err();
+        let error = list_remote_server_ids(&failed, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(error, "Remote server list failed with status 1.");
         assert!(!error.contains("secret"));
         assert!(!error.contains('\n'));
@@ -1960,8 +2476,11 @@ mod tests {
             &root,
             "#!/bin/sh\nprintf '%s\\n' 'cs2.json'\nprintf '%s\\n' 'Host key verification failed.' >&2\nexit 255\n",
         );
-        let host_error = list_remote_server_ids(&untrusted, &target, &known_hosts).unwrap_err();
-        assert_eq!(host_error, "Host key for games.example is not trusted yet.");
+        let host_error = list_remote_server_ids(&untrusted, &target, &known_hosts).unwrap_err().to_string();
+        assert_eq!(
+            host_error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!host_error.contains("cs2"));
         assert!(!host_error.contains('\n'));
 
@@ -1969,7 +2488,7 @@ mod tests {
             &root,
             "#!/bin/sh\nprintf '%s\\n' 'cs2.json'\nprintf '%s\\n' 'nope\\n' >&2\nexit 255\n",
         );
-        let other_error = list_remote_server_ids(&other, &target, &known_hosts).unwrap_err();
+        let other_error = list_remote_server_ids(&other, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(other_error, "Remote server list failed with status 255.");
         assert!(!other_error.contains("cs2"));
 
@@ -1989,7 +2508,7 @@ mod tests {
         );
 
         let missing =
-            list_remote_server_ids(&root.join("missing-ssh"), &target, &known_hosts).unwrap_err();
+            list_remote_server_ids(&root.join("missing-ssh"), &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(
             missing,
             "OpenSSH client was not found. Install the ssh client and try the node again."
@@ -2005,7 +2524,7 @@ mod tests {
         let known_hosts = root.join("known_hosts");
         let mut target = sample_target();
         target.user = "-Fevil".to_string();
-        let error = list_remote_server_ids(&program, &target, &known_hosts).unwrap_err();
+        let error = list_remote_server_ids(&program, &target, &known_hosts).unwrap_err().to_string();
         assert_eq!(error, "SSH destination must not start with a hyphen.");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -2204,6 +2723,192 @@ mod tests {
             "OpenSSH client was not found. Install the ssh client and try the node again."
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Runs a stream of `script` as ssh, calls `during` once it has printed a
+    /// line or finished, and returns its line events and finish payload.
+    #[cfg(unix)]
+    fn stream_script(
+        name: &str,
+        job_id: &str,
+        command: &str,
+        script: &str,
+        during: impl FnOnce(&Path),
+    ) -> (Vec<Value>, Value) {
+        let root = temp_dir(name);
+        let program = write_fake_ssh(&root, script);
+        let (tx, rx) = std::sync::mpsc::channel();
+        stream_remote_command_emitting(
+            move |event, payload| {
+                let _ = tx.send((event.to_string(), payload));
+            },
+            job_id.into(),
+            &program,
+            &sample_target(),
+            &root.join("known_hosts"),
+            "cs2",
+            command,
+        )
+        .unwrap();
+        let mut during = Some(during);
+        let mut lines = Vec::new();
+        let finish = loop {
+            let (event, payload) = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("timed out waiting for a job event");
+            if let Some(during) = during.take() {
+                during(&root);
+            }
+            if event == JOB_FINISH_EVENT {
+                break payload;
+            }
+            lines.push(payload);
+        };
+        let _ = fs::remove_dir_all(&root);
+        (lines, finish)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropped_connection_reports_connection_lost() {
+        let (lines, finish) = stream_script(
+            "ssh-drop",
+            "job-drop",
+            "backup",
+            "#!/bin/sh\nprintf 'Backing up\\n'\nprintf 'client_loop: send disconnect: Broken pipe\\r\\n' >&2\nexit 255\n",
+            |_| {},
+        );
+        assert!(lines.iter().any(|line| line["line"] == "Backing up"));
+        assert_eq!(finish["exitCode"], 255);
+        assert_eq!(finish["failure"]["kind"], "connection-lost");
+        assert_eq!(finish["failure"]["host"], sample_target().host);
+        assert!(finish.get("cancelled").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_job_reports_a_dropped_key_type_as_a_changed_key() {
+        let root = temp_dir("ssh-type-gone-job");
+        let program = write_fake_ssh(&root, "#!/bin/sh\nprintf 'Host key verification failed.\\n' >&2\nexit 255\n");
+        let known_hosts = root.join("known_hosts");
+        fs::write(&known_hosts, format!("{} ssh-rsa aGVsbG8=\n", sample_target().host)).unwrap();
+        assert_eq!(sample_target().port, 22);
+        let (tx, rx) = std::sync::mpsc::channel();
+        stream_remote_command_emitting(
+            move |event, payload| {
+                let _ = tx.send((event.to_string(), payload));
+            },
+            "job-type-gone".into(),
+            &program,
+            &sample_target(),
+            &known_hosts,
+            "cs2",
+            "backup",
+        )
+        .unwrap();
+        let finish = loop {
+            let (event, payload) = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("timed out waiting for a job event");
+            if event == JOB_FINISH_EVENT {
+                break payload;
+            }
+        };
+        assert_eq!(finish["failure"]["kind"], "host-key-changed");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signalled_ssh_is_a_failed_job() {
+        let (_, finish) = stream_script(
+            "ssh-signal-lost",
+            "job-signal-lost",
+            "stop",
+            "#!/bin/sh\nprintf 'Timeout, server games not responding.\\n' >&2\nkill -9 $$\n",
+            |_| {},
+        );
+        assert_eq!(finish["exitCode"], 1);
+        assert_eq!(finish["failure"]["kind"], "connection-lost");
+
+        let (_, finish) = stream_script(
+            "ssh-signal-quiet",
+            "job-signal-quiet",
+            "stop",
+            "#!/bin/sh\nkill -9 $$\n",
+            |_| {},
+        );
+        assert_eq!(finish["exitCode"], 1);
+        assert!(finish.get("failure").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_utf8_does_not_stop_stream() {
+        let (lines, finish) = stream_script(
+            "ssh-utf8",
+            "job-utf8",
+            "status",
+            "#!/bin/sh\nprintf 'bad \\377 byte\\nafter\\n'\nprintf '\\377\\nerr after\\n' >&2\nexit 0\n",
+            |_| {},
+        );
+        let seen: Vec<&str> = lines.iter().filter_map(|line| line["line"].as_str()).collect();
+        for expected in ["bad \u{fffd} byte", "after", "\u{fffd}", "err after"] {
+            assert!(seen.contains(&expected), "{expected:?} missing from {seen:?}");
+        }
+        assert_eq!(finish["exitCode"], 0);
+        assert!(finish.get("failure").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_ssh_job_kills_ssh() {
+        let mut child_pid = 0;
+        let began = Instant::now();
+        let (_, finish) = stream_script(
+            "ssh-cancel",
+            "job-cancel",
+            "backup",
+            // The background sleep stands in for a jump ssh holding the pipes.
+            "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$!\" > \"$(dirname \"$0\")/../pid\"\nprintf 'started\\n'\nwait\n",
+            |root| {
+                child_pid = fs::read_to_string(root.join("pid"))
+                    .unwrap()
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap();
+                cancel_ssh_job("job-cancel").unwrap();
+            },
+        );
+        assert!(began.elapsed() < Duration::from_secs(8));
+        assert_eq!(finish["cancelled"], true);
+        assert!(finish.get("failure").is_none());
+        let stat = format!("/proc/{child_pid}/stat");
+        let gone = (0..100).any(|_| {
+            let dead = fs::read_to_string(&stat).map_or(true, |text| text.contains(") Z "));
+            std::thread::sleep(Duration::from_millis(20));
+            dead
+        });
+        assert!(gone, "a process ssh started is still running");
+        assert!(cancel_ssh_job("job-cancel").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_over_ssh_refuses_cancel() {
+        let (_, finish) = stream_script(
+            "ssh-no-cancel",
+            "job-no-cancel",
+            "restart",
+            "#!/bin/sh\nprintf 'started\\n'\nsleep 1\nexit 0\n",
+            |_| {
+                assert_eq!(
+                    cancel_ssh_job("job-no-cancel").unwrap_err(),
+                    crate::commands::job_state::NOT_CANCELLABLE
+                );
+            },
+        );
+        assert_eq!(finish["exitCode"], 0);
     }
 
     #[cfg(unix)]
@@ -2619,7 +3324,7 @@ mod tests {
     fn start_forward_errors_when_the_node_has_no_api_port() {
         let target = sample_target();
         let error =
-            start_forward(Path::new("ssh"), &target, Path::new("/tmp/known_hosts")).unwrap_err();
+            start_forward(Path::new("ssh"), &target, Path::new("/tmp/known_hosts")).unwrap_err().to_string();
         assert!(error.contains("remote API port"));
     }
 
@@ -2638,7 +3343,7 @@ mod tests {
         let root = temp_dir("ssh-forward-nospawn");
         let (program, marker) = write_marker_ssh(&root);
         let known_hosts = root.join("known_hosts");
-        let error = start_forward(&program, &sample_target(), &known_hosts).unwrap_err();
+        let error = start_forward(&program, &sample_target(), &known_hosts).unwrap_err().to_string();
         assert!(error.contains("remote API port"), "{error}");
         assert!(!error.contains('\n'));
         assert!(!marker.exists());
@@ -2646,14 +3351,14 @@ mod tests {
         let mut jump = sample_target();
         jump.remote_api_port = Some(8787);
         jump.jump = Some("-evil@example".into());
-        let jump_error = start_forward(&program, &jump, &known_hosts).unwrap_err();
+        let jump_error = start_forward(&program, &jump, &known_hosts).unwrap_err().to_string();
         assert_eq!(jump_error, "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'.");
         assert!(!marker.exists());
 
         let mut user = sample_target();
         user.remote_api_port = Some(8787);
         user.user = "-Fevil".into();
-        let user_error = start_forward(&program, &user, &known_hosts).unwrap_err();
+        let user_error = start_forward(&program, &user, &known_hosts).unwrap_err().to_string();
         assert_eq!(user_error, "SSH destination must not start with a hyphen.");
         assert!(!user_error.contains("-Fevil"));
         assert!(!marker.exists());
@@ -2678,7 +3383,7 @@ mod tests {
             elapsed_checks += 1;
             Duration::from_millis(200)
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(error.contains("exited immediately"), "{error}");
         assert!(error.contains("127.0.0.1"), "{error}");
         assert!(!error.contains("0.0.0.0"), "{error}");
@@ -2700,8 +3405,11 @@ mod tests {
         );
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2716,12 +3424,15 @@ mod tests {
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         let started = std::time::Instant::now();
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "stderr read blocked the forward"
         );
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         let jump_pid: i32 = fs::read_to_string(root.join("jump.pid"))
             .unwrap()
             .trim()
@@ -2780,7 +3491,7 @@ while true; do sleep 30; done
                 &target,
                 &root.join("known_hosts"),
             )
-            .unwrap_err();
+            .unwrap_err().to_string();
         assert!(!error.is_empty());
         assert!(
             process_alive(first_pid),
@@ -2929,12 +3640,15 @@ exit 255
         let mut target = sample_target();
         target.remote_api_port = Some(8787);
         let started = std::time::Instant::now();
-        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err();
+        let error = start_forward(&program, &target, &root.join("known_hosts")).unwrap_err().to_string();
         assert!(
             started.elapsed() >= std::time::Duration::from_millis(400),
             "host-key failure was classified before the handshake"
         );
-        assert_eq!(error, "Host key for games.example is not trusted yet.");
+        assert_eq!(
+            error,
+            "games.example's host key isn't trusted yet. Review its fingerprint to trust it."
+        );
         assert!(!error.contains('\n'));
         assert_eq!(fs::read_to_string(root.join("count")).unwrap().trim(), "1");
         let _ = fs::remove_dir_all(&root);
@@ -2993,7 +3707,7 @@ while true; do sleep 30; done
             elapsed_checks += 1;
             Duration::from_millis(201)
         })
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert!(
             error.contains("exited before it accepted a connection"),
             "{error}"
@@ -3148,5 +3862,45 @@ while true; do sleep 30; done
             let _ = child.wait();
         }
         guard.0 = None;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_console_that_loses_its_connection_reports_the_classified_failure() {
+        let root = temp_dir("ssh-console-lost");
+        let program = write_fake_ssh(
+            &root,
+            "#!/bin/sh\necho 'Connection to games.example closed by remote host.' >&2\nexit 255\n",
+        );
+        let sessions = SshConsoleSession::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        sessions
+            .start(
+                move |event, payload| {
+                    let _ = tx.send((event.to_string(), payload));
+                },
+                &program,
+                &sample_target(),
+                &root.join("known_hosts"),
+                "cs2",
+            )
+            .unwrap();
+
+        let exit = loop {
+            let event = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("timed out waiting for console exit");
+            if event.0 == CONSOLE_EXIT_EVENT {
+                break event.1;
+            }
+        };
+
+        assert_eq!(exit["exitCode"], 255);
+        assert_eq!(exit["failure"]["kind"], "connection-lost");
+        assert_eq!(
+            exit["failure"]["message"],
+            "The connection to games.example was lost."
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -8,6 +8,7 @@ import { SshMachinesSection } from "./SshMachinesSection";
 
 afterEach(cleanup);
 
+import { SshNodeError, type SshFailureKind } from "./sshFailure";
 const tauriState = vi.hoisted(() => ({
   enabled: true,
 }));
@@ -18,6 +19,9 @@ const deleteSshNodeMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown 
 const trustSshHostKeyMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 const readSshHostKeyMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 const listSshNodeServersMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
+const readSshHostKeyChangeMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
+const replaceSshHostKeyMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
+const testSshNodeMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 
 vi.mock("../../platform/runtime", () => ({
   isTauriRuntime: () => tauriState.enabled,
@@ -30,6 +34,9 @@ vi.mock("./sshNodes", () => ({
   trustSshHostKey: (...args: unknown[]) => trustSshHostKeyMock(...args),
   readSshHostKey: (...args: unknown[]) => readSshHostKeyMock(...args),
   listSshNodeServers: (...args: unknown[]) => listSshNodeServersMock(...args),
+  readSshHostKeyChange: (...args: unknown[]) => readSshHostKeyChangeMock(...args),
+  replaceSshHostKey: (...args: unknown[]) => replaceSshHostKeyMock(...args),
+  testSshNode: (...args: unknown[]) => testSshNodeMock(...args),
 }));
 
 function sshNode(overrides: Partial<SshNode> = {}): SshNode {
@@ -44,6 +51,17 @@ function sshNode(overrides: Partial<SshNode> = {}): SshNode {
     remoteBin: "alphagsm",
     remoteDataPath: ".alphagsm/conf",
     remoteApiPort: null,
+    ...overrides,
+  };
+}
+
+function sshHealth(overrides: Record<string, unknown> = {}) {
+  return {
+    reachable: { ok: true, failure: null },
+    alphagsm: { ok: true, detail: "AlphaGSM 1.4.0 found at /usr/bin/alphagsm", value: null },
+    python: { ok: true, detail: "python3 3.12.3 found", value: null },
+    timeoutCmd: { ok: true, detail: "GNU timeout is available", value: null },
+    dataPath: { ok: true, detail: "Data folder /home/operator/.alphagsm/conf is writable", value: null },
     ...overrides,
   };
 }
@@ -67,6 +85,16 @@ describe("SshMachinesSection", () => {
     readSshHostKeyMock.mockReset();
     listSshNodeServersMock.mockReset();
     listSshNodeServersMock.mockResolvedValue([]);
+    readSshHostKeyChangeMock.mockReset();
+    readSshHostKeyChangeMock.mockResolvedValue({
+      oldKeyType: "ssh-rsa",
+      oldFingerprint: "SHA256:oldold",
+      newKeyType: "ssh-ed25519",
+      newFingerprint: "SHA256:newnew",
+    });
+    replaceSshHostKeyMock.mockReset();
+    testSshNodeMock.mockReset();
+    testSshNodeMock.mockResolvedValue(sshHealth());
   });
 
   it("links each saved machine to its preselected server creation flow", async () => {
@@ -96,9 +124,9 @@ describe("SshMachinesSection", () => {
     let resolveTrust: (() => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock
-      .mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+      .mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([{ nodeId: "games-1", serverId: "cs2" }]);
-    readSshHostKeyMock.mockResolvedValue(keyLine);
+    readSshHostKeyMock.mockResolvedValue({ line: keyLine, fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementation(() => {
       if (trustSshHostKeyMock.mock.calls.length === 1) {
         screen.getByRole("button", { name: "Trust this host key" }).dispatchEvent(
@@ -126,6 +154,40 @@ describe("SshMachinesSection", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers Trust from the failure kind, not from the sentence", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    listSshNodeServersMock.mockRejectedValueOnce(
+      new SshNodeError("Reworded: unknown host key.", "host-key-unknown", { host: "games.example" }),
+    );
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" });
+
+    renderSection();
+
+    expect(await screen.findByRole("button", { name: "Trust this host key" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Reworded: unknown host key.");
+  });
+
+  it.each(["host-key-changed", "jump-host-key-changed", "jump-host-key"] as const)(
+    "never offers Trust for a %s failure",
+    async (kind) => {
+      listSshNodesMock.mockResolvedValue([sshNode()]);
+      // Even with the unknown-key sentence, the kind decides.
+      listSshNodeServersMock.mockRejectedValueOnce(
+        new SshNodeError(
+          "games.example's host key isn't trusted yet. Review its fingerprint to trust it.",
+          kind,
+          {},
+        ),
+      );
+
+      renderSection();
+
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(readSshHostKeyMock).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
+    },
+  );
+
   it("does not drop another machine's server list when one host key is trusted", async () => {
     const alpha = sshNode({ id: "alpha", name: "Alpha", host: "alpha.example" });
     const beta = sshNode({ id: "beta", name: "Beta", host: "beta.example" });
@@ -138,11 +200,11 @@ describe("SshMachinesSection", () => {
         });
       }
       if (listSshNodeServersMock.mock.calls.filter((call) => call[0] === "beta").length === 1) {
-        return Promise.reject(new Error("Host key for beta.example is not trusted yet."));
+        return Promise.reject(new Error("beta.example's host key isn't trusted yet. Review its fingerprint to trust it."));
       }
       return Promise.resolve([{ nodeId: "beta", serverId: "cs2" }]);
     });
-    readSshHostKeyMock.mockResolvedValue("beta.example ssh-ed25519 AAA");
+    readSshHostKeyMock.mockResolvedValue({ line: "beta.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockResolvedValue(undefined);
 
     renderSection();
@@ -221,11 +283,9 @@ describe("SshMachinesSection", () => {
   it("hides the empty server sentence while the host key is untrusted", async () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     listSshNodeServersMock.mockRejectedValue(
-      new Error("Host key for games.example is not trusted yet."),
+      new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."),
     );
-    readSshHostKeyMock.mockResolvedValue(
-      "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake",
-    );
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake", fingerprint: "SHA256:example-offered-fingerprint" });
 
     renderSection();
 
@@ -299,11 +359,11 @@ describe("SshMachinesSection", () => {
   });
 
   it("ignores a host key read from before the connection was edited", async () => {
-    let resolveKey: ((key: string) => void) | undefined;
+    let resolveKey: ((key: { line: string; fingerprint: string }) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValueOnce([]);
-    readSshHostKeyMock.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveKey = resolve; }));
+    readSshHostKeyMock.mockImplementationOnce(() => new Promise<{ line: string; fingerprint: string }>((resolve) => { resolveKey = resolve; }));
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
     renderSection();
     await waitFor(() => expect(readSshHostKeyMock).toHaveBeenCalledTimes(1));
@@ -312,7 +372,7 @@ describe("SshMachinesSection", () => {
     await userEvent.type(screen.getByLabelText("SSH host"), "192.0.2.4");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByText("No servers reported for this machine yet.");
-    await act(async () => resolveKey?.("games.example ssh-ed25519 OLD"));
+    await act(async () => resolveKey?.({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" }));
     expect(screen.queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
     expect(screen.queryByText(/OLD/)).not.toBeInTheDocument();
     expect(trustSshHostKeyMock).not.toHaveBeenCalled();
@@ -321,9 +381,9 @@ describe("SshMachinesSection", () => {
   it("clears the offered host key while refreshing an edited connection", async () => {
     let resolveRefresh: ((servers: SshNodeServer[]) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockImplementationOnce(() => new Promise<SshNodeServer[]>((resolve) => { resolveRefresh = resolve; }));
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     saveSshNodeMock.mockResolvedValue(sshNode({ host: "192.0.2.4" }));
     renderSection();
     await screen.findByRole("button", { name: "Trust this host key" });
@@ -396,9 +456,9 @@ describe("SshMachinesSection", () => {
     let resolveTrust: (() => void) | undefined;
     let rejectTrust: ((error: Error) => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
       resolveTrust = resolve;
       rejectTrust = reject;
@@ -430,9 +490,9 @@ describe("SshMachinesSection", () => {
   it("does not refresh a removed node after its pending host trust succeeds", async () => {
     let resolveTrust: (() => void) | undefined;
     listSshNodesMock.mockResolvedValue([sshNode()]);
-    listSshNodeServersMock.mockRejectedValueOnce(new Error("Host key for games.example is not trusted yet."))
+    listSshNodeServersMock.mockRejectedValueOnce(new Error("games.example's host key isn't trusted yet. Review its fingerprint to trust it."))
       .mockResolvedValue([]);
-    readSshHostKeyMock.mockResolvedValue("games.example ssh-ed25519 OLD");
+    readSshHostKeyMock.mockResolvedValue({ line: "games.example ssh-ed25519 OLD", fingerprint: "SHA256:example-offered-fingerprint" });
     trustSshHostKeyMock.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveTrust = resolve; }));
     deleteSshNodeMock.mockResolvedValue(undefined);
     renderSection();
@@ -442,5 +502,200 @@ describe("SshMachinesSection", () => {
     await act(async () => resolveTrust?.());
     expect(listSshNodeServersMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { name: "Games" })).not.toBeInTheDocument();
+  });
+
+  async function failWith(kind: SshFailureKind, message = `failure: ${kind}`) {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    listSshNodeServersMock.mockRejectedValueOnce(new SshNodeError(message, kind, {}));
+    renderSection();
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    return screen.getByRole("heading", { name: "Games" }).closest("article")!;
+  }
+
+  it.each([
+    ["auth-rejected", /check the key or user/i],
+    ["dns-failed", /check the address/i],
+    ["remote-command-missing", /path of the remote binary/i],
+    ["remote-path-missing", /correct the remote data path/i],
+    ["jump-host-key", /trust the jump machine/i],
+    ["jump-host-key-changed", /jump machine/i],
+  ] as const)("points a %s failure at Edit connection", async (kind, hint) => {
+    const card = await failWith(kind);
+    expect(within(card).getByText(hint)).toHaveTextContent("Edit connection");
+    expect(within(card).getByRole("button", { name: "Edit connection" })).not.toHaveClass("action-button-secondary");
+    expect(within(card).queryByRole("button", { name: "Retry connection" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /replace trusted key/i })).not.toBeInTheDocument();
+    expect(readSshHostKeyChangeMock).not.toHaveBeenCalled();
+    expect(readSshHostKeyMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["timed-out", "unreachable", "refused", "connection-lost"] as const)(
+    "offers Retry after a %s failure",
+    async (kind) => {
+      const card = await failWith(kind);
+      const retry = within(card).getByRole("button", { name: "Retry connection" });
+      expect(retry).not.toHaveClass("action-button-secondary");
+      expect(within(card).getByRole("button", { name: "Edit connection" })).toHaveClass("action-button-secondary");
+      await userEvent.click(retry);
+      expect(await within(card).findByText("No servers reported for this machine yet.")).toBeInTheDocument();
+      expect(listSshNodeServersMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("offers a status check, not Retry, while a command may still be running", async () => {
+    const card = await failWith("still-running");
+    expect(within(card).queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: "Check status" }));
+    await waitFor(() => expect(listSshNodeServersMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers no retry when the ssh client is missing", async () => {
+    const card = await failWith("client-missing");
+    expect(within(card).getByText(/install the openssh client/i)).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /retry|refresh|check status/i })).not.toBeInTheDocument();
+  });
+
+  it("replaces a changed host key only after both fingerprints are shown and confirmed", async () => {
+    listSshNodeServersMock.mockResolvedValue([{ nodeId: "games-1", serverId: "cs2" }]);
+    replaceSshHostKeyMock.mockResolvedValue(undefined);
+    const card = await failWith("host-key-changed");
+
+    expect(await within(card).findByText("SHA256:oldold")).toBeInTheDocument();
+    expect(within(card).getByText("SHA256:newnew")).toBeInTheDocument();
+    expect(within(card).getByText("ssh-rsa")).toBeInTheDocument();
+    expect(within(card).getByText("ssh-ed25519")).toBeInTheDocument();
+    expect(readSshHostKeyChangeMock).toHaveBeenCalledWith("games-1");
+    expect(within(card).queryByRole("button", { name: "Trust this host key" })).not.toBeInTheDocument();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Replace trusted key" }));
+    expect(replaceSshHostKeyMock).not.toHaveBeenCalled();
+    await userEvent.click(within(card).getByRole("button", { name: "Keep the old key" }));
+    expect(replaceSshHostKeyMock).not.toHaveBeenCalled();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Replace trusted key" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Yes, replace the trusted key" }));
+
+    expect(replaceSshHostKeyMock).toHaveBeenCalledTimes(1);
+    expect(replaceSshHostKeyMock).toHaveBeenCalledWith("games-1", "SHA256:oldold", "SHA256:newnew");
+    expect(await within(card).findByRole("link", { name: "cs2" })).toBeInTheDocument();
+    expect(within(card).queryByText("SHA256:oldold")).not.toBeInTheDocument();
+  });
+
+  it("shows why a key replacement was refused and offers it again only after a rescan", async () => {
+    replaceSshHostKeyMock.mockRejectedValue(new Error("games.example now offers a different key."));
+    const card = await failWith("host-key-changed");
+    await userEvent.click(await within(card).findByRole("button", { name: "Replace trusted key" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Yes, replace the trusted key" }));
+
+    expect(await within(card).findByText("games.example now offers a different key.")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /replace/i })).not.toBeInTheDocument();
+
+    listSshNodeServersMock.mockRejectedValueOnce(new SshNodeError("changed again", "host-key-changed", {}));
+    await userEvent.click(within(card).getByRole("button", { name: "Refresh servers" }));
+    expect(await within(card).findByRole("button", { name: "Replace trusted key" })).toBeInTheDocument();
+    expect(readSshHostKeyChangeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the changed-key warning when the new key cannot be read", async () => {
+    readSshHostKeyChangeMock.mockRejectedValue(new Error("No SSH host key was offered by games.example."));
+    const card = await failWith("host-key-changed", "games.example's host key has changed. Someone may be intercepting the connection.");
+
+    expect(await within(card).findByText("No SSH host key was offered by games.example.")).toBeInTheDocument();
+    expect(within(card).getByRole("alert")).toHaveTextContent(/intercepting the connection.*No SSH host key was offered/);
+    expect(within(card).queryByRole("button", { name: /replace/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the changed-key warning when a replacement is refused", async () => {
+    replaceSshHostKeyMock.mockRejectedValue(new Error("Nothing was replaced."));
+    const card = await failWith("host-key-changed", "games.example's host key has changed. Someone may be intercepting the connection.");
+    await userEvent.click(await within(card).findByRole("button", { name: "Replace trusted key" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Yes, replace the trusted key" }));
+
+    expect(await within(card).findByText("Nothing was replaced.")).toBeInTheDocument();
+    expect(within(card).getByRole("alert")).toHaveTextContent(/intercepting the connection.*Nothing was replaced/);
+  });
+
+  it("does not offer to replace a key with the one already trusted", async () => {
+    readSshHostKeyChangeMock.mockResolvedValue({
+      oldKeyType: "ssh-ed25519",
+      oldFingerprint: "SHA256:same",
+      newKeyType: "ssh-ed25519",
+      newFingerprint: "SHA256:same",
+    });
+    const card = await failWith("host-key-changed");
+    expect(await within(card).findByText(/matches the trusted one/i)).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /replace/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the last known servers, marked with when they were seen", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    listSshNodeServersMock.mockResolvedValueOnce([{ nodeId: "games-1", serverId: "cs2" }])
+      .mockRejectedValueOnce(new SshNodeError("games.example didn't respond in time.", "timed-out", {}));
+    renderSection();
+    await screen.findByRole("link", { name: "cs2" });
+    expect(screen.queryByText(/Last seen/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh servers" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("didn't respond in time");
+    expect(screen.getByRole("link", { name: "cs2" })).toBeInTheDocument();
+    expect(screen.getByText(/Last seen \d/)).toBeInTheDocument();
+  });
+
+  it("shows each check's result after Test connection", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    testSshNodeMock.mockResolvedValue(sshHealth({
+      python: { ok: false, detail: "python3 3.9+ is required on games.example (found 3.8.10)", value: null },
+      timeoutCmd: { ok: false, detail: "GNU timeout isn't available on games.example; status checks won't work until it's installed", value: null },
+    }));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    const list = await screen.findByRole("list", { name: "Connection check for Games" });
+    const [connection, alphagsm, python, timeout, data] = within(list).getAllByRole("listitem");
+    expect(testSshNodeMock).toHaveBeenCalledWith("games-1");
+    expect(connection).toHaveTextContent("ConnectionOKConnected to games.example");
+    expect(alphagsm).toHaveTextContent("AlphaGSMOKAlphaGSM 1.4.0 found at /usr/bin/alphagsm");
+    expect(python).toHaveTextContent("PythonProblempython3 3.9+ is required on games.example (found 3.8.10)");
+    expect(timeout).toHaveTextContent("GNU timeoutProblem");
+    expect(data).toHaveTextContent("Data folderOK");
+  });
+
+  it("shows only the connection failure for a machine that can't be reached", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    const skipped = { ok: false, detail: "Not checked: the machine couldn't be checked over SSH.", value: null };
+    testSshNodeMock.mockResolvedValue(sshHealth({
+      reachable: { ok: false, failure: { kind: "dns-failed", message: "Can't find games.example. Check the address." } },
+      alphagsm: skipped, python: skipped, timeoutCmd: skipped, dataPath: skipped,
+    }));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    const list = await screen.findByRole("list", { name: "Connection check for Games" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(list).toHaveTextContent("ConnectionProblemCan't find games.example. Check the address.");
+  });
+
+  it("says when the check itself could not run and allows another try", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    testSshNodeMock.mockRejectedValueOnce(new Error("The connection check on games.example didn't return a result."));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(
+      "Connection check failed: The connection check on games.example didn't return a result.",
+    ));
+    await userEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("checks a machine after saving it and keeps it when the check fails", async () => {
+    saveSshNodeMock.mockResolvedValue(sshNode());
+    testSshNodeMock.mockRejectedValue(new Error("SSH connection check task failed."));
+    renderSection();
+    await userEvent.type(screen.getByLabelText("SSH user"), "operator");
+    await userEvent.type(screen.getByLabelText("SSH host"), "games.example");
+    await userEvent.click(screen.getByRole("button", { name: "Add SSH node" }));
+    await waitFor(() => expect(screen.getByText("Connection check failed: SSH connection check task failed.")).toBeInTheDocument());
+    expect(testSshNodeMock).toHaveBeenCalledWith("games-1");
+    expect(screen.getByRole("heading", { name: "Games" })).toBeInTheDocument();
+    expect(deleteSshNodeMock).not.toHaveBeenCalled();
   });
 });

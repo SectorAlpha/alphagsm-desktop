@@ -105,7 +105,7 @@ pub(crate) fn installation_folder_command(
     let mut command = Command::new(python);
     configure_managed_command(&mut command, context, &root);
     command
-        .args(["-I", "-B"])
+        .args(["-I", "-B", "-u"])
         .arg(helper)
         .arg(mode)
         .arg(binary)

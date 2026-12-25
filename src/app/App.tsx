@@ -11,6 +11,7 @@ import { AppThemeContext, ThemeActionsContext, saveThemePreference, type AppThem
 import { appRoutes } from "./router";
 
 import { DesktopUpdates } from "../features/updates/DesktopUpdates";
+import { errorMessage } from "../platform/errors";
 
 const THEME_STORAGE_KEY = "alphagsm.theme";
 
@@ -71,7 +72,7 @@ export default function App() {
       await saveThemePreference(value, desktopRuntime && !screenshotScenario);
       setTheme(value);
     } catch (failure) {
-      setThemeError(failure instanceof Error ? failure.message : String(failure));
+      setThemeError(errorMessage(failure, String(failure)));
       throw failure;
     } finally { themeSaving.current = false; }
   }

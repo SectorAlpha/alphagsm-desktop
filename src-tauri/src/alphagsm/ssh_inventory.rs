@@ -1,13 +1,23 @@
-use super::ssh_target::{ssh_bounded_exec_args, SshTarget};
+use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("ssh_inventory_helper.py");
 const OUTPUT_LIMIT: usize = 131_072;
+/// Longer than ssh's ConnectTimeout, so ssh can report its own failure first.
+pub const DISCOVERY_DEADLINE: Duration = Duration::from_secs(15);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CaptureError {
+    TimedOut,
+    TooMuchOutput,
+    /// The process could not be started or supervised.
+    Spawn(String),
+}
 
 pub fn list_remote_server_modules(
     program: &Path,
@@ -25,8 +35,9 @@ pub fn list_remote_server_modules(
         SCRIPT.into(),
         target.remote_data_path.clone(),
     ];
-    let args = ssh_bounded_exec_args(target, known_hosts, &remote)?;
-    let output = capture(Command::new(program).args(args), Duration::from_secs(5))?;
+    let args = ssh_exec_args(target, known_hosts, &remote)?;
+    let output = capture(Command::new(program).args(args), DISCOVERY_DEADLINE)
+        .map_err(|_| "Remote game metadata is unavailable.")?;
     if !output.status.success() {
         return Err("Remote game metadata is unavailable.".into());
     }
@@ -62,7 +73,28 @@ fn portable_id(value: &str, max: usize) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String> {
+/// Runs `command` in its own process group and kills the whole group when
+/// `limit` passes or a stream grows past 128 KiB.
+pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, CaptureError> {
+    capture_up_to(command, limit, OUTPUT_LIMIT)
+}
+
+/// `capture` for commands whose ordinary output is larger.
+pub fn capture_up_to(
+    command: &mut Command,
+    limit: Duration,
+    output_limit: usize,
+) -> Result<Output, CaptureError> {
+    capture_with_input(command, None, limit, output_limit)
+}
+
+/// `capture_up_to` that also feeds `input` to the process's stdin.
+pub fn capture_with_input(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+    output_limit: usize,
+) -> Result<Output, CaptureError> {
     super::runtime_paths::configure_background_command(command);
     #[cfg(unix)]
     {
@@ -70,11 +102,23 @@ pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String>
         command.process_group(0);
     }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "SSH server discovery could not start.".to_string())?;
+        .map_err(|error| CaptureError::Spawn(error.to_string()))?;
+    // Written from a thread so a process that never reads cannot outlast the deadline.
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_vec();
+        std::thread::spawn(move || {
+            // A process that exits early closes the pipe; its status says why.
+            let _ = stdin.write_all(&input);
+        });
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let pipes: Vec<Box<dyn Read + Send>> = vec![
         Box::new(child.stdout.take().expect("piped discovery stdout")),
@@ -85,7 +129,7 @@ pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String>
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             let result = pipe
-                .take(OUTPUT_LIMIT as u64 + 1)
+                .take(output_limit as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map(|_| bytes);
             let _ = sender.send((index, result));
@@ -95,10 +139,11 @@ pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String>
     let mut streams: [Option<Vec<u8>>; 2] = [None, None];
     let mut status = None;
     let deadline = Instant::now() + limit;
-    loop {
+    let failure = loop {
         match receiver.try_recv() {
-            Ok((index, Ok(bytes))) if bytes.len() <= OUTPUT_LIMIT => streams[index] = Some(bytes),
-            Ok(_) => break,
+            Ok((index, Ok(bytes))) if bytes.len() <= output_limit => streams[index] = Some(bytes),
+            Ok((_, Ok(_))) => break CaptureError::TooMuchOutput,
+            Ok((_, Err(error))) => break CaptureError::Spawn(error.to_string()),
             Err(
                 std::sync::mpsc::TryRecvError::Empty | std::sync::mpsc::TryRecvError::Disconnected,
             ) => {}
@@ -106,7 +151,7 @@ pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String>
         if status.is_none() {
             match child.try_wait() {
                 Ok(result) => status = result,
-                Err(_) => break,
+                Err(error) => break CaptureError::Spawn(error.to_string()),
             }
         }
         if let Some(status) = status {
@@ -119,12 +164,12 @@ pub fn capture(command: &mut Command, limit: Duration) -> Result<Output, String>
             }
         }
         if Instant::now() >= deadline {
-            break;
+            break CaptureError::TimedOut;
         }
         std::thread::sleep(Duration::from_millis(10));
-    }
+    };
     terminate(&mut child);
-    Err("SSH server discovery timed out or returned too much output.".into())
+    Err(failure)
 }
 
 fn terminate(child: &mut Child) {
@@ -197,8 +242,26 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 60 & exit 0"]);
         let start = Instant::now();
-        assert!(capture(&mut command, Duration::from_millis(100)).is_err());
+        assert!(matches!(
+            capture(&mut command, Duration::from_millis(100)),
+            Err(CaptureError::TimedOut)
+        ));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
+    #[cfg(unix)]
+    fn capture_names_why_it_failed() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "head -c 200000 /dev/zero"]);
+        assert!(matches!(
+            capture(&mut command, Duration::from_secs(5)),
+            Err(CaptureError::TooMuchOutput)
+        ));
+        let mut missing = Command::new("/no/such/ssh");
+        assert!(matches!(
+            capture(&mut missing, Duration::from_secs(5)),
+            Err(CaptureError::Spawn(_))
+        ));
     }
     #[test]
     #[cfg(unix)]

@@ -80,6 +80,24 @@ pub fn parse_ssh_target(input: SshTargetInput) -> Result<SshTarget, String> {
     })
 }
 
+/// How long ssh may spend connecting to each hop.
+pub const CONNECT_TIMEOUT_SECS: u32 = 10;
+
+/// Limits on every connection, so an unreachable or silent machine cannot hang ssh.
+const BOUNDED_OPTIONS: [(&str, u32); 4] = [
+    ("ConnectTimeout", CONNECT_TIMEOUT_SECS),
+    ("ConnectionAttempts", 1),
+    ("ServerAliveInterval", 15),
+    ("ServerAliveCountMax", 3),
+];
+
+pub fn bounded_option_args() -> impl Iterator<Item = String> {
+    BOUNDED_OPTIONS
+        .iter()
+        .flat_map(|(name, value)| ["-o".to_string(), format!("{name}={value}")])
+}
+
+/// The options shared by every builder, including the trust and timeout settings.
 pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, String> {
     // -F at the null device ignores the user's SSH config, including ProxyCommand.
     // The session flag is not chosen here: exec inserts -T, forward inserts -N, and console adds -tt.
@@ -89,8 +107,17 @@ pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<Strin
         validate_jump(jump)?;
     }
     let null_device = null_device();
-    let mut args = Vec::with_capacity(18);
-    push_pair(&mut args, "-F", null_device);
+    let mut args = Vec::with_capacity(26);
+    // OpenSSH runs a second ssh for -J and passes it only -l, -p and -F: never -o or -i.
+    // With a jump, -F names a generated file holding the same trust settings, so the
+    // jump hop is also checked against the pinned known_hosts and never prompts.
+    match target.jump.as_deref() {
+        Some(_) => {
+            let config = write_jump_config(known_hosts, target.identity_file.as_deref())?;
+            push_pair(&mut args, "-F", &config.display().to_string());
+        }
+        None => push_pair(&mut args, "-F", null_device),
+    }
     push_pair(&mut args, "-o", "BatchMode=yes");
     push_pair(&mut args, "-o", "StrictHostKeyChecking=yes");
     push_pair(&mut args, "-o", "UpdateHostKeys=no");
@@ -106,6 +133,7 @@ pub fn ssh_base_args(target: &SshTarget, known_hosts: &Path) -> Result<Vec<Strin
         "-o",
         &format!("GlobalKnownHostsFile={null_device}"),
     );
+    args.extend(bounded_option_args());
     push_pair(&mut args, "-p", &target.port.to_string());
     if let Some(jump) = target.jump.as_deref() {
         push_pair(&mut args, "-J", jump);
@@ -155,28 +183,69 @@ pub fn ssh_console_args(
     Ok(args)
 }
 
-/// Non-interactive discovery/provisioning should fail promptly on an unreachable node.
-pub fn ssh_bounded_exec_args(
-    target: &SshTarget,
-    known_hosts: &Path,
-    remote_argv: &[String],
-) -> Result<Vec<String>, String> {
-    let mut args = ssh_exec_args(target, known_hosts, remote_argv)?;
-    let destination_index = args.len() - 3;
-    let mut limits = Vec::new();
-    for option in [
-        "ConnectTimeout=10",
-        "ConnectionAttempts=1",
-        "ServerAliveInterval=15",
-        "ServerAliveCountMax=3",
-    ] {
-        push_pair(&mut limits, "-o", option);
+/// The OpenSSH client config used for both hops of a jump connection.
+fn jump_config_text(known_hosts: &Path, identity: Option<&Path>) -> Result<String, String> {
+    let known_hosts_value = quote_openssh_config_value(&known_hosts.display().to_string())?;
+    let mut text = String::from(
+        "# Written by AlphaGSM Desktop for SSH jump connections. Rewritten before each use.\n\
+         Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UpdateHostKeys no\n",
+    );
+    text.push_str(&format!("  UserKnownHostsFile {known_hosts_value}\n"));
+    text.push_str(&format!("  GlobalKnownHostsFile {}\n", null_device()));
+    for (name, value) in BOUNDED_OPTIONS {
+        text.push_str(&format!("  {name} {value}\n"));
     }
-    args.splice(destination_index..destination_index, limits);
-    Ok(args)
+    if let Some(identity) = identity {
+        let display = identity.display().to_string();
+        if display.contains('"') || display.chars().any(char::is_control) {
+            return Err("SSH identity file must not contain quotes or control characters.".to_string());
+        }
+        text.push_str(&format!("  IdentityFile \"{display}\"\n  IdentitiesOnly yes\n"));
+    }
+    Ok(text)
+}
+
+/// Write the jump config beside the pinned known_hosts, named by its contents.
+fn write_jump_config(known_hosts: &Path, identity: Option<&Path>) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let text = jump_config_text(known_hosts, identity)?;
+    let digest = Sha256::digest(text.as_bytes());
+    let name: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let dir = known_hosts
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| "SSH known hosts file has no folder.".to_string())?;
+    let path = dir.join(format!("ssh-jump-{name}.conf"));
+    if std::fs::symlink_metadata(&path).map(|meta| meta.is_file()).unwrap_or(false)
+        && std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str())
+    {
+        return Ok(path);
+    }
+    let temporary = dir.join(format!(".ssh-jump-{name}.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(|_| "Could not write the SSH jump settings.".to_string())?;
+    Ok(path)
 }
 
 fn quote_openssh_config_value(value: &str) -> Result<String, String> {
+    if value.chars().any(char::is_control) {
+        return Err("SSH known hosts path must not contain control characters.".to_string());
+    }
     if value.contains('"') {
         return Err("SSH known hosts path must not contain a double quote.".to_string());
     }
@@ -361,25 +430,18 @@ fn validate_remote_bin(value: &str) -> Result<(), String> {
     }
 }
 
-fn remote_data_path_has_root(value: &str) -> bool {
-    // Remote data paths are POSIX. A leading slash is absolute even when the
-    // desktop host is Windows, where Path::is_absolute() would miss it.
-    value.starts_with('/') || Path::new(value).has_root()
-}
-
 fn validate_remote_data_path(value: &str) -> Result<(), String> {
     let path = Path::new(value);
     let has_parent = path
         .components()
         .any(|component| matches!(component, Component::ParentDir));
     if !value.is_empty()
-        && !remote_data_path_has_root(value)
         && !has_parent
         && is_exact_match(remote_data_path_pattern(), value)
     {
         Ok(())
     } else {
-        Err("Remote data path must be a non-empty relative path of letters, digits, dots, underscores, slashes, and hyphens without a parent-directory component.".to_string())
+        Err("Remote data path must be a non-empty relative or absolute path of letters, digits, dots, underscores, slashes, and hyphens without a parent-directory component.".to_string())
     }
 }
 
@@ -390,26 +452,54 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn ssh_provision_bounds_connection_and_detects_dead_sessions_without_weakening_trust() {
-        let args = ssh_bounded_exec_args(
-            &sample_target(),
-            Path::new("/tmp/known_hosts"),
-            &["python3".into()],
-        )
-        .unwrap();
-        for value in [
-            "ConnectTimeout=10",
-            "ConnectionAttempts=1",
-            "ServerAliveInterval=15",
-            "ServerAliveCountMax=3",
-            "StrictHostKeyChecking=yes",
-            "BatchMode=yes",
-        ] {
-            assert!(args.windows(2).any(|pair| pair == ["-o", value]), "{value}");
+    fn every_ssh_arg_builder_includes_connect_timeout_and_server_alive() {
+        let mut target = sample_target();
+        target.remote_api_port = Some(8787);
+        let known_hosts = Path::new("/tmp/known_hosts");
+        let builders = [
+            ("base", ssh_base_args(&target, known_hosts)),
+            (
+                "exec",
+                ssh_exec_args(&target, known_hosts, &["status".into()]),
+            ),
+            ("console", ssh_console_args(&target, known_hosts, "cs2")),
+            ("forward", ssh_forward_args(&target, known_hosts, 43111)),
+        ];
+        for (name, args) in builders {
+            let args = args.unwrap();
+            for value in [
+                "BatchMode=yes",
+                "StrictHostKeyChecking=yes",
+                "ConnectTimeout=10",
+                "ConnectionAttempts=1",
+                "ServerAliveInterval=15",
+                "ServerAliveCountMax=3",
+            ] {
+                assert!(
+                    args.windows(2).any(|pair| pair == ["-o", value]),
+                    "{name}: {value}"
+                );
+            }
+            // ssh keeps the first value of an option, so each must appear once
+            // and before the destination.
+            let destination = args.iter().position(|arg| arg == "operator@games.example");
+            let timeout = args.iter().position(|arg| arg == "ConnectTimeout=10");
+            assert!(destination.is_none() || timeout < destination, "{name}");
         }
-        assert_eq!(args[args.len() - 3], "operator@games.example");
-        assert_eq!(args[args.len() - 2], "--");
-        assert_eq!(args[args.len() - 1], "'python3'");
+    }
+
+    #[test]
+    fn the_jump_hop_is_bounded_by_the_generated_config() {
+        // ssh passes the -J hop none of the -o options, only -F.
+        let text = jump_config_text(Path::new("/tmp/known_hosts"), None).unwrap();
+        for line in [
+            "  ConnectTimeout 10\n",
+            "  ConnectionAttempts 1\n",
+            "  ServerAliveInterval 15\n",
+            "  ServerAliveCountMax 3\n",
+        ] {
+            assert!(text.contains(line), "{line}");
+        }
     }
 
     fn sample_input() -> SshTargetInput {
@@ -464,6 +554,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "operator@games.example",
@@ -478,8 +576,11 @@ mod tests {
         input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
         input.remote_bin = Some("/usr/local/bin/alphagsm".into());
         let target = parse_ssh_target(input).unwrap();
-        let args = ssh_console_args(&target, Path::new("/tmp/known_hosts"), "cs2").unwrap();
-        assert_eq!(&args[..4], ["-F", "/dev/null", "-tt", "-o"]);
+        let known_hosts = jump_test_known_hosts("console");
+        let args = ssh_console_args(&target, &known_hosts, "cs2").unwrap();
+        assert_eq!(args[0], "-F");
+        assert!(args[1].contains("ssh-jump-"), "{}", args[1]);
+        assert_eq!(&args[2..4], ["-tt", "-o"]);
         assert!(args
             .windows(2)
             .any(|pair| pair == ["-J", "bastion@jump.example:2222"]));
@@ -568,6 +669,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
             ]
@@ -598,6 +707,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "operator@games.example",
@@ -632,6 +749,14 @@ mod tests {
                 "UserKnownHostsFile=\"/tmp/known_hosts\"",
                 "-o",
                 "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ConnectionAttempts=1",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-p",
                 "22",
                 "-o",
@@ -663,7 +788,7 @@ mod tests {
         input.jump = Some("bastion@jump.example:2222".into());
         input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
         let target = parse_ssh_target(input).unwrap();
-        let args = ssh_base_args(&target, Path::new("/tmp/known_hosts")).unwrap();
+        let args = ssh_base_args(&target, &jump_test_known_hosts("flags")).unwrap();
         assert_eq!(
             &args[args.len() - 8..],
             [
@@ -678,6 +803,69 @@ mod tests {
             ]
         );
         assert!(!args.iter().any(|arg| arg == "-T" || arg == "-N"));
+    }
+
+    fn jump_test_known_hosts(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "alphagsm-ssh-jump-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("known_hosts")
+    }
+
+    #[test]
+    fn jump_hop_gets_the_pinned_trust_settings_through_its_config_file() {
+        // OpenSSH hands the jump's ssh only -l, -p and -F, so -o and -i never reach it.
+        let mut input = sample_input();
+        input.jump = Some("bastion@jump.example:2222".into());
+        input.identity_file = Some(PathBuf::from("/home/operator/.ssh/id_ed25519"));
+        let target = parse_ssh_target(input).unwrap();
+        let known_hosts = jump_test_known_hosts("config");
+        let args = ssh_base_args(&target, &known_hosts).unwrap();
+        assert_eq!(args[0], "-F");
+        let config = std::fs::read_to_string(&args[1]).unwrap();
+        let known_hosts_line = format!("  UserKnownHostsFile \"{}\"", known_hosts.display());
+        let global_line = format!("  GlobalKnownHostsFile {}", null_device());
+        let expected: [&str; 8] = [
+            "Host *",
+            "  BatchMode yes",
+            "  StrictHostKeyChecking yes",
+            "  UpdateHostKeys no",
+            known_hosts_line.as_str(),
+            global_line.as_str(),
+            "  IdentityFile \"/home/operator/.ssh/id_ed25519\"",
+            "  IdentitiesOnly yes",
+        ];
+        for line in expected {
+            assert!(config.lines().any(|candidate| candidate == line), "{line}\n{config}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&args[1]).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "config must be private: {mode:o}");
+        }
+        // The same settings reuse the same file.
+        assert_eq!(ssh_base_args(&target, &known_hosts).unwrap()[1], args[1]);
+    }
+
+    #[test]
+    fn direct_connections_still_ignore_every_ssh_config() {
+        let args = ssh_base_args(&sample_target(), Path::new("/tmp/known_hosts")).unwrap();
+        assert_eq!(&args[..2], ["-F", null_device()]);
+    }
+
+    #[test]
+    fn jump_config_refuses_values_that_would_add_config_lines() {
+        let mut target = sample_target();
+        target.jump = Some("bastion@jump.example".into());
+        target.identity_file = Some(PathBuf::from("/home/operator/key\n  ProxyCommand evil"));
+        let error = ssh_base_args(&target, &jump_test_known_hosts("inject")).unwrap_err();
+        assert!(error.contains("control characters"), "{error}");
+        target.identity_file = None;
+        let error = ssh_base_args(&target, Path::new("/tmp/known\nhosts")).unwrap_err();
+        assert!(error.contains("control characters"), "{error}");
     }
 
     #[test]
@@ -864,7 +1052,7 @@ mod tests {
         input.remote_bin = Some("alpha gsm".into());
         assert!(parse_ssh_target(input).is_err());
 
-        for path in ["", "/alphagsm/conf", ".alphagsm/../conf", "conf/../../etc"] {
+        for path in ["", "/alphagsm/../etc", ".alphagsm/../conf", "conf/../../etc", "/a\nb", "/a\0b"] {
             let mut input = sample_input();
             input.remote_data_path = Some(path.into());
             let error = parse_ssh_target(input).unwrap_err();
@@ -946,21 +1134,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_posix_absolute_remote_data_path_without_the_host_absolute_check() {
-        let path = "/alphagsm/conf";
-        assert!(path.starts_with('/'));
-        let mut input = sample_input();
-        input.remote_data_path = Some(path.into());
-        let error = parse_ssh_target(input).unwrap_err();
-        assert!(!error.contains('\n'));
-        assert!(error.ends_with('.'));
-
-        let mut input = sample_input();
-        input.remote_data_path = Some(".alphagsm/conf".into());
-        assert_eq!(
-            parse_ssh_target(input).unwrap().remote_data_path,
-            ".alphagsm/conf"
-        );
+    fn accepts_absolute_posix_remote_data_paths() {
+        for path in ["/alphagsm/conf", "/srv/games/.alphagsm/conf"] {
+            let mut input = sample_input();
+            input.remote_data_path = Some(path.into());
+            assert_eq!(parse_ssh_target(input).unwrap().remote_data_path, path);
+        }
     }
 
     #[test]

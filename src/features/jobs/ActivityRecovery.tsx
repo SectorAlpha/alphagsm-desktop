@@ -11,6 +11,7 @@ import { readSetupDraft, saveSetupDraft } from "../setup/setupDraft";
 import { createJobRecord, type JobRecord, type JobTarget } from "./jobStore";
 import { streamingJobRegistry } from "./streamingJobRegistry";
 import { useJobStream } from "./useJobStream";
+import { errorMessage } from "../../platform/errors";
 
 type Registration = "unchecked" | "checking" | "registered" | "missing" | "error";
 
@@ -54,7 +55,7 @@ export function ActivityRecovery({ job, target, serverId, downloadOnly = false }
       }
     } catch (failure) {
       setRegistration("error");
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(errorMessage(failure, String(failure)));
     }
   }
 

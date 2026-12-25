@@ -15,6 +15,7 @@ import { useServerFleetScope } from "../../platform/serverFleetScope";
 import { useRemoteAccessState } from "../../platform/useRemoteAccessState";
 import { isTauriRuntime } from "../../platform/runtime";
 import overviewCommandMesh from "../../assets/page-art/overview-command-mesh.svg";
+import { errorMessage } from "../../platform/errors";
 
 function formatRuntimeLabel(runtimeBackend: string) {
   switch (runtimeBackend) {
@@ -104,9 +105,7 @@ export function OverviewPage() {
         startTransition(() => {
           setRemoteStatus("error");
           setRemoteError(
-            remoteFailure instanceof Error
-              ? remoteFailure.message
-              : "Remote fleet discovery failed.",
+            errorMessage(remoteFailure, "Remote fleet discovery failed."),
           );
         });
       });
@@ -144,9 +143,7 @@ export function OverviewPage() {
       startTransition(() => {
         setAuthStatus("idle");
         setAuthError(
-          authFailure instanceof Error
-            ? authFailure.message
-            : "Sector Alpha sign-in failed.",
+          errorMessage(authFailure, "Sector Alpha sign-in failed."),
         );
       });
     }
@@ -164,7 +161,7 @@ export function OverviewPage() {
     } catch (failure) {
       startTransition(() => {
         setAuthStatus("idle");
-        setAuthError(failure instanceof Error ? failure.message : "Sector Alpha sign-out failed.");
+        setAuthError(errorMessage(failure, "Sector Alpha sign-out failed."));
       });
       return;
     }
@@ -194,7 +191,7 @@ export function OverviewPage() {
           </p>
         </div>
 
-        <button className="action-button action-button-secondary" disabled={!localOperationsAvailable || status === "loading"} onClick={() => void refresh()} type="button">
+        <button className="action-button action-button-secondary" disabled={!localOperationsAvailable || status === "loading"} onClick={() => void refresh(true)} type="button">
           Refresh discovery
         </button>
       </div>
@@ -215,6 +212,14 @@ export function OverviewPage() {
       {status === "error" ? (
         <div className="status-banner status-banner-error" role="alert">
           {error}
+        </div>
+      ) : null}
+
+      {localOperationsAvailable && environment?.issues.length ? (
+        <div className="status-banner status-banner-warning" role="status">
+          <ul>
+            {environment.issues.map((issue) => <li key={issue}>{issue}</li>)}
+          </ul>
         </div>
       ) : null}
 
@@ -375,18 +380,20 @@ export function OverviewPage() {
                 </dl>
               </article>
 
-              <article className="detail-card">
-                <p className="eyebrow">Discovery Issues</p>
-                {environment.issues.length > 0 ? (
-                  <ul className="issue-list">
-                    {environment.issues.map((issue) => (
-                      <li key={issue}>{issue}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="panel-copy">No local discovery issues reported.</p>
-                )}
-              </article>
+              {!localOperationsAvailable || environment.issues.length === 0 ? (
+                <article className="detail-card">
+                  <p className="eyebrow">Discovery Issues</p>
+                  {environment.issues.length > 0 ? (
+                    <ul className="issue-list">
+                      {environment.issues.map((issue) => (
+                        <li key={issue}>{issue}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="panel-copy">No local discovery issues reported.</p>
+                  )}
+                </article>
+              ) : null}
 
               {remoteServers.length > 0 ? (
                 <article className="detail-card">

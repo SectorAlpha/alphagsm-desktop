@@ -5,9 +5,11 @@ use crate::alphagsm::console::resolve_alphagsm_executable;
 use crate::alphagsm::discovery::DiscoveryContext;
 use crate::alphagsm::runner::{read_output_lines, RunnerFinishEvent, RunnerLineEvent};
 use serde::Serialize;
-use std::io::BufReader;
+use serde_json::Value;
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 use tauri::Emitter;
 
 pub const JOB_LINE_EVENT: &str = "job:line";
@@ -25,18 +27,29 @@ pub struct JobCommandResult {
 /// Run a server command and return the result tagged with a job ID.
 /// This is the primary entry point for tracked job execution.
 #[tauri::command]
-pub fn run_local_server_job(
+pub async fn run_local_server_job(
     job_id: String,
     server_id: String,
     command: String,
 ) -> Result<JobCommandResult, String> {
-    let result = run_server_command(&server_id, &command, None, None)?;
-    Ok(JobCommandResult {
-        job_id,
-        server_id,
-        command,
-        result,
+    super::blocking(move || {
+        let result = run_server_command(&server_id, &command, None, None)?;
+        Ok(JobCommandResult {
+            job_id,
+            server_id,
+            command,
+            result,
+        })
     })
+    .await
+}
+
+/// Stop a running local job. Unix sends SIGTERM to the AlphaGSM CLI's process group, then
+/// SIGKILL after 5 s; Windows ends the CLI's process tree. Start and restart are refused.
+/// The job's `job:finish` event then carries `cancelled: true`.
+#[tauri::command]
+pub async fn cancel_local_job(job_id: String) -> Result<(), String> {
+    super::blocking(move || super::job_state::cancel(&job_id)).await
 }
 
 /// Shared helper: spawn an alphagsm process and stream its output as Tauri events.
@@ -48,13 +61,14 @@ pub(crate) fn spawn_streaming_process(
     executable: PathBuf,
     args: Vec<String>,
     held_lock: Option<std::fs::File>,
+    cancellable: bool,
 ) -> Result<(), String> {
     let server_id = args.first().cloned().unwrap_or_default();
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let mut command = Command::new(executable);
     crate::alphagsm::runtime_paths::configure_local_cli_command(&mut command, &context);
     command.args(args);
-    spawn_streaming_process_for_target(app, job_id, command, held_lock, &server_id)
+    spawn_streaming_process_for_target(app, job_id, command, held_lock, &server_id, cancellable)
 }
 
 pub(crate) fn spawn_streaming_process_for_target(
@@ -63,17 +77,49 @@ pub(crate) fn spawn_streaming_process_for_target(
     command: Command,
     held_lock: Option<std::fs::File>,
     server_id: &str,
+    cancellable: bool,
 ) -> Result<(), String> {
-    spawn_streaming_prepared_command(app, job_id, command, held_lock, server_id)
+    spawn_streaming_prepared_command(app, job_id, command, held_lock, server_id, cancellable)
 }
 
 fn spawn_streaming_prepared_command(
     app: tauri::AppHandle,
     job_id: String,
+    command: Command,
+    held_lock: Option<std::fs::File>,
+    server_id: &str,
+    cancellable: bool,
+) -> Result<(), String> {
+    let emit = move |event: &str, payload: Value| {
+        let _ = app.emit(event, payload);
+    };
+    run_streaming_job(emit, job_id, command, held_lock, server_id, cancellable)
+}
+
+/// Puts the AlphaGSM CLI in a new process group so cancel can reach the helpers it starts
+/// (Python, SteamCMD wrappers) without touching the desktop app. Game servers are not in it:
+/// AlphaGSM starts them in their own session (screen, tmux, its supervisor) or in Docker.
+fn isolate_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+fn run_streaming_job<F>(
+    emit: F,
+    job_id: String,
     mut command: Command,
     held_lock: Option<std::fs::File>,
     server_id: &str,
-) -> Result<(), String> {
+    cancellable: bool,
+) -> Result<(), String>
+where
+    F: Fn(&str, Value) + Clone + Send + 'static,
+{
     let operation_lock = match held_lock {
         Some(lock) => lock,
         None => {
@@ -82,6 +128,7 @@ fn spawn_streaming_prepared_command(
         }
     };
     super::job_state::start(&job_id, Some(format!("server:{server_id}")))?;
+    isolate_process_group(&mut command);
     let child_result = command
         .stdin(Stdio::from(operation_lock))
         .stdout(Stdio::piped())
@@ -97,62 +144,73 @@ fn spawn_streaming_prepared_command(
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let jid = job_id.clone();
+    let process = super::job_state::JobProcess::new(child, cancellable);
+    super::job_state::attach(&job_id, std::sync::Arc::clone(&process));
+    let jid = job_id;
 
     std::thread::spawn(move || {
-        let app_stdout = app.clone();
-        let jid_stdout = jid.clone();
-        let stdout_thread = stdout_pipe.map(|pipe| {
-            let reader = BufReader::new(pipe);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let mut readers = 0;
+        let pipes: [(Option<Box<dyn Read + Send>>, &'static str); 2] = [
+            (stdout_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>), "stdout"),
+            (stderr_pipe.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>), "stderr"),
+        ];
+        for (pipe, stream) in pipes {
+            let Some(pipe) = pipe else { continue };
+            readers += 1;
+            let emit = emit.clone();
+            let job_id = jid.clone();
+            let done = done_tx.clone();
             std::thread::spawn(move || {
-                let _ = read_output_lines(reader, |line| {
-                    super::job_state::line(&jid_stdout, line.clone());
-                    let _ = app_stdout.emit(
+                let _ = read_output_lines(BufReader::new(pipe), |line, replace| {
+                    super::job_state::update(&job_id, line.clone(), stream, replace);
+                    emit(
                         JOB_LINE_EVENT,
-                        RunnerLineEvent {
-                            job_id: jid_stdout.clone(),
+                        serde_json::to_value(RunnerLineEvent {
+                            job_id: job_id.clone(),
                             line,
-                            stream: "stdout".to_string(),
-                        },
+                            stream: stream.to_string(),
+                            replace,
+                        })
+                        .unwrap_or(Value::Null),
                     );
                 });
-            })
-        });
-
-        let app_stderr = app.clone();
-        let jid_stderr = jid.clone();
-        let stderr_thread = stderr_pipe.map(|pipe| {
-            let reader = BufReader::new(pipe);
-            std::thread::spawn(move || {
-                let _ = read_output_lines(reader, |line| {
-                    super::job_state::line(&jid_stderr, line.clone());
-                    let _ = app_stderr.emit(
-                        JOB_LINE_EVENT,
-                        RunnerLineEvent {
-                            job_id: jid_stderr.clone(),
-                            line,
-                            stream: "stderr".to_string(),
-                        },
-                    );
-                });
-            })
-        });
-
-        if let Some(t) = stdout_thread {
-            let _ = t.join();
+                let _ = done.send(());
+            });
         }
-        if let Some(t) = stderr_thread {
-            let _ = t.join();
+        drop(done_tx);
+
+        // Poll rather than block in wait(), so cancel can signal the child while it is unreaped.
+        let exit_code = loop {
+            match process.try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => break None,
+            }
+        };
+        // Read after exit: a job that exits on its own during the grace period is still
+        // cancelled, and one that finished before cancel was asked is not.
+        let cancelled = process.cancel_requested();
+        for _ in 0..readers {
+            if cancelled {
+                // A cancelled job's leftover helpers may hold the pipes open; do not wait on them.
+                if done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+                    break;
+                }
+            } else if done_rx.recv().is_err() {
+                break;
+            }
         }
 
-        let exit_code = child.wait().ok().and_then(|status| status.code());
-        super::job_state::finish(&jid, exit_code);
-        let _ = app.emit(
+        super::job_state::finish_job(&jid, exit_code, cancelled);
+        emit(
             JOB_FINISH_EVENT,
-            RunnerFinishEvent {
+            serde_json::to_value(RunnerFinishEvent {
                 job_id: jid,
                 exit_code,
-            },
+                cancelled,
+            })
+            .unwrap_or(Value::Null),
         );
     });
 
@@ -196,7 +254,14 @@ pub async fn run_local_server_job_streaming(
             }
             vec![server_id, cmd_variant.as_str().to_string()]
         };
-        spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock))?;
+        spawn_streaming_process(
+            app,
+            job_id.clone(),
+            executable,
+            args,
+            Some(held_lock),
+            cmd_variant.cancellable(),
+        )?;
         Ok(job_id)
     })
     .await
@@ -272,6 +337,7 @@ pub async fn create_local_server_streaming(
             command,
             Some(held_lock),
             &server_id,
+            true,
         )?;
         Ok(job_id)
     })
@@ -349,11 +415,12 @@ pub async fn setup_local_server_streaming(
                 command,
                 Some(held_lock),
                 &server_id,
+                true,
             )?;
         } else {
             let mut args = vec![server_id, "setup".into()];
             args.extend(setup_args);
-            spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock))?;
+            spawn_streaming_process(app, job_id.clone(), executable, args, Some(held_lock), true)?;
         }
         Ok(job_id)
     })
@@ -412,4 +479,192 @@ pub async fn list_local_server_backup_archives(server_id: String) -> Result<Vec<
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod cancel_tests {
+    use super::run_streaming_job;
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::{Duration, Instant};
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "alphagsm-cancel-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn script(root: &Path, body: &str) -> Command {
+        let path = root.join("alphagsm");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut command = Command::new(path);
+        command.arg(root);
+        command
+    }
+
+    fn start(name: &str, command: Command, root: &Path, cancellable: bool) -> Receiver<(String, Value)> {
+        let (sender, events) = channel();
+        let emit = move |event: &str, payload: Value| {
+            let _ = sender.send((event.to_string(), payload));
+        };
+        let lock = std::fs::File::create(root.join("lock")).unwrap();
+        run_streaming_job(emit, name.into(), command, Some(lock), name, cancellable).unwrap();
+        events
+    }
+
+    fn wait_for(events: &Receiver<(String, Value)>, event: &str, line: Option<&str>) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let (name, payload) = events.recv_timeout(left).expect("job event did not arrive");
+            if name == event && line.map_or(true, |text| payload["line"] == text) {
+                return payload;
+            }
+        }
+    }
+
+    fn pid(root: &Path, file: &str) -> libc::pid_t {
+        std::fs::read_to_string(root.join(file)).unwrap().trim().parse().unwrap()
+    }
+
+    /// Running and not a zombie.
+    fn alive(pid: libc::pid_t) -> bool {
+        stat_fields(pid).first().is_some_and(|state| state != "Z")
+    }
+
+    /// Fields after the command name in /proc/<pid>/stat: state, ppid, pgrp, session, ...
+    fn stat_fields(pid: libc::pid_t) -> Vec<String> {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|stat| stat.rsplit(')').next().unwrap_or("").split_whitespace().map(String::from).collect())
+            .unwrap_or_default()
+    }
+
+    /// Waits until `pid` leads its own session, as a detached game server does.
+    fn wait_for_own_session(pid: libc::pid_t) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stat_fields(pid).get(3).map(String::as_str) != Some(pid.to_string().as_str()) {
+            assert!(Instant::now() < deadline, "the stand-in server never left the CLI's session");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn eventually_dead(pid: libc::pid_t) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn cancel_kills_process_group_and_emits_cancelled_finish() {
+        let root = scratch("group");
+        // A helper in the CLI's group, and a stand-in game server in its own session the way
+        // screen, tmux and AlphaGSM's supervisor start one. Cancel must stop only the first.
+        let command = script(
+            &root,
+            "sleep 60 &\necho $! > \"$1/helper.pid\"\n\
+             setsid sleep 60 </dev/null >/dev/null 2>&1 &\necho $! > \"$1/server.pid\"\n\
+             echo ready\nwait\n",
+        );
+        let events = start("cancel-group-job", command, &root, true);
+        wait_for(&events, super::JOB_LINE_EVENT, Some("ready"));
+        let (helper, server) = (pid(&root, "helper.pid"), pid(&root, "server.pid"));
+        wait_for_own_session(server);
+
+        super::super::job_state::cancel("cancel-group-job").unwrap();
+        let finish = wait_for(&events, super::JOB_FINISH_EVENT, None);
+
+        assert_eq!(finish["cancelled"], true);
+        assert_eq!(finish["exitCode"], Value::Null);
+        assert_eq!(super::super::job_state::get_local_job_state("cancel-group-job".into()).unwrap().status, "cancelled");
+        assert!(eventually_dead(helper), "the CLI's own helper must stop");
+        assert!(alive(server), "a game server outside the CLI's process group must keep running");
+        // SAFETY: plain kill(2) of the stand-in server this test started.
+        unsafe { libc::kill(server, libc::SIGKILL) };
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancel_releases_the_operation_lock_held_by_a_helper_that_ignores_sigterm() {
+        let root = scratch("stubborn");
+        // The CLI exits on SIGTERM, but a helper in its group ignores it and keeps the
+        // operation lock open as its inherited stdin.
+        let command = script(
+            &root,
+            "trap 'exit 0' TERM\nexec 3<&0\n\
+             sh -c 'trap \"\" TERM; touch \"$0/armed\"; while :; do sleep 0.1; done' \"$1\" <&3 >/dev/null 2>&1 &\n\
+             echo $! > \"$1/helper.pid\"\n\
+             while [ ! -f \"$1/armed\" ]; do sleep 0.05; done\n\
+             echo ready\nwhile :; do sleep 0.1; done\n",
+        );
+        let (sender, events) = channel();
+        let emit = move |event: &str, payload: Value| {
+            let _ = sender.send((event.to_string(), payload));
+        };
+        let lock = std::fs::File::create(root.join("lock")).unwrap();
+        lock.try_lock().unwrap();
+        run_streaming_job(emit, "cancel-stubborn-job".into(), command, Some(lock), "cancel-stubborn-job", true).unwrap();
+        wait_for(&events, super::JOB_LINE_EVENT, Some("ready"));
+        let helper = pid(&root, "helper.pid");
+
+        super::super::job_state::cancel("cancel-stubborn-job").unwrap();
+        let finish = wait_for(&events, super::JOB_FINISH_EVENT, None);
+        assert_eq!(finish["cancelled"], true);
+
+        let retry = std::fs::File::open(root.join("lock")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while retry.try_lock().is_err() {
+            assert!(Instant::now() < deadline, "the operation lock must be free after the cancel grace period");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(eventually_dead(helper), "a helper that ignored SIGTERM must be killed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_job_that_exits_cleanly_after_cancel_is_still_cancelled() {
+        let root = scratch("clean");
+        let command = script(&root, "trap 'exit 0' TERM\necho ready\nwhile :; do sleep 0.1; done\n");
+        let events = start("cancel-clean-job", command, &root, true);
+        wait_for(&events, super::JOB_LINE_EVENT, Some("ready"));
+        super::super::job_state::cancel("cancel-clean-job").unwrap();
+        let finish = wait_for(&events, super::JOB_FINISH_EVENT, None);
+        assert_eq!(finish["cancelled"], true);
+        assert_eq!(finish["exitCode"], 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn jobs_that_may_start_a_game_server_refuse_cancel() {
+        let root = scratch("start");
+        let command = script(&root, "echo $$ > \"$1/cli.pid\"\necho ready\nexec sleep 60\n");
+        let events = start("cancel-start-job", command, &root, false);
+        wait_for(&events, super::JOB_LINE_EVENT, Some("ready"));
+        assert_eq!(
+            super::super::job_state::cancel("cancel-start-job").unwrap_err(),
+            super::super::job_state::NOT_CANCELLABLE
+        );
+        let cli = pid(&root, "cli.pid");
+        assert!(alive(cli), "a refused cancel must leave the job running");
+        // SAFETY: plain kill(2) of the process this test started.
+        unsafe { libc::kill(cli, libc::SIGKILL) };
+        let finish = wait_for(&events, super::JOB_FINISH_EVENT, None);
+        assert!(finish.get("cancelled").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

@@ -5,10 +5,11 @@ import {
   connectSshServerConsole,
   sendSshServerConsoleInput,
 } from "./sshNodes";
+import { errorMessage } from "../../platform/errors";
 
 const MAX_OUTPUT = 120_000;
 type Output = { sessionId: string; chunk: string };
-type Exit = { sessionId: string; exitCode: number | null };
+type Exit = { sessionId: string; exitCode: number | null; failure?: { message: string } };
 type Attempt = {
   disposed: boolean;
   sessionId: string | null;
@@ -32,7 +33,7 @@ async function dispose(attempt: Attempt) {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error, String(error));
 }
 
 export function useSshServerConsole(native: boolean, nodeId?: string, serverId?: string) {
@@ -77,7 +78,8 @@ export function useSshServerConsole(native: boolean, nodeId?: string, serverId?:
     let buffered: Output[] = [];
     let bufferedChars = 0;
     const exits = new Map<string, Exit>();
-    const exited = () => {
+    const exited = (exit: Exit) => {
+      if (exit.failure) setError(exit.failure.message);
       attempt.connected = false;
       setConnected(false);
       releaseListeners(attempt);
@@ -108,7 +110,7 @@ export function useSshServerConsole(native: boolean, nodeId?: string, serverId?:
       if (!active()) return;
       await register<Exit>("alphagsm-console-exit", (payload) => {
         if (attempt.sessionId) {
-          if (attempt.sessionId === payload.sessionId) exited();
+          if (attempt.sessionId === payload.sessionId) exited(payload);
         } else {
           exits.set(payload.sessionId, payload);
           if (exits.size > 32) exits.delete(exits.keys().next().value!);
@@ -126,7 +128,9 @@ export function useSshServerConsole(native: boolean, nodeId?: string, serverId?:
       setPreview(launch.commandPreview);
       setOutput(buffered.filter((event) => event.sessionId === launch.sessionId).map((event) => event.chunk).join(""));
       buffered = [];
-      attempt.connected = !exits.has(launch.sessionId);
+      const early = exits.get(launch.sessionId);
+      if (early?.failure) setError(early.failure.message);
+      attempt.connected = !early;
       setConnected(attempt.connected);
       if (!attempt.connected) releaseListeners(attempt);
     } catch (failure) {

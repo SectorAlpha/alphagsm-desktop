@@ -1,12 +1,16 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   appendJobLine,
   createJobRecord,
   finalizeJobRecord,
+  isCancellableJob,
+  UNCANCELLABLE_COMMANDS,
   getLatestJobProgress,
   getOverallPercent,
   loadJobHistory,
   saveJobHistory,
+  savePendingJobs,
 } from "./jobStore";
 
 describe("createJobRecord", () => {
@@ -80,6 +84,40 @@ describe("appendJobLine", () => {
 });
 
 describe("finalizeJobRecord", () => {
+  it("marks a cancelled job cancelled whatever its exit code", () => {
+    expect(finalizeJobRecord(createJobRecord("backup"), null, true).status).toBe("cancelled");
+    expect(finalizeJobRecord(createJobRecord("backup"), 0, true).status).toBe("cancelled");
+    expect(finalizeJobRecord(createJobRecord("backup"), null).status).toBe("failed");
+  });
+
+  it("offers cancel only for running server jobs that cannot start a game server", () => {
+    const local = { serverId: "friday", target: { transport: "local" as const } };
+    for (const command of ["backup", "stop", "create", "setup", "status"]) {
+      expect(isCancellableJob(createJobRecord(command, local))).toBe(true);
+    }
+    // Stopping start or restart part-way could stop the game server they launched.
+    expect(isCancellableJob(createJobRecord("start", local))).toBe(false);
+    expect(isCancellableJob(createJobRecord("restart", local))).toBe(false);
+    // Stopping a restore part-way leaves a stopped server with partly restored files.
+    expect(isCancellableJob(createJobRecord("restore", local))).toBe(false);
+    const ssh = { serverId: "friday", target: { transport: "ssh" as const, nodeId: "n1" } };
+    expect(isCancellableJob(createJobRecord("setup", ssh))).toBe(true);
+    expect(isCancellableJob(createJobRecord("restart", ssh))).toBe(false);
+    expect(isCancellableJob(createJobRecord("setup", { serverId: "friday" }))).toBe(false);
+    expect(isCancellableJob(createJobRecord("prepare-computer", { target: { transport: "local" } }))).toBe(false);
+    expect(isCancellableJob(finalizeJobRecord(createJobRecord("backup", local), 0))).toBe(false);
+  });
+
+  it("refuses cancel for exactly the server commands the desktop bridge refuses", () => {
+    const actions = readFileSync("src-tauri/src/alphagsm/actions.rs", "utf8");
+    const body = /pub fn cancellable\(self\) -> bool \{\s*!matches!\(\s*self,\s*([^)]*)\)/.exec(actions)?.[1];
+    expect(body).toBeDefined();
+    const names = new Map([...actions.matchAll(/Self::(\w+) => "([a-z-]+)",/g)].map((match) => [match[1], match[2]]));
+    const rust = body!.split("|").map((variant) => names.get(variant.trim().replace(/^Self::/, "")));
+    expect([...rust].sort()).toEqual([...UNCANCELLABLE_COMMANDS].sort());
+    expect(rust).toContain("restore");
+  });
+
   it("marks the job completed on exit code 0", () => {
     const job = finalizeJobRecord(createJobRecord("start"), 0);
     expect(job.status).toBe("completed");
@@ -93,9 +131,9 @@ describe("finalizeJobRecord", () => {
     expect(job.exitCode).toBe(1);
   });
 
-  it("marks the job completed on null exit code", () => {
+  it("marks the job failed on null exit code because it was interrupted", () => {
     const job = finalizeJobRecord(createJobRecord("start"), null);
-    expect(job.status).toBe("completed");
+    expect(job.status).toBe("failed");
     expect(job.exitCode).toBeNull();
   });
 });
@@ -183,6 +221,64 @@ describe("loadJobHistory / saveJobHistory", () => {
     expect(loaded[0]?.progress).toHaveLength(2);
   });
 
+  it("caps each saved progress message at 500 characters", () => {
+    const job = { ...createJobRecord("update"), progress: [{ status: "running" as const, step: "downloading" as const, message: "x".repeat(5000) }] };
+    saveJobHistory([job]);
+    expect(loadJobHistory()[0]?.progress[0]?.message).toBe("x".repeat(500));
+  });
+
+  it("failed job output survives reload", () => {
+    let failed = createJobRecord("update");
+    let completed = createJobRecord("update");
+    let cancelled = createJobRecord("backup");
+    for (let i = 0; i < 60; i++) {
+      failed = appendJobLine(failed, `line ${i}`);
+      completed = appendJobLine(completed, `line ${i}`);
+      cancelled = appendJobLine(cancelled, `line ${i}`);
+    }
+    saveJobHistory([
+      finalizeJobRecord(failed, 1),
+      finalizeJobRecord(completed, 0),
+      finalizeJobRecord(cancelled, null, true),
+    ]);
+
+    const loaded = loadJobHistory();
+    expect(loaded[0]?.rawLines).toEqual(Array.from({ length: 50 }, (_, i) => `line ${i + 10}`));
+    expect(loaded[1]?.rawLines).toEqual([]);
+    expect(loaded[2]?.rawLines).toEqual([]);
+  });
+
+  it("caps the length of each saved output line", () => {
+    saveJobHistory([finalizeJobRecord(appendJobLine(createJobRecord("update"), "x".repeat(5000)), 1)]);
+    expect(loadJobHistory()[0]?.rawLines).toEqual(["x".repeat(2000)]);
+  });
+
+  it("keeps saved history small enough for device storage, preferring the newest output", () => {
+    const failed = Array.from({ length: 50 }, (_, i) => {
+      let job = createJobRecord(`cmd-${i}`);
+      for (let line = 0; line < 50; line++) job = appendJobLine(job, "\u00e9".repeat(2000));
+      return finalizeJobRecord(job, 1);
+    });
+    saveJobHistory(failed);
+
+    const stored = localStorage.getItem(TEST_KEY) ?? "";
+    // The desktop refuses to save device state above 4 MiB in total.
+    expect(new TextEncoder().encode(stored).length).toBeLessThan(2 * 1024 * 1024);
+    const loaded = loadJobHistory();
+    expect(loaded).toHaveLength(50);
+    expect(loaded[0]?.rawLines).toHaveLength(50);
+    expect(loaded[49]?.rawLines).toEqual([]);
+  });
+
+  it("does not persist the in-flight redrawing marker", () => {
+    const job = appendJobLine(createJobRecord("update"), "10%", { stream: "stdout", replace: true });
+    saveJobHistory([finalizeJobRecord(job, 1)]);
+    savePendingJobs([{ ...job, target: { transport: "local" } }]);
+
+    expect(localStorage.getItem(TEST_KEY)).not.toContain("redrawing");
+    expect(localStorage.getItem("alphagsm.pendingJobs.v1")).not.toContain("redrawing");
+  });
+
   it("caps saved history at 50 records", () => {
     const manyJobs = Array.from({ length: 60 }, (_, i) =>
       finalizeJobRecord(createJobRecord(`cmd-${i}`), 0),
@@ -220,9 +316,22 @@ describe("bounded attributed job records", () => {
       ...finalizeJobRecord(createJobRecord("create", { target: { transport: "ssh" as const, nodeId: "west" } }), 1),
       error: "SSH authentication failed",
     };
-    saveJobHistory([job, finalizeJobRecord(createJobRecord("status"), null)]);
+    saveJobHistory([job, finalizeJobRecord(createJobRecord("status"), 0)]);
     expect(loadJobHistory()[0]).toMatchObject({ target: job.target, error: job.error });
     expect(loadJobHistory()[1]?.status).toBe("completed");
+  });
+
+  it("round-trips the failure hint and kind", () => {
+    const job = {
+      ...finalizeJobRecord(createJobRecord("start", { serverId: "mc1" }), 3),
+      error: "This server isn't set up yet.",
+      errorHint: "Run Download & set up first.",
+      failureKind: "not-set-up",
+    };
+    saveJobHistory([job]);
+    expect(loadJobHistory()[0]).toMatchObject({
+      error: job.error, errorHint: job.errorHint, failureKind: job.failureKind,
+    });
   });
 });
 
@@ -243,6 +352,8 @@ describe("persisted history validation", () => {
       { ...old, progress: [{ status: "running", step: "preparing", message: {} }] },
       { ...old, rawLines: [{}] },
       { ...old, error: {} },
+      { ...old, errorHint: 4 },
+      { ...old, failureKind: {} },
       { ...old, target: { transport: "ssh", nodeId: {} } },
       { ...old, command: {} },
       attributed,
@@ -255,5 +366,26 @@ describe("persisted history validation", () => {
     const { rawLines: _rawLines, progress: _progress, ...saved } = legacy;
     localStorage.setItem("alphagsm.jobHistory", JSON.stringify([saved]));
     expect(loadJobHistory()).toEqual([{ ...saved, rawLines: [], progress: [] }]);
+  });
+});
+
+describe("replaceable progress updates", () => {
+  const update = { stream: "stdout", replace: true } as const;
+
+  it("keeps one line for 500 updates followed by a normal line", () => {
+    let job = createJobRecord("setup");
+    for (let index = 1; index <= 500; index++) job = appendJobLine(job, `${index / 5}% ${index} / 500`, update);
+    job = appendJobLine(job, "Extracting archive", { stream: "stdout" });
+    expect(job.rawLines).toEqual(["100% 500 / 500", "Extracting archive"]);
+    expect(getOverallPercent(job)).toBe(100);
+  });
+
+  it("appends after a normal line or an update from the other stream", () => {
+    let job = appendJobLine(createJobRecord("setup"), "Fetching", { stream: "stdout" });
+    job = appendJobLine(job, "5%", update);
+    job = appendJobLine(job, "warning", { stream: "stderr", replace: true });
+    job = appendJobLine(job, "10%", update);
+    job = appendJobLine(job, "20%", update);
+    expect(job.rawLines).toEqual(["Fetching", "5%", "warning", "20%"]);
   });
 });

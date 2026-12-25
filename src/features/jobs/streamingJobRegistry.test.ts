@@ -2,6 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStreamingJobRegistry } from "./streamingJobRegistry";
 import { createJobRecord, finalizeJobRecord, loadJobHistory, MAX_HISTORY_SIZE } from "./jobStore";
 import type { JobFinishEvent, JobLineEvent } from "../local/api";
+import unknownStart from "./__fixtures__/alphagsm/unknown-start.txt?raw";
+import badSubcommand from "./__fixtures__/alphagsm/bad-subcommand.txt?raw";
+import reservedName from "./__fixtures__/alphagsm/reserved-name.txt?raw";
+
+/** Split a captured fixture (see jobFailure.test.ts for the format) into its stderr lines. */
+function fixtureStderr(text: string) {
+  const lines = text.split("\n");
+  return lines.slice(lines.indexOf("--- stderr") + 1);
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -25,10 +34,12 @@ function fixture() {
     disposers.push(dispose);
     return dispose;
   });
-  const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish });
+  const cancel = vi.fn(async (_jobId: string) => undefined);
+  const registry = createStreamingJobRegistry({ isNative: () => true, listenLine, listenFinish, cancel });
   return {
-    registry, listenLine, listenFinish, disposers,
-    line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout") => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream }); },
+    registry, listenLine, listenFinish, disposers, cancel,
+    finishEvent: (event: JobFinishEvent) => { for (const handler of [...finishHandlers]) handler(event); },
+    line: (jobId: string, line: string, stream: "stdout" | "stderr" = "stdout", replace?: boolean) => { for (const handler of [...lineHandlers]) handler({ jobId, line, stream, replace }); },
     finish: (jobId: string, exitCode: number | null = 0) => { for (const handler of [...finishHandlers]) handler({ jobId, exitCode }); },
   };
 }
@@ -46,7 +57,9 @@ describe("streaming job registry", () => {
     });
     await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
     expect(registry.getSnapshot().activeJobs).toHaveLength(0);
-    expect(registry.getSnapshot().history[0]?.serverId).toBe("friday");
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      serverId: "friday", exitCode: null, failureKind: "interrupted", error: "The operation stopped before it finished.",
+    });
   });
 
   it("reconciles an existing worker even when checkpoint storage is full", async () => {
@@ -102,17 +115,126 @@ describe("streaming job registry", () => {
     line(start.jobId, "Permission denied (publickey).", "stderr");
     finish(start.jobId, 255);
     expect(registry.getSnapshot().history[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey)." });
-    expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: [] });
+    expect(loadJobHistory()[0]).toMatchObject({ status: "failed", error: "Permission denied (publickey).", rawLines: ["SSH client warning", "Permission denied (publickey)."] });
   });
 
-  it.each([0, null])("keeps stderr warnings as successful output for native exit %s", async (exitCode) => {
+  it("keeps stderr warnings as successful output for native exit 0", async () => {
     const { registry, line, finish } = fixture();
     const start = registry.startJob("setup", "main", "Main", async (id) => id)!;
     await start.completion;
     line(start.jobId, "SSH client warning", "stderr");
-    finish(start.jobId, exitCode);
+    finish(start.jobId, 0);
     expect(registry.getSnapshot().history[0]?.status).toBe("completed");
     expect(loadJobHistory()[0]?.error).toBeUndefined();
+  });
+
+  it.each([undefined, { transport: "ssh" as const, nodeId: "west" }])(
+    "reports a missing exit code as interrupted rather than the earlier stderr warning (target %o)",
+    async (target) => {
+      const { registry, line, finish } = fixture();
+      const start = registry.startJob("setup", "main", "Main", async (id) => id, target)!;
+      await start.completion;
+      line(start.jobId, "SSH client warning", "stderr");
+      finish(start.jobId, null);
+      expect(registry.getSnapshot().history[0]).toMatchObject({
+        status: "failed", exitCode: null, failureKind: "interrupted", error: "The operation stopped before it finished.",
+      });
+    },
+  );
+
+  it("summarizes AlphaGSM output into the job error, hint and kind without adding an output line", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("start", "mc1", "mc1", async (id) => id, { transport: "local" })!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    finish(start.jobId, 3);
+    const job = registry.getSnapshot().history[0];
+    expect(job).toMatchObject({
+      status: "failed", exitCode: 3, failureKind: "not-set-up",
+      error: "This server isn't set up yet.", errorHint: "Run Download & set up first.",
+    });
+    expect(job?.rawLines).toEqual(["Error running command", "'exe_name'"]);
+    expect(loadJobHistory()[0]).toMatchObject({ failureKind: "not-set-up", errorHint: "Run Download & set up first." });
+  });
+
+  it("summarizes a stdout-only failure from the last meaningful stdout line", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("start", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Java was not found");
+    line(start.jobId, "");
+    finish(start.jobId, 1);
+    const job = registry.getSnapshot().history[0];
+    expect(job).toMatchObject({ error: "Java was not found", failureKind: "generic" });
+    expect(job?.errorHint).toContain("exit code 1");
+  });
+
+  it.each([
+    ["unknown-start", unknownStart, "start", "nosuch", "AlphaGSM can't find server 'nosuch'."],
+    ["bad-subcommand", badSubcommand, "update", "mc1", "This AlphaGSM version doesn't support 'update'."],
+    ["reserved-name", reservedName, "create", "status", "'status' can't be used as a server name because it matches an AlphaGSM command."],
+  ])("keeps the %s reason that AlphaGSM prints before its help dump", async (_name, text, command, serverId, error) => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob(command, serverId, serverId, async (id) => id, { transport: "local" })!;
+    await start.completion;
+    const stderr = fixtureStderr(text);
+    expect(stderr.length).toBeGreaterThan(60);
+    for (const entry of stderr) line(start.jobId, entry, "stderr");
+    finish(start.jobId, 2);
+    expect(registry.getSnapshot().history[0]?.error).toBe(error);
+  });
+
+  it("summarizes a reconciled local failure with its hint and kind", async () => {
+    const pending = createJobRecord("setup", { serverId: "mc1", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "failed", exitCode: 3, lines: ["Error running command", "'exe_name'"] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      exitCode: 3, failureKind: "not-set-up", error: "This server isn't set up yet.", errorHint: "Run Download & set up first.",
+    });
+  });
+
+  it("reads the improved Error/Hint format from a reconciled local failure", async () => {
+    const pending = createJobRecord("start", { serverId: "mc1", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true, listenLine: async () => () => undefined, listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "failed", exitCode: 4, lines: [
+        "Starting mc1", "Error: Can't start mc1: the port 25565 is in use", "Hint: Stop the other server or pick another port.",
+      ] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("failed"));
+    expect(registry.getSnapshot().history[0]).toMatchObject({
+      error: "Can't start mc1: the port 25565 is in use", errorHint: "Stop the other server or pick another port.",
+    });
+  });
+
+  it("keeps only the last 40 lines of each stream for the failure summary", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    for (let index = 0; index < 40; index++) line(start.jobId, `stderr detail ${index}`, "stderr");
+    finish(start.jobId, 1);
+    // The KeyError scrolled out of the stderr tail, so the newest retained line is the reason.
+    expect(registry.getSnapshot().history[0]).toMatchObject({ error: "stderr detail 39", failureKind: "generic" });
+  });
+
+  it("counts redrawn progress once so it cannot push out the failure reason", async () => {
+    const { registry, line, finish } = fixture();
+    const start = registry.startJob("setup", "mc1", "mc1", async (id) => id)!;
+    await start.completion;
+    line(start.jobId, "Error running command", "stderr");
+    line(start.jobId, "'exe_name'", "stderr");
+    for (let index = 0; index < 500; index++) line(start.jobId, `${index / 5}% fetched`, "stderr", true);
+    finish(start.jobId, 1);
+    expect(registry.getSnapshot().history[0]).toMatchObject({ failureKind: "not-set-up" });
+    expect(registry.getSnapshot().history[0]?.rawLines).toHaveLength(3);
   });
 
   it("bounds retained stderr diagnostics before archiving a failed native execution", async () => {
@@ -132,7 +254,7 @@ describe("streaming job registry", () => {
     line(start.jobId, diagnostic, "stderr");
     finish(start.jobId, 1);
     expect(registry.getSnapshot().history[0]?.status).toBe("failed");
-    expect(loadJobHistory()[0]?.rawLines).toEqual([]);
+    expect(loadJobHistory()[0]?.rawLines).toEqual([diagnostic]);
     expect(loadJobHistory()[0]?.progress).toEqual(expect.arrayContaining([expect.objectContaining({ message: diagnostic })]));
   });
 
@@ -284,5 +406,89 @@ describe("streaming job registry", () => {
     expect(listenLine).not.toHaveBeenCalled();
     expect(listenFinish).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
+  });
+  it("reports a cancelled job as cancelled, never as a failure", async () => {
+    const f = fixture();
+    const started = f.registry.startJob("backup", "friday", "Friday", async (id) => id, { transport: "local" })!;
+    await started.completion;
+    f.line(started.jobId, "Error: something printed while stopping", "stderr");
+    f.finishEvent({ jobId: started.jobId, exitCode: null, cancelled: true });
+    const job = f.registry.getSnapshot().history[0]!;
+    expect(job.status).toBe("cancelled");
+    expect(job.error ?? null).toBeNull();
+    expect(job.errorHint ?? null).toBeNull();
+    expect(job.failureKind ?? null).toBeNull();
+  });
+
+  it("asks the desktop bridge to cancel a running job", async () => {
+    const f = fixture();
+    const started = f.registry.startJob("backup", "friday", "Friday", async (id) => id, { transport: "local" })!;
+    await started.completion;
+    await f.registry.cancelJob(started.jobId);
+    expect(f.cancel).toHaveBeenCalledWith(started.jobId, { transport: "local" });
+  });
+
+  it("reconciles a cancelled native job as cancelled after reopening", async () => {
+    const pending = createJobRecord("setup", { serverId: "friday", target: { transport: "local" } });
+    const registry = createStreamingJobRegistry({
+      isNative: () => true,
+      listenLine: async () => () => undefined,
+      listenFinish: async () => () => undefined,
+      loadPending: () => [pending],
+      reconcile: async (jobId) => ({ jobId, status: "cancelled", exitCode: null, lines: ["Downloading"] }),
+    });
+    await vi.waitFor(() => expect(registry.getSnapshot().history[0]?.status).toBe("cancelled"));
+    expect(registry.getSnapshot().history[0]?.error ?? null).toBeNull();
+  });
+});
+
+describe("SSH job endings", () => {
+  const target = { transport: "ssh" as const, nodeId: "n1", nodeName: "Games box" };
+  async function start(command = "setup") {
+    const test = fixture();
+    const run = deferred<string>();
+    const started = test.registry.startJob(command, "friday", "Friday", () => run.promise, target)!;
+    await vi.waitFor(() => expect(test.listenFinish).toHaveBeenCalled());
+    return { ...test, jobId: started.jobId, job: () => test.registry.getSnapshot().jobs[0]! };
+  }
+
+  it("ssh finish with failure shows connection-lost message and \"may still be running\" hint", async () => {
+    const test = await start();
+    test.line(test.jobId, "client_loop: send disconnect: Broken pipe", "stderr");
+    test.finishEvent({
+      jobId: test.jobId, exitCode: 255,
+      failure: { kind: "connection-lost", host: "games.example", message: "The connection to games.example was lost." },
+    });
+    expect(test.job()).toMatchObject({
+      status: "failed",
+      failureKind: "connection-lost",
+      error: "The connection to Games box was lost; the operation may still be running there",
+      errorHint: "Check the server's status before trying again.",
+    });
+  });
+
+  it("shows any other classified SSH failure as the desktop worded it", async () => {
+    const test = await start();
+    const message = "games.example refused the connection on port 22. Is SSH running there?";
+    test.finishEvent({ jobId: test.jobId, exitCode: 255, failure: { kind: "refused", host: "games.example", message } });
+    expect(test.job()).toMatchObject({ status: "failed", failureKind: "refused", error: message, errorHint: null });
+  });
+
+  it("ssh null exit is failed", async () => {
+    const test = await start();
+    test.finish(test.jobId, null);
+    expect(test.job()).toMatchObject({ status: "failed", failureKind: "interrupted" });
+  });
+
+  it("says a cancelled SSH job may still be running on the machine", async () => {
+    const test = await start();
+    await test.registry.cancelJob(test.jobId);
+    expect(test.cancel).toHaveBeenCalledWith(test.jobId, target);
+    test.finishEvent({ jobId: test.jobId, exitCode: null, cancelled: true });
+    expect(test.job()).toMatchObject({
+      status: "cancelled",
+      error: "The connection was closed, but the operation may still be running on Games box.",
+    });
+    expect(test.job().failureKind).toBeUndefined();
   });
 });

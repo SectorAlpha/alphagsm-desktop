@@ -89,8 +89,9 @@ describe("sshNodes", () => {
       keyLine: "games.example ssh-ed25519 AAA",
     });
 
-    invokeMock.mockResolvedValueOnce("games.example ssh-ed25519 AAA");
-    await expect(api.readSshHostKey("games-1")).resolves.toBe("games.example ssh-ed25519 AAA");
+    const offer = { line: "games.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" };
+    invokeMock.mockResolvedValueOnce(offer);
+    await expect(api.readSshHostKey("games-1")).resolves.toEqual(offer);
     expect(invokeMock).toHaveBeenCalledWith("read_ssh_host_key", { nodeId: "games-1" });
 
     invokeMock.mockResolvedValueOnce([{ nodeId: "games-1", serverId: "cs2" }]);
@@ -204,5 +205,54 @@ describe("sshNodes", () => {
     await expect(listSshNodeServers("games-1")).rejects.toThrow(
       "Host key for games.example is not trusted yet.",
     );
+  });
+
+  it("keeps the kind and fields of a structured bridge failure", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockRejectedValue({
+      kind: "refused",
+      message: "games.example refused the connection on port 22. Is SSH running there?",
+      host: "games.example",
+      port: 22,
+    });
+    const { listSshNodeServers } = await import("./sshNodes");
+    const { sshFailureKind, SshNodeError } = await import("./sshFailure");
+
+    const error = await listSshNodeServers("games-1").catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(SshNodeError);
+    expect(error).toMatchObject({
+      message: "games.example refused the connection on port 22. Is SSH running there?",
+      kind: "refused",
+      details: { host: "games.example", port: 22 },
+    });
+    expect(sshFailureKind(error)).toBe("refused");
+  });
+
+  it("gives a plain string failure no kind", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockRejectedValue("SSH node games-1 was not found.");
+    const { runSshServerCommand } = await import("./sshNodes");
+    const { sshFailureKind } = await import("./sshFailure");
+
+    const error = await runSshServerCommand("games-1", "cs2", "status", null, null).catch(
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toMatchObject({ message: "SSH node games-1 was not found." });
+    expect(sshFailureKind(error)).toBeUndefined();
+  });
+
+  it("reads and replaces a changed host key with both fingerprints", async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue({ oldKeyType: "ssh-rsa", oldFingerprint: "SHA256:old", newKeyType: "ssh-rsa", newFingerprint: "SHA256:new" });
+    const { readSshHostKeyChange, replaceSshHostKey } = await import("./sshNodes");
+
+    await expect(readSshHostKeyChange("games-1")).resolves.toEqual({ oldKeyType: "ssh-rsa", oldFingerprint: "SHA256:old", newKeyType: "ssh-rsa", newFingerprint: "SHA256:new" });
+    expect(invokeMock).toHaveBeenLastCalledWith("read_ssh_host_key_change", { nodeId: "games-1" });
+    await replaceSshHostKey("games-1", "SHA256:old", "SHA256:new");
+    expect(invokeMock).toHaveBeenLastCalledWith("replace_ssh_host_key", {
+      nodeId: "games-1", expectedOldFingerprint: "SHA256:old", newFingerprint: "SHA256:new",
+    });
   });
 });

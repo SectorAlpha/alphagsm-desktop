@@ -125,6 +125,9 @@ beforeEach(() => {
     error: null,
     refresh: vi.fn().mockResolvedValue(undefined),
     retryNode: vi.fn().mockResolvedValue(undefined),
+    saveNode: vi.fn(),
+    suspendNode: vi.fn(),
+    removeNode: vi.fn(),
   };
   mocks.catalog.mockResolvedValue([game("tf2"), game("disabled", false)]);
   mocks.create.mockImplementation(async (id: string) => id);

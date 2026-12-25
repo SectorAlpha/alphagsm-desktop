@@ -58,17 +58,28 @@ pub fn login(base_url: &str, username: &str, password: &str) -> Result<TokenPair
     parse_token_pair(&token_body)
 }
 
-pub fn refresh(base_url: &str, refresh_token: &str) -> Result<TokenPair, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshError {
+    /// The auth server refused the refresh token (400 or 401).
+    Rejected,
+    Unreachable,
+    Failed(String),
+}
+
+pub fn refresh(base_url: &str, refresh_token: &str) -> Result<TokenPair, RefreshError> {
     let base_url = trim_trailing_slashes(base_url);
-    let client = http_client()?;
+    let client = http_client().map_err(RefreshError::Failed)?;
     let response = client
         .post(format!("{base_url}/auth/refresh-token"))
         .header("Accept", "application/json")
         .header("X-REFRESHToken", refresh_token)
         .send()
-        .map_err(|error| error.to_string())?;
-    let body = read_auth_body(response)?;
-    parse_token_pair(&body)
+        .map_err(|_| RefreshError::Unreachable)?;
+    if matches!(response.status().as_u16(), 400 | 401) {
+        return Err(RefreshError::Rejected);
+    }
+    let body = read_auth_body(response).map_err(RefreshError::Failed)?;
+    parse_token_pair(&body).map_err(RefreshError::Failed)
 }
 
 pub fn logout(base_url: &str, access_token: &str, refresh_token: &str) -> Result<(), String> {
@@ -491,7 +502,10 @@ mod tests {
         let (status_base, _status_join) =
             serve_two_responses(vec![http_json(502, "upstream unavailable")]);
         let status_error = refresh(&status_base, "refresh-old").unwrap_err();
-        assert_eq!(status_error, "Alpha Platform auth request failed (502)");
+        assert_eq!(
+            status_error,
+            RefreshError::Failed("Alpha Platform auth request failed (502)".to_string())
+        );
     }
 
     #[test]

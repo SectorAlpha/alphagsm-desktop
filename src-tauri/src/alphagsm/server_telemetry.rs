@@ -1,3 +1,4 @@
+use super::ssh_failure::{classify_ssh_failure, SshFailure};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::Read;
@@ -7,7 +8,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROBE_LIMIT: Duration = Duration::from_secs(6);
+/// Longer than ssh's ConnectTimeout.
+const SSH_PROBE_LIMIT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT: u64 = 65_536;
+const MAX_DIAGNOSTICS: u64 = 8_192;
+const PROBE_TIMED_OUT: &str = "The telemetry check timed out.";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +30,8 @@ struct ProbeOutput {
     success: bool,
     exit_code: Option<i32>,
     stdout: Vec<u8>,
+    /// Kept only for ssh probes, to classify a failure. Never shown as is.
+    stderr: String,
 }
 
 pub fn inspect_local_with_context(
@@ -63,6 +70,7 @@ pub fn inspect_local_with_context(
             }
             _ => return Err("Unsupported telemetry probe.".into()),
         }
+        command.stderr(Stdio::null());
         bounded_output(&mut command, PROBE_LIMIT)
     })
 }
@@ -76,9 +84,68 @@ pub fn inspect_ssh(
     if validate_server_id(server_id).is_err() {
         return ServerTelemetry::unavailable("Choose a registered game server.");
     }
-    collect_telemetry(|operation| {
+    let mut failure = None;
+    let mut report = collect_telemetry(|operation| {
         let args = remote_probe_args(target, known_hosts, server_id, operation)?;
-        bounded_output(Command::new(program).args(args), PROBE_LIMIT)
+        let mut command = Command::new(program);
+        command.args(args).stderr(Stdio::piped());
+        let output = bounded_output(&mut command, SSH_PROBE_LIMIT);
+        // Only the status probe decides whether the machine can be used.
+        if operation == "status" {
+            failure = match &output {
+                // Only ssh's own failures: other statuses come from the node.
+                Ok(output) if matches!(output.exit_code, Some(255) | None) => {
+                    classify_ssh_failure(output.exit_code, &output.stderr, target, false).map(
+                        |failure| {
+                            failure
+                                .knowing_trusted_keys(known_hosts, target)
+                                .user_message()
+                        },
+                    )
+                }
+                Ok(output) if output.exit_code == Some(127) => {
+                    remote_timeout_failure(&output.stderr, &target.host)
+                }
+                Ok(_) => None,
+                Err(error) if error == PROBE_TIMED_OUT => {
+                    classify_ssh_failure(None, "", target, true)
+                        .map(|failure| failure.user_message())
+                }
+                Err(_) => None,
+            };
+        }
+        output
+    });
+    if let Some(message) = failure {
+        report.error = Some(message);
+    }
+    report
+}
+
+/// The probe runs under GNU `timeout`, so exit 127 means either `timeout` could
+/// not start the AlphaGSM binary, or the node has no `timeout` at all.
+fn remote_timeout_failure(stderr: &str, host: &str) -> Option<String> {
+    stderr.lines().find_map(|line| {
+        if let Some(rest) = line.strip_prefix("timeout: failed to run command ") {
+            let (what, _) = rest.rsplit_once(": ")?;
+            let what = what.trim_matches(|c| matches!(c, '\'' | '"' | '‘' | '’'));
+            return Some(
+                SshFailure::RemoteCommandMissing {
+                    what: what.to_string(),
+                    host: host.to_string(),
+                }
+                .user_message(),
+            );
+        }
+        // bash, dash and zsh wording.
+        [
+            ": timeout: command not found",
+            ": timeout: not found",
+            ": command not found: timeout",
+        ]
+        .iter()
+        .any(|suffix| line.ends_with(suffix))
+        .then(|| super::ssh_preflight::missing_timeout_message(host))
     })
 }
 
@@ -124,17 +191,7 @@ fn remote_probe_args(
             .extend(["docker", "info", "--format", "{{.ServerVersion}}"].map(str::to_string)),
         _ => return Err("Unsupported telemetry probe.".into()),
     }
-    let mut args = super::ssh_target::ssh_exec_args(target, known_hosts, &remote_argv)?;
-    let destination_index = args.len() - 3;
-    let limits = [
-        "ConnectTimeout=3",
-        "ConnectionAttempts=1",
-        "ServerAliveInterval=2",
-        "ServerAliveCountMax=1",
-    ]
-    .into_iter()
-    .flat_map(|value| ["-o".to_string(), value.to_string()]);
-    args.splice(destination_index..destination_index, limits);
+    let args = super::ssh_target::ssh_exec_args(target, known_hosts, &remote_argv)?;
     Ok(args)
 }
 
@@ -255,7 +312,6 @@ fn bounded_output(command: &mut Command, limit: Duration) -> Result<ProbeOutput,
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "The telemetry check could not start.".to_string())?;
     supervise_probe(child, limit)
@@ -275,6 +331,18 @@ fn supervise_probe(mut child: Child, limit: Duration) -> Result<ProbeOutput, Str
             .map_err(|_| ());
         let _ = sender.send(result);
     });
+    let (diagnostics_sender, diagnostics) = mpsc::channel();
+    if let Some(mut stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = (&mut stderr).take(MAX_DIAGNOSTICS).read_to_end(&mut bytes);
+            // Keep draining so a chatty stderr cannot block the child.
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            let _ = diagnostics_sender.send(bytes);
+        });
+    } else {
+        drop(diagnostics_sender);
+    }
     let deadline = Instant::now() + limit;
     let mut bytes = None;
     let mut status = None;
@@ -299,7 +367,11 @@ fn supervise_probe(mut child: Child, limit: Duration) -> Result<ProbeOutput, Str
             }
         }
         if let (Some(status), Some(stdout)) = (status, bytes.as_mut()) {
+            let stderr = diagnostics
+                .recv_timeout(Duration::from_millis(200))
+                .unwrap_or_default();
             return Ok(ProbeOutput {
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
                 success: status.success(),
                 exit_code: status.code(),
                 stdout: std::mem::take(stdout),
@@ -307,7 +379,7 @@ fn supervise_probe(mut child: Child, limit: Duration) -> Result<ProbeOutput, Str
         }
         if Instant::now() >= deadline {
             kill_and_reap(&mut child);
-            return Err("The telemetry check timed out.".into());
+            return Err(PROBE_TIMED_OUT.into());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -376,8 +448,11 @@ mod tests {
         )
         .unwrap();
         assert!(args.contains(&"StrictHostKeyChecking=yes".into()));
-        assert!(args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ConnectTimeout=10".into()));
+        assert!(!args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ServerAliveInterval=15".into()));
         assert!(args.contains(&"ConnectionAttempts=1".into()));
+        assert!(SSH_PROBE_LIMIT > Duration::from_secs(10));
         assert!(args.contains(&"UserKnownHostsFile=\"/tmp/known hosts\"".into()));
         assert!(args
             .last()
@@ -500,6 +575,7 @@ mod tests {
             success,
             exit_code: Some(code),
             stdout: stdout.as_bytes().to_vec(),
+            stderr: String::new(),
         })
     }
 
@@ -618,7 +694,7 @@ mod tests {
         let args =
             remote_probe_args(&target, Path::new("known_hosts"), "l4d2", "docker-health").unwrap();
         assert!(args.contains(&"StrictHostKeyChecking=yes".into()));
-        assert!(args.contains(&"ConnectTimeout=3".into()));
+        assert!(args.contains(&"ConnectTimeout=10".into()));
         assert_eq!(args.last().unwrap(), "'timeout' '--signal=TERM' '--kill-after=0.5s' '5s' 'docker' 'info' '--format' '{{.ServerVersion}}'");
         assert!(remote_probe_args(&target, Path::new("known_hosts"), "l4d2", "shell").is_err());
     }
@@ -867,5 +943,120 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(descendant_path);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_classified_ssh_failure_is_the_telemetry_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("telemetry-fail-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let program = root.join("ssh");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho 'ssh: connect to host games.example port 22: Connection refused' >&2\nexit 255\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target =
+            super::super::ssh_target::parse_ssh_target(super::super::ssh_target::SshTargetInput {
+                id: "games".into(),
+                name: "Games".into(),
+                user: "operator".into(),
+                host: "games.example".into(),
+                port: None,
+                identity_file: None,
+                jump: None,
+                remote_bin: None,
+                remote_data_path: None,
+                remote_api_port: None,
+            })
+            .unwrap();
+
+        let report = inspect_ssh(&program, &target, &root.join("known_hosts"), "l4d2");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(report.state, "unavailable");
+        assert_eq!(
+            report.error.as_deref(),
+            Some("games.example refused the connection on port 22. Is SSH running there?")
+        );
+    }
+
+    #[cfg(unix)]
+    fn telemetry_error_for_exit_127(name: &str, stderr: &str) -> Option<String> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("telemetry-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let diagnostics = root.join("stderr");
+        std::fs::write(&diagnostics, stderr).unwrap();
+        let program = root.join("ssh");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\ncat '{}' >&2\nexit 127\n", diagnostics.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target =
+            super::super::ssh_target::parse_ssh_target(super::super::ssh_target::SshTargetInput {
+                id: "games".into(),
+                name: "Games".into(),
+                user: "operator".into(),
+                host: "server.example.com".into(),
+                port: None,
+                identity_file: None,
+                jump: None,
+                remote_bin: None,
+                remote_data_path: None,
+                remote_api_port: None,
+            })
+            .unwrap();
+
+        let report = inspect_ssh(&program, &target, &root.join("known_hosts"), "l4d2");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(report.state, "unavailable");
+        report.error
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_missing_remote_binary_is_named_through_gnu_timeout() {
+        let error = telemetry_error_for_exit_127(
+            "no-bin",
+            include_str!("../../tests/fixtures/ssh/timeout-missing-bin.err"),
+        );
+        assert_eq!(
+            error.as_deref(),
+            Some("/opt/alphagsm/alphagsm wasn't found on server.example.com. Set the full path in this machine's connection settings.")
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_node_without_gnu_timeout_is_told_so() {
+        for stderr in [
+            include_str!("../../tests/fixtures/ssh/no-timeout.err"),
+            "sh: 1: timeout: not found\n",
+            "zsh:1: command not found: timeout\n",
+        ] {
+            assert_eq!(
+                telemetry_error_for_exit_127("no-timeout", stderr).as_deref(),
+                Some("GNU timeout isn't available on server.example.com; status checks won't work until it's installed")
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn another_exit_127_keeps_the_generic_telemetry_error() {
+        assert_eq!(
+            telemetry_error_for_exit_127(
+                "other-127",
+                "env: 'python3': No such file or directory\n"
+            )
+            .as_deref(),
+            Some("Runtime status is unavailable. Try refreshing shortly.")
+        );
     }
 }

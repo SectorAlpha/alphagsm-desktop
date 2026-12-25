@@ -1,3 +1,4 @@
+import type { SshFailureDetails, SshFailureKind } from "../nodes/sshFailure";
 import { invoke } from "@tauri-apps/api/core";
 import type { RuntimeBackend } from "../../domain/models";
 import { isTauriRuntime } from "../../platform/runtime";
@@ -11,12 +12,22 @@ export type LocalConfigFile = {
   exists: boolean;
   contents: string;
   readError: string | null;
+  /** File modified time in milliseconds since the Unix epoch, when the bridge could read it. */
+  modifiedMs?: number | null;
+};
+
+export type WriteConfigResult = {
+  file: LocalConfigFile;
+  /** Problems found in the saved contents. The file is still written. */
+  warnings: string[];
 };
 
 export type LocalServerEntry = {
   id: string;
   path: string;
   module?: string | null;
+  /** The definition file exists but can't be read or parsed. */
+  corrupt?: boolean;
 };
 
 export type LocalGameModule = {
@@ -330,12 +341,15 @@ function assertDesktopRuntime() {
   }
 }
 
-export async function discoverLocalEnvironment(): Promise<LocalEnvironmentDetails> {
+/** `refresh` re-runs the health probes instead of reusing a recent result. */
+export async function discoverLocalEnvironment(refresh = false): Promise<LocalEnvironmentDetails> {
   if (!isTauriRuntime()) {
     return createUnsupportedEnvironment();
   }
 
-  return invoke<LocalEnvironmentDetails>("discover_local_environment");
+  return refresh
+    ? invoke<LocalEnvironmentDetails>("discover_local_environment", { refresh })
+    : invoke<LocalEnvironmentDetails>("discover_local_environment");
 }
 
 export async function inspectLocalSetup(moduleId?: string): Promise<LocalSetupReport> {
@@ -363,9 +377,14 @@ export async function readLocalConfig(
 export async function writeLocalConfig(
   scope: LocalConfigScope,
   contents: string,
-): Promise<LocalConfigFile> {
+  expectedModifiedMs: number | null = null,
+): Promise<WriteConfigResult> {
   assertDesktopRuntime();
-  return invoke<LocalConfigFile>("write_local_config", { scope, contents });
+  return invoke<WriteConfigResult>("write_local_config", {
+    scope,
+    contents,
+    expectedModifiedMs,
+  });
 }
 
 export async function readLocalServerDetails(
@@ -620,6 +639,20 @@ export async function connectLocalServerConsole(
   });
 }
 
+/**
+ * Tells the desktop bridge the console listeners are registered. Output and exit that
+ * arrived since connecting are delivered only after this, so none of it is lost.
+ */
+export async function markLocalServerConsoleReady(sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_ONLY_SERVER_MESSAGE);
+  }
+
+  await invoke("local_server_console_ready", {
+    sessionId,
+  });
+}
+
 export async function sendLocalServerConsoleInput(
   sessionId: string,
   input: string,
@@ -802,12 +835,27 @@ export type JobLineEvent = {
   jobId: string;
   line: string;
   stream: "stdout" | "stderr";
+  /** A redrawn progress line: the next one from the same stream replaces it. */
+  replace?: boolean;
 };
 
 export type JobFinishEvent = {
   jobId: string;
   exitCode: number | null;
+  /** The user cancelled this job; it is not a failure. */
+  cancelled?: boolean;
+  /** A classified SSH failure; only SSH jobs send it. */
+  failure?: { kind: SshFailureKind; message: string } & SshFailureDetails;
 };
+
+/**
+ * Stop a running local job. Start and restart are refused, because stopping
+ * them part-way could stop the game server they launched.
+ */
+export async function cancelLocalJob(jobId: string): Promise<void> {
+  assertDesktopRuntime();
+  await invoke<void>("cancel_local_job", { jobId });
+}
 
 /**
  * Start a server command as a streaming job.

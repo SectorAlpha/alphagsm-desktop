@@ -25,7 +25,9 @@ pub mod server_telemetry;
 pub mod settings;
 pub mod setup_checks;
 pub mod ssh_nodes;
+pub mod ssh_failure;
 pub mod ssh_inventory;
+pub mod ssh_preflight;
 pub mod ssh_provision;
 pub mod ssh_session;
 pub mod ssh_target;
@@ -34,6 +36,7 @@ pub mod server_connection;
 
 pub mod operation_lock;
 pub mod game_requirements;
+pub(crate) mod health;
 pub mod server_installation;
 pub mod first_start;
 pub mod windows_docker;
