@@ -1,10 +1,12 @@
 use super::catalog::LocalGameModule;
 use super::ssh_failure::{classify_ssh_failure, SshError};
 use super::ssh_inventory::DISCOVERY_DEADLINE;
-use super::ssh_session::{capture_ssh, spawn_streaming_ssh, StreamOptions};
+use super::ssh_session::{
+    capture_ssh_with_input, parse_framed, spawn_streaming_ssh, StreamOptions,
+};
 use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde_json::{json, Value};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use tauri::Emitter;
 const HELPER: &str = include_str!("ssh_provision_helper.py");
 const FOLDER_GUARD: &str = include_str!("../../scripts/installation_folder_guard.py");
 const CATALOG_OUTPUT_LIMIT: usize = 4 * 1_048_576;
+const FRAME: &str = "ALPHAGSM-JSON:";
 
 #[derive(Clone, Copy)]
 pub enum ProvisionAction<'a> {
@@ -65,6 +68,17 @@ pub fn validate_remote_install_directory(folder: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The program sent to the node's `python3 -` on stdin. It holds its own source
+/// as a literal (a JSON string is a valid Python one) because the helper may
+/// restart itself under AlphaGSM's Python and stdin cannot be read twice.
+fn helper_script() -> Vec<u8> {
+    let source = Value::from(format!("{FOLDER_GUARD}\n{HELPER}"));
+    format!(
+        "_ALPHAGSM_SOURCE = {source}\nexec(compile(_ALPHAGSM_SOURCE, '<alphagsm-provision>', 'exec'))\n"
+    )
+    .into_bytes()
+}
+
 fn helper_argv(
     target: &SshTarget,
     mode: &str,
@@ -76,8 +90,8 @@ fn helper_argv(
     vec![
         "python3".into(),
         "-u".into(),
-        "-c".into(),
-        format!("{FOLDER_GUARD}\n{HELPER}"),
+        // Not -I: that would hide packages AlphaGSM installed for this user.
+        "-".into(),
         mode.into(),
         target.remote_bin.clone(),
         target.remote_data_path.clone(),
@@ -103,9 +117,13 @@ pub fn default_remote_installation_folder(
         None,
     ));
     let args = ssh_exec_args(target, known_hosts, &remote)?;
-    let bytes = bounded_folder_discovery(Command::new(program).args(args), DISCOVERY_DEADLINE)?;
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| "The SSH node returned an invalid installation folder.".to_string())?;
+    let bytes = bounded_folder_discovery(
+        Command::new(program).args(args),
+        helper_script(),
+        DISCOVERY_DEADLINE,
+    )?;
+    let value: Value = parse_framed(&String::from_utf8_lossy(&bytes), FRAME)
+        .ok_or_else(|| "The SSH node returned an invalid installation folder.".to_string())?;
     let folder = value
         .get("folder")
         .and_then(Value::as_str)
@@ -114,7 +132,11 @@ pub fn default_remote_installation_folder(
     Ok(folder.into())
 }
 
-fn bounded_folder_discovery(command: &mut Command, limit: Duration) -> Result<Vec<u8>, String> {
+fn bounded_folder_discovery(
+    command: &mut Command,
+    input: Vec<u8>,
+    limit: Duration,
+) -> Result<Vec<u8>, String> {
     super::runtime_paths::configure_background_command(command);
     #[cfg(unix)]
     {
@@ -122,11 +144,16 @@ fn bounded_folder_discovery(command: &mut Command, limit: Duration) -> Result<Ve
         command.process_group(0);
     }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "The SSH installation folder could not be inspected.".to_string())?;
+    let mut stdin = child.stdin.take().expect("piped helper input");
+    // From a thread, so a process that never reads cannot outlast the deadline.
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
     let pipe = child.stdout.take().expect("piped folder discovery");
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -200,9 +227,10 @@ pub fn list_remote_game_modules(
         known_hosts,
         &helper_argv(target, "catalog", "", "", false, None),
     )?;
-    let output = capture_ssh(
+    let output = capture_ssh_with_input(
         program,
         &args,
+        Some(&helper_script()),
         target,
         DISCOVERY_DEADLINE,
         CATALOG_OUTPUT_LIMIT,
@@ -224,8 +252,10 @@ pub fn list_remote_game_modules(
             diagnostic
         }));
     }
-    let entries: Vec<LocalGameModule> = serde_json::from_slice(&output.stdout)
-        .map_err(|_| "Remote AlphaGSM module catalog returned an invalid response.".to_string())?;
+    let entries: Vec<LocalGameModule> =
+        parse_framed(&String::from_utf8_lossy(&output.stdout), FRAME).ok_or_else(|| {
+            "Remote AlphaGSM module catalog returned an invalid response.".to_string()
+        })?;
     for entry in &entries {
         validate_id(&entry.id, "Module id")?;
     }
@@ -324,6 +354,7 @@ where
             cancellable: true,
             classify_remote_status: false,
             known_hosts: known_hosts.to_path_buf(),
+            input: Some(helper_script()),
         },
     );
     if let Err(error) = &result {
@@ -356,7 +387,7 @@ mod tests {
 
     #[test]
     fn ssh_default_folder_is_home_based_and_uses_fixed_bounded_trusted_probe() {
-        let (root, program, target) = fixture("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '%s\\n' '{\"folder\":\"/home/operator/AlphaGSM/servers\"}'\n");
+        let (root, program, target) = fixture("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '%s\\n' 'Welcome!' 'ALPHAGSM-JSON:{\"folder\":\"/home/operator/AlphaGSM/servers\"}' 'logout'\n");
         let folder =
             default_remote_installation_folder(&program, &target, &root.join("known_hosts"))
                 .unwrap();
@@ -373,10 +404,12 @@ mod tests {
         let (root, program, _) =
             fixture("#!/bin/sh\nprintf '%s' \"$$\" > \"$(dirname \"$0\")/pid\"\nsleep 60\n");
         let began = Instant::now();
-        assert!(
-            bounded_folder_discovery(&mut Command::new(&program), Duration::from_millis(100))
-                .is_err()
-        );
+        assert!(bounded_folder_discovery(
+            &mut Command::new(&program),
+            helper_script(),
+            Duration::from_millis(100)
+        )
+        .is_err());
         assert!(began.elapsed() < Duration::from_secs(2));
         let pid: i32 = fs::read_to_string(root.join("pid"))
             .unwrap()
@@ -493,7 +526,7 @@ mod tests {
 
     #[test]
     fn ssh_provision_catalog_uses_fixed_quoted_helper_and_strict_saved_destination() {
-        let (root, program, target) = fixture("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '%s\\n' '[{\"id\":\"tf2\",\"displayName\":\"Tf2\",\"namespace\":null,\"aliases\":[\"teamfortress2\"],\"supported\":true,\"disabledReason\":null}]'\n");
+        let (root, program, target) = fixture("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '%s\\n' 'Welcome!' 'ALPHAGSM-JSON:[{\"id\":\"tf2\",\"displayName\":\"Tf2\",\"namespace\":null,\"aliases\":[\"teamfortress2\"],\"supported\":true,\"disabledReason\":null}]' 'logout'\n");
         let modules =
             list_remote_game_modules(&program, &target, &root.join("known_hosts")).unwrap();
         assert_eq!(modules[0].id, "tf2");
@@ -501,7 +534,7 @@ mod tests {
         let args = fs::read_to_string(root.join("args")).unwrap();
         assert!(args.contains("StrictHostKeyChecking=yes"));
         assert!(args.contains("BatchMode=yes"));
-        assert!(args.contains("ubuntu@games.example\n--\n'python3' '-u' '-c' "));
+        assert!(args.contains("ubuntu@games.example\n--\n'python3' '-u' '-' 'catalog'"));
         assert!(args.contains(
             "'catalog' '/home/ubuntu/.local/bin/alphagsm' '.alphagsm/conf' '' '' 'false'"
         ));
@@ -524,6 +557,45 @@ mod tests {
             "{error}"
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ssh_provision_catalog_with_a_broken_frame_is_an_error_not_a_panic() {
+        let (root, program, target) =
+            fixture("#!/bin/sh\nprintf '%s\\n' 'ALPHAGSM-JSON:[{' 'motd'\n");
+        let error =
+            list_remote_game_modules(&program, &target, &root.join("known_hosts")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Remote AlphaGSM module catalog returned an invalid response."
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Runs the real helper, delivered on stdin as ssh would deliver it.
+    #[test]
+    fn ssh_provision_helper_runs_from_stdin() {
+        let (root, program, target) = fixture(
+            "#!/bin/sh\necho banner\nHOME=/srv/operator exec python3 -u - installation-folder '' '' '' '' false\n",
+        );
+        assert!(helper_script().is_ascii());
+        assert_eq!(
+            default_remote_installation_folder(&program, &target, &root.join("known_hosts"))
+                .unwrap(),
+            "/srv/operator/AlphaGSM/servers"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ssh_provision_streaming_sends_the_helper_on_stdin() {
+        let (events, _) = stream_events(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nhead -n 1 | cut -c 1-20\ncat > /dev/null\n",
+            true,
+        );
+        assert!(events
+            .iter()
+            .any(|(_, payload)| payload["line"] == "_ALPHAGSM_SOURCE = \""));
     }
 
     fn stream_events(script: &str, setup: bool) -> (Vec<(String, Value)>, String) {

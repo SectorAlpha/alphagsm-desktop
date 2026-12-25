@@ -54,8 +54,12 @@ def _source_modules(src):
             if Path(module.__file__).resolve() != src / relative:
                 raise ValueError("different runtime source")
         return server_module, runtime, state_io, core
-    except Exception:
-        raise InstallationFolderError("A readable source-backed AlphaGSM runtime is required to honor the installation folder.") from None
+    except Exception as error:
+        message = "A readable source-backed AlphaGSM runtime is required to honor the installation folder."
+        missing = error.name if isinstance(error, ModuleNotFoundError) else None
+        if missing and all(part.isidentifier() for part in missing.split(".")):
+            message += " Python module not found: " + missing[:200] + "."
+        raise InstallationFolderError(message) from None
 
 
 def preflight_install_directory(src, folder, new=False):

@@ -1,7 +1,7 @@
 //! The "Test connection" check for a saved SSH machine.
 
 use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
-use super::ssh_session::capture_ssh_with_input;
+use super::ssh_session::{capture_ssh_with_input, parse_framed};
 use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde::{Deserialize, Serialize, Serializer};
 use std::path::Path;
@@ -163,13 +163,8 @@ fn test_ssh_target_within(
     }
 }
 
-/// The last framed line, so banners and MOTD text around it are ignored.
 fn parse_facts(stdout: &str) -> Option<Facts> {
-    let line = stdout
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(FRAME))?;
-    serde_json::from_str(line).ok()
+    parse_framed(stdout, FRAME)
 }
 
 fn failed<T>(detail: impl Into<String>) -> Check<T> {

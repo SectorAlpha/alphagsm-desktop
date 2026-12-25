@@ -17,6 +17,18 @@ GUARD = REPO / "src-tauri/scripts/installation_folder_guard.py"
 RUNTIME = REPO / "src-tauri/resources/runtime/AlphaGSM"
 
 
+def framed(stdout):
+    """The JSON of the last framed line, as the desktop reads it."""
+    lines = [line for line in stdout.splitlines() if line.startswith("ALPHAGSM-JSON:")]
+    return json.loads(lines[-1][len("ALPHAGSM-JSON:"):])
+
+
+def script():
+    """The program the desktop writes to the node's `python3 -u -` stdin."""
+    source = json.dumps(GUARD.read_text() + "\n" + HELPER.read_text())
+    return "_ALPHAGSM_SOURCE = " + source + "\nexec(compile(_ALPHAGSM_SOURCE, '<alphagsm-provision>', 'exec'))\n"
+
+
 class ProvisionHelperTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -67,7 +79,7 @@ if action == 'setup' or 'setup' in rest:
         self.env.pop("ALPHAGSM_USERCONFIG_LOCATION", None)
 
     def argv(self, mode="catalog", sid="", module="", setup=False, data=None, binary="alphagsm", install_directory=None):
-        args = [sys.executable, "-u", "-c", GUARD.read_text() + "\n" + HELPER.read_text(), mode, binary, data or ".alphagsm/conf", sid, module, "true" if setup else "false"]
+        args = [sys.executable, "-u", "-", mode, binary, data or ".alphagsm/conf", sid, module, "true" if setup else "false"]
         if install_directory is not None:
             args.append(install_directory)
         return args
@@ -115,7 +127,7 @@ def main(binary, args):
         self.env["HOME"] = str(self.home)
         result = self.run_helper("installation-folder", binary="missing")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"folder": str(self.home / "AlphaGSM/servers")})
+        self.assertEqual(framed(result.stdout), {"folder": str(self.home / "AlphaGSM/servers")})
         self.assertFalse(self.calls.exists())
 
     def test_create_persists_exact_directory_between_separate_create_and_setup(self):
@@ -236,7 +248,7 @@ def main(binary, args):
         self.assertEqual(definition.read_bytes(), original)
 
     def run_helper(self, *args, **kwargs):
-        return subprocess.run(self.argv(*args, **kwargs), cwd=self.home, env=self.env, text=True, capture_output=True, timeout=10)
+        return subprocess.run(self.argv(*args, **kwargs), input=script(), cwd=self.home, env=self.env, text=True, capture_output=True, timeout=10)
 
     def assert_failure(self, result, phrase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -246,7 +258,7 @@ def main(binary, args):
         (self.root / "disabled_servers.conf").write_text("rust\tTemporarily disabled\n")
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), [
+        self.assertEqual(framed(result.stdout), [
             {"id": "rust", "displayName": "Rust", "namespace": None, "aliases": [], "supported": False, "disabledReason": "Temporarily disabled"},
             {"id": "tf2", "displayName": "Tf2", "namespace": None, "aliases": ["teamfortress2"], "supported": True, "disabledReason": None},
         ])
@@ -355,8 +367,12 @@ def main(binary, args):
 
     def test_overlapping_creates_register_exactly_once(self):
         self.env["CREATE_DELAY"] = "0.3"
-        first = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        second = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        second = subprocess.Popen(self.argv("create", "overlap", "tf2"), cwd=self.home, env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for process in (first, second):
+            process.stdin.write(script())
+            process.stdin.close()
+            process.stdin = None
         first.communicate(timeout=10)
         second.communicate(timeout=10)
         self.assertEqual(sorted([first.returncode, second.returncode]), [0, 1])
