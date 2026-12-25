@@ -648,7 +648,7 @@ describe("SshMachinesSection", () => {
     listSshNodesMock.mockResolvedValue([sshNode()]);
     testSshNodeMock.mockResolvedValue(sshHealth({
       python: { ok: false, detail: "python3 3.9+ is required on games.example (found 3.8.10)", value: null },
-      timeoutCmd: { ok: false, detail: "GNU timeout isn't available on games.example; status checks will use a slower fallback", value: null },
+      timeoutCmd: { ok: false, detail: "GNU timeout isn't available on games.example; status checks won't work until it's installed", value: null },
     }));
     renderSection();
     await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
@@ -658,7 +658,7 @@ describe("SshMachinesSection", () => {
     expect(connection).toHaveTextContent("ConnectionOKConnected to games.example");
     expect(alphagsm).toHaveTextContent("AlphaGSMOKAlphaGSM 1.4.0 found at /usr/bin/alphagsm");
     expect(python).toHaveTextContent("PythonProblempython3 3.9+ is required on games.example (found 3.8.10)");
-    expect(timeout).toHaveTextContent("GNU timeoutWarning");
+    expect(timeout).toHaveTextContent("GNU timeoutProblem");
     expect(data).toHaveTextContent("Data folderOK");
   });
 
