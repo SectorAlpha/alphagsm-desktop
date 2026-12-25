@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SshNode, SshNodeServer } from "../../domain/models";
 import { createJobRecord } from "../jobs/jobStore";
+import { SshNodeError } from "./sshFailure";
 import { useSshFleet } from "./useSshFleet";
 
 const { listNodes, listServers, desktop, sharedJobs } = vi.hoisted(() => ({
@@ -60,10 +61,35 @@ describe("useSshFleet", () => {
     expect(result.current.inventoryByNode.a.servers).toEqual(inventory("a", "tf2-main"));
     listServers.mockResolvedValue(inventory("b", "cs2"));
     await act(async () => { await result.current.retryNode("b"); });
-    expect(result.current.inventoryByNode.b).toEqual({ servers: inventory("b", "cs2"), loading: false, error: null });
+    expect(result.current.inventoryByNode.b).toEqual({ servers: inventory("b", "cs2"), loading: false, error: null, attempt: expect.any(Number), lastSeen: expect.any(Number) });
     expect(result.current.inventoryByNode.a.servers).toEqual(inventory("a", "tf2-main"));
     expect(listNodes).toHaveBeenCalledTimes(1);
     expect(listServers.mock.calls.filter(([id]) => id === "a")).toHaveLength(1);
+  });
+
+  it("keeps the last known servers and when they were seen after a machine fails", async () => {
+    listNodes.mockResolvedValue([node("a")]);
+    listServers.mockResolvedValue(inventory("a", "tf2-main"));
+    const { result } = renderFleet();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const seen = result.current.inventoryByNode.a.lastSeen;
+    expect(seen).toEqual(expect.any(Number));
+    listServers.mockRejectedValueOnce(new SshNodeError("a.example didn't respond in time.", "timed-out", {}));
+    await act(async () => { await result.current.retryNode("a"); });
+    expect(result.current.inventoryByNode.a).toMatchObject({
+      servers: inventory("a", "tf2-main"), lastSeen: seen, kind: "timed-out", error: "a.example didn't respond in time.",
+    });
+  });
+
+  it("drops a machine's old inventory when its connection is saved, and skips it in a pending refresh", async () => {
+    const saved = deferred<SshNode[]>();
+    listNodes.mockReturnValue(saved.promise);
+    listServers.mockResolvedValue(inventory("b", "cs2"));
+    const { result } = renderFleet();
+    await act(async () => { result.current.saveNode(node("b")); });
+    await act(async () => { saved.resolve([node("a")]); });
+    expect(result.current.nodes.map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(listServers.mock.calls.filter(([id]) => id === "b")).toHaveLength(1);
   });
 
   it("retains successful inventories when refreshing the saved machine list fails", async () => {

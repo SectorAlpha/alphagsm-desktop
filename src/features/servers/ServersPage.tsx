@@ -362,8 +362,13 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         </div>}
         {failedNodes.map((node) => <section key={node.id} className="status-banner status-banner-error">
           <h3>{node.name}</h3><p role="alert">{sshFleet.inventoryByNode[node.id].error}</p>
-          <div className="button-row"><button className="action-button action-button-secondary" type="button"
-            disabled={sshFleet.inventoryByNode[node.id].loading} onClick={() => void sshFleet.retryNode(node.id)}>Retry</button>
+          {sshFleet.inventoryByNode[node.id].lastSeen && sshFleet.inventoryByNode[node.id].servers.length > 0
+            ? <p className="panel-copy">Servers shown from this machine: Last seen {new Date(sshFleet.inventoryByNode[node.id].lastSeen!).toLocaleTimeString()}</p>
+            : null}
+          <div className="button-row">{sshFleet.inventoryByNode[node.id].kind === "client-missing" ? null
+            : <button className="action-button action-button-secondary" type="button"
+              disabled={sshFleet.inventoryByNode[node.id].loading} onClick={() => void sshFleet.retryNode(node.id)}>
+              {sshFleet.inventoryByNode[node.id].kind === "still-running" ? "Check status" : "Retry"}</button>}
             <Link className="action-button action-button-secondary" to={`/nodes${scenarioSearch}#ssh-machines`}>Connection settings</Link>
           </div>
         </section>)}

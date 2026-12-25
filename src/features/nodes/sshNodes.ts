@@ -79,6 +79,24 @@ export async function readSshHostKey(nodeId: string): Promise<string> {
   return invokeSsh<string>("read_ssh_host_key", { nodeId });
 }
 
+export type SshHostKeyChange = {
+  oldFingerprint: string;
+  newFingerprint: string;
+};
+
+export async function readSshHostKeyChange(nodeId: string): Promise<SshHostKeyChange> {
+  return invokeSsh<SshHostKeyChange>("read_ssh_host_key_change", { nodeId });
+}
+
+/** Only call this for an explicit user action that showed both fingerprints. */
+export async function replaceSshHostKey(
+  nodeId: string,
+  expectedOldFingerprint: string,
+  newFingerprint: string,
+): Promise<void> {
+  await invokeSsh<void>("replace_ssh_host_key", { nodeId, expectedOldFingerprint, newFingerprint });
+}
+
 export async function listSshNodeServers(nodeId: string): Promise<SshNodeServer[]> {
   return invokeSsh<SshNodeServer[]>("list_ssh_node_servers", { nodeId });
 }

@@ -139,6 +139,56 @@ pub fn remember_host_key(
     publish_private_file(known_hosts, &bytes)
 }
 
+/// The fingerprint of the key trusted for this host, as `ssh-keygen -l` prints it.
+pub fn trusted_host_key_fingerprint(known_hosts: &Path, host: &str, port: u16) -> Option<String> {
+    let contents = fs::read_to_string(known_hosts).ok()?;
+    let raw_key = parse_key_line(find_host_line(&contents, host, port)?, host, port).ok()?;
+    Some(openssh_fingerprint(&raw_key))
+}
+
+pub fn host_key_line_fingerprint(key_line: &str, host: &str, port: u16) -> Result<String, String> {
+    let raw_key = parse_key_line(one_key_line(key_line)?, host, port)?;
+    Ok(openssh_fingerprint(&raw_key))
+}
+
+/// Replaces the trusted key for one host. Refuses unless the trusted key is still
+/// the one whose fingerprint the user was shown.
+pub fn replace_host_key(
+    known_hosts: &Path,
+    host: &str,
+    port: u16,
+    expected_old_fingerprint: &str,
+    key_line: &str,
+) -> Result<(), String> {
+    let line = one_key_line(key_line)?;
+    validate_literal_host(host)?;
+    parse_key_line(line, host, port)?;
+    let _guard = host_key_lock()
+        .lock()
+        .map_err(|_| "SSH host key store is poisoned.".to_string())?;
+    if trusted_host_key_fingerprint(known_hosts, host, port).as_deref()
+        != Some(expected_old_fingerprint)
+    {
+        return Err(trusted_key_moved(host));
+    }
+    let contents = fs::read_to_string(known_hosts).map_err(|error| error.to_string())?;
+    let marker = host_marker(host, port);
+    let mut bytes = Vec::new();
+    for kept in contents.lines().filter(|kept| !kept.starts_with(&marker)) {
+        bytes.extend_from_slice(kept.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes.extend_from_slice(line.as_bytes());
+    bytes.push(b'\n');
+    publish_private_file(known_hosts, &bytes)
+}
+
+pub fn trusted_key_moved(host: &str) -> String {
+    format!(
+        "The trusted host key for {host} has changed since you reviewed it. Nothing was replaced."
+    )
+}
+
 pub fn host_key_state(known_hosts: &Path, host: &str, port: u16) -> HostKeyState {
     let Ok(contents) = fs::read_to_string(known_hosts) else {
         return HostKeyState::Unknown;
@@ -344,6 +394,25 @@ fn base64_digit(byte: u8) -> Option<u8> {
 fn fingerprint_of(raw_key: &[u8]) -> String {
     // Lowercase hex of the decoded key bytes. This is not `ssh-keygen -l`.
     format!("SHA256:{:x}", Sha256::digest(raw_key))
+}
+
+fn openssh_fingerprint(raw_key: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digest = Sha256::digest(raw_key);
+    let mut encoded = String::from("SHA256:");
+    for chunk in digest.chunks(3) {
+        let packed = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |packed, (index, byte)| {
+                packed | u32::from(*byte) << (16 - 8 * index)
+            });
+        // One character per started group of six bits; no padding.
+        for index in 0..=chunk.len() {
+            encoded.push(ALPHABET[(packed >> (18 - 6 * index) & 63) as usize] as char);
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]
@@ -806,5 +875,54 @@ mod tests {
         let empty_dir = temp_dir("ssh-nodes-empty-file");
         fs::write(empty_dir.join("ssh-nodes.json"), "").unwrap();
         assert!(load_nodes(&empty_dir).is_err());
+    }
+
+    const OLD_LINE: &str = "games.example ssh-ed25519 aGVsbG8=";
+    const NEW_LINE: &str = "games.example ssh-ed25519 d29ybGQ=";
+
+    #[test]
+    fn displayed_fingerprints_use_the_openssh_form() {
+        // SHA256("hello"), base64 without padding, as `ssh-keygen -l` prints it.
+        assert_eq!(
+            host_key_line_fingerprint(OLD_LINE, "games.example", 22).unwrap(),
+            "SHA256:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ"
+        );
+    }
+
+    #[test]
+    fn replace_refuses_when_old_fingerprint_differs() {
+        let dir = temp_dir("ssh-replace");
+        let known_hosts = dir.join("ssh-known-hosts");
+        remember_host_key(&known_hosts, "games.example", 22, OLD_LINE).unwrap();
+        remember_host_key(
+            &known_hosts,
+            "other.example",
+            22,
+            "other.example ssh-ed25519 aGVsbG8=",
+        )
+        .unwrap();
+        let before = fs::read_to_string(&known_hosts).unwrap();
+        let wrong = host_key_line_fingerprint(NEW_LINE, "games.example", 22).unwrap();
+
+        let error =
+            replace_host_key(&known_hosts, "games.example", 22, &wrong, NEW_LINE).unwrap_err();
+
+        assert!(error.contains("changed since"), "{error}");
+        assert_eq!(fs::read_to_string(&known_hosts).unwrap(), before);
+
+        let old = trusted_host_key_fingerprint(&known_hosts, "games.example", 22).unwrap();
+        replace_host_key(&known_hosts, "games.example", 22, &old, NEW_LINE).unwrap();
+        let stored = fs::read_to_string(&known_hosts).unwrap();
+        assert!(stored.contains(NEW_LINE));
+        assert!(!stored.contains(OLD_LINE));
+        assert!(stored.contains("other.example ssh-ed25519 aGVsbG8="));
+    }
+
+    #[test]
+    fn replace_refuses_a_host_that_was_never_trusted() {
+        let dir = temp_dir("ssh-replace-unknown");
+        let known_hosts = dir.join("ssh-known-hosts");
+        assert!(replace_host_key(&known_hosts, "games.example", 22, "SHA256:x", NEW_LINE).is_err());
+        assert!(!known_hosts.exists());
     }
 }

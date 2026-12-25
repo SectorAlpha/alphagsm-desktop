@@ -17,6 +17,7 @@ import {
   setupSshServerStreaming,
   type SshServerCommandName,
 } from "./sshNodes";
+import { sshFailureKind } from "./sshFailure";
 
 const SSH_COMMANDS: Array<{
   command: SshServerCommandName;
@@ -94,6 +95,8 @@ function SshServerActionView() {
   }, [setupJob]);
   const [result, setResult] = useState<LocalServerCommandResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The command outlasted its deadline and may still be running on the machine.
+  const [stillRunning, setStillRunning] = useState(false);
   const [pendingCommand, setPendingCommand] =
     useState<SshServerCommandName | null>(null);
   const sshConsole = useSshServerConsole(native, nodeId, serverId);
@@ -118,6 +121,7 @@ function SshServerActionView() {
     commandInFlight.current = true;
     setPendingCommand(command);
     setError(null);
+    setStillRunning(false);
     setResult(null);
     try {
       const nextResult = await runSshServerCommand(
@@ -144,6 +148,7 @@ function SshServerActionView() {
       startTransition(() => {
         setPendingCommand(null);
         setError(actionErrorMessage(commandError));
+        setStillRunning(sshFailureKind(commandError) === "still-running");
       });
     } finally {
       commandInFlight.current = false;
@@ -155,6 +160,7 @@ function SshServerActionView() {
     setupInFlight.current = true;
     setCheckingSetup(true);
     setError(null);
+    setStillRunning(false);
     setResult(null);
     let started: string | null = null;
     try {
@@ -316,6 +322,16 @@ function SshServerActionView() {
             {error || sshConsole.error ? (
               <div className="status-banner status-banner-error" role="alert">
                 {error ?? sshConsole.error}
+                {error && stillRunning ? (
+                  <button
+                    className="action-button action-button-secondary"
+                    disabled={pendingCommand !== null}
+                    onClick={() => void handleCommand("status")}
+                    type="button"
+                  >
+                    Check server status
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

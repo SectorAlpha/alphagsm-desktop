@@ -113,6 +113,8 @@ fn main() {
             commands::ssh_nodes::delete_ssh_node,
             commands::ssh_nodes::trust_ssh_host_key,
             commands::ssh_nodes::read_ssh_host_key,
+            commands::ssh_nodes::read_ssh_host_key_change,
+            commands::ssh_nodes::replace_ssh_host_key,
             commands::ssh_nodes::list_ssh_node_servers,
             commands::ssh_nodes::list_ssh_game_modules,
             commands::ssh_nodes::create_ssh_server_streaming,

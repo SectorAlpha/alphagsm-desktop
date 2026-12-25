@@ -3,7 +3,10 @@ use crate::alphagsm::catalog::LocalGameModule;
 use crate::alphagsm::console::find_command_in_path;
 use crate::alphagsm::console_session::ConsoleLaunchResult;
 use crate::alphagsm::discovery::DiscoveryContext;
-use crate::alphagsm::ssh_nodes::{load_nodes, remember_host_key, save_nodes};
+use crate::alphagsm::ssh_nodes::{
+    host_key_line_fingerprint, load_nodes, remember_host_key, replace_host_key, save_nodes,
+    trusted_host_key_fingerprint, trusted_key_moved,
+};
 use crate::alphagsm::ssh_inventory::{capture, CaptureError, DISCOVERY_DEADLINE};
 use crate::alphagsm::ssh_failure::{SshError, SshFailure};
 use crate::alphagsm::ssh_provision::{
@@ -49,6 +52,13 @@ pub struct SshNodeServer {
     pub server_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub module_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SshHostKeyChange {
+    pub old_fingerprint: String,
+    pub new_fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -124,6 +134,48 @@ pub fn read_ssh_host_key(app: tauri::AppHandle, node_id: String) -> Result<Strin
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh-keyscan")?;
     Ok(read_ssh_host_key_in(&dir, &program, &node_id)?)
+}
+
+/// The trusted and the offered fingerprint of a node whose host key changed.
+/// Nothing is written.
+#[tauri::command]
+pub async fn read_ssh_host_key_change(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<SshHostKeyChange, SshError> {
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let program = resolve_command(&context, "ssh-keyscan")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(read_ssh_host_key_change_in(&dir, &program, &node_id)?)
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH host key scan task failed.".to_string()))?
+}
+
+/// Only for an explicit user action that showed both fingerprints.
+#[tauri::command]
+pub async fn replace_ssh_host_key(
+    app: tauri::AppHandle,
+    node_id: String,
+    expected_old_fingerprint: String,
+    new_fingerprint: String,
+) -> Result<(), SshError> {
+    let _activity = super::update_activity::begin_job()?;
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let program = resolve_command(&context, "ssh-keyscan")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(replace_ssh_host_key_in(
+            &dir,
+            &program,
+            &node_id,
+            &expected_old_fingerprint,
+            &new_fingerprint,
+        )?)
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH host key replacement task failed.".to_string()))?
 }
 
 #[tauri::command]
@@ -436,6 +488,55 @@ fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<Str
         node.jump.as_deref(),
         &known_hosts_path(dir),
         node.identity_file.as_deref(),
+    )
+}
+
+fn read_ssh_host_key_change_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+) -> Result<SshHostKeyChange, String> {
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let old_fingerprint =
+        trusted_host_key_fingerprint(&known_hosts_path(dir), &node.host, node.port)
+            .ok_or_else(|| format!("No trusted host key is saved for {}.", node.host))?;
+    let offered = read_ssh_host_key_in(dir, program, node_id)?;
+    Ok(SshHostKeyChange {
+        old_fingerprint,
+        new_fingerprint: host_key_line_fingerprint(&offered, &node.host, node.port)?,
+    })
+}
+
+fn replace_ssh_host_key_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+    expected_old_fingerprint: &str,
+    new_fingerprint: &str,
+) -> Result<(), String> {
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let known_hosts = known_hosts_path(dir);
+    if trusted_host_key_fingerprint(&known_hosts, &node.host, node.port).as_deref()
+        != Some(expected_old_fingerprint)
+    {
+        return Err(trusted_key_moved(&node.host));
+    }
+    // Scan again, so only the key the user saw can be saved.
+    let offered = read_ssh_host_key_in(dir, program, node_id)?;
+    if host_key_line_fingerprint(&offered, &node.host, node.port)? != new_fingerprint {
+        return Err(format!(
+            "{} now offers a different key from the one you reviewed. Nothing was replaced.",
+            node.host
+        ));
+    }
+    replace_host_key(
+        &known_hosts,
+        &node.host,
+        node.port,
+        expected_old_fingerprint,
+        &offered,
     )
 }
 
@@ -1671,5 +1772,61 @@ while true; do sleep 30; done
         let missing_forward = stop_ssh_node_forward_with(&sessions, "games-1").unwrap_err();
         assert_eq!(missing_forward, "SSH forward for games-1 was not found.");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replacing_a_host_key_needs_the_trusted_and_the_offered_fingerprints_the_user_saw() {
+        let root = temp_dir("ssh-cmd-replace");
+        let dir = root.join("config");
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        trust_ssh_host_key_in(&dir, "games-1", "games.example ssh-ed25519 aGVsbG8=").unwrap();
+        let program = root.join("ssh-keyscan");
+        write_executable(
+            &program,
+            "#!/bin/sh\nprintf '%s\\n' 'games.example ssh-ed25519 d29ybGQ='\n",
+        );
+
+        let change = read_ssh_host_key_change_in(&dir, &program, "games-1").unwrap();
+        assert_eq!(
+            change.old_fingerprint,
+            "SHA256:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ"
+        );
+        assert_ne!(change.new_fingerprint, change.old_fingerprint);
+        let stored = || fs::read_to_string(known_hosts_path(&dir)).unwrap();
+
+        // The host now offers a key other than the one the user confirmed.
+        let error = replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            &change.old_fingerprint,
+            "SHA256:somethingelse",
+        )
+        .unwrap_err();
+        assert!(error.contains("different key"), "{error}");
+        assert!(stored().contains("aGVsbG8="));
+
+        let error = replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            "SHA256:stale",
+            &change.new_fingerprint,
+        )
+        .unwrap_err();
+        assert!(error.contains("changed since"), "{error}");
+        assert!(stored().contains("aGVsbG8="));
+
+        replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            &change.old_fingerprint,
+            &change.new_fingerprint,
+        )
+        .unwrap();
+        assert!(stored().contains("d29ybGQ="));
+        assert!(!stored().contains("aGVsbG8="));
     }
 }
