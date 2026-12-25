@@ -51,6 +51,16 @@ fn command_deadline(command: MirroredServerCommand) -> Duration {
     })
 }
 
+/// The JSON of the last line starting with `frame`, so banners and MOTD text
+/// around it are ignored. `None` when there is no such line or it isn't valid.
+pub(super) fn parse_framed<T: serde::de::DeserializeOwned>(stdout: &str, frame: &str) -> Option<T> {
+    let line = stdout
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(frame))?;
+    serde_json::from_str(line).ok()
+}
+
 /// Runs one non-interactive ssh call to completion or until `deadline`, which
 /// kills the local ssh and reports the machine as not responding.
 pub(super) fn capture_ssh(
@@ -337,6 +347,7 @@ where
         cancellable: command.cancellable(),
         classify_remote_status: true,
         known_hosts: known_hosts.to_path_buf(),
+        input: None,
     };
     spawn_streaming_ssh(emit, job_id, program.to_path_buf(), args, options)
 }
@@ -352,6 +363,8 @@ pub(super) struct StreamOptions {
     pub classify_remote_status: bool,
     /// Tells a changed host key from an unknown one.
     pub known_hosts: PathBuf,
+    /// Written to ssh's stdin, which is then closed.
+    pub input: Option<Vec<u8>>,
 }
 
 #[derive(serde::Serialize)]
@@ -415,7 +428,11 @@ where
     let mut command = Command::new(&executable);
     command
         .args(&args)
-        .stdin(Stdio::null())
+        .stdin(if options.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -424,6 +441,13 @@ where
         command.process_group(0);
     }
     let mut child = command.spawn().map_err(map_spawn_error)?;
+    // Written from a thread so a slow connection does not hold up the caller.
+    if let (Some(input), Some(mut stdin)) = (options.input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            // A process that exits early closes the pipe; its status says why.
+            let _ = stdin.write_all(&input);
+        });
+    }
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
