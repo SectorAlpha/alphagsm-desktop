@@ -564,30 +564,42 @@ const REMOTE_SESSION_EXPIRED_ERROR =
   "Remote controller session expired. Sign in through Sector Alpha again.";
 const REMOTE_SESSION_RENEWAL_ERROR = "Sector Alpha could not renew the session. Try again.";
 
-let pendingRefresh: Promise<RemoteAuthSession> | null = null;
+let pendingRefresh: { sent: string; session: Promise<RemoteAuthSession> } | null = null;
 
 /** The session to retry with after `sent` got a 401. Only a rejected refresh token signs the user out. */
 async function renewBrowserSession(sent: RemoteAuthSession): Promise<RemoteAuthSession> {
   // Another request or a new sign-in may already have replaced the pair we sent.
   const current = getRemoteAuthSession();
-  if (current && current.refreshToken !== sent.refreshToken) {
+  if (!current) {
+    throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+  }
+  if (current.refreshToken !== sent.refreshToken) {
     return current;
   }
 
   // Refresh tokens rotate, so requests that expire together must share one refresh.
-  pendingRefresh ??= refreshRemoteAuthSession().finally(() => {
-    pendingRefresh = null;
-  });
+  if (pendingRefresh?.sent !== sent.refreshToken) {
+    const started = {
+      sent: sent.refreshToken,
+      session: refreshRemoteAuthSession().finally(() => {
+        if (pendingRefresh === started) pendingRefresh = null;
+      }),
+    };
+    pendingRefresh = started;
+  }
   try {
-    return await pendingRefresh;
+    return await pendingRefresh.session;
   } catch (error) {
+    const latest = getRemoteAuthSession();
+    if (!latest) {
+      throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+    }
+    if (latest.refreshToken !== sent.refreshToken) {
+      return latest;
+    }
     const rejected = error instanceof AlphaPlatformError && (error.status === 400 || error.status === 401);
     if (!rejected) {
       throw new Error(REMOTE_SESSION_RENEWAL_ERROR);
-    }
-    const latest = getRemoteAuthSession();
-    if (latest && latest.refreshToken !== sent.refreshToken) {
-      return latest;
     }
     await clearRemoteAuthSession();
     throw new Error(REMOTE_SESSION_EXPIRED_ERROR);

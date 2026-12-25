@@ -29,6 +29,7 @@ export type AlphaPlatformLoginCredentials = {
 };
 
 const REMOTE_AUTH_STORAGE_KEY = "alphagsm.remote-auth-session";
+const REFRESH_TIMEOUT_MS = 30_000;
 let cachedRemoteAuthSession: RemoteAuthSession | null = null;
 let sessionGeneration = 0;
 
@@ -281,6 +282,7 @@ export function hasRemoteAuthSession(): boolean {
 
 export async function setRemoteAuthSession(tokens: RemoteTokenPair): Promise<RemoteAuthSession> {
   const session = normalizeTokenPair(tokens);
+  bumpSessionGeneration();
   await writeKeyringRemoteAuthSession(session);
   if (!isTauriRuntime()) {
     writeStoredRemoteAuthSession(session);
@@ -289,6 +291,7 @@ export async function setRemoteAuthSession(tokens: RemoteTokenPair): Promise<Rem
 }
 
 export async function clearRemoteAuthSession(): Promise<void> {
+  bumpSessionGeneration();
   cacheRemoteAuthSession(null);
   writeStoredRemoteAuthSession(null);
   await writeKeyringRemoteAuthSession(null);
@@ -357,12 +360,23 @@ export async function refreshRemoteAuthSession(): Promise<RemoteAuthSession> {
     throw new Error("Remote controller session required. Sign in through Alpha Platform first.");
   }
 
+  const generation = sessionGeneration;
   const tokens = await alphaPlatformRequest<RemoteTokenPair>("/auth/refresh-token", {
     method: "POST",
     headers: {
       "X-REFRESHToken": session.refreshToken,
     },
+    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   });
+
+  // A sign-out or another sign-in while this was in flight owns the session now.
+  if (generation !== sessionGeneration) {
+    const current = getRemoteAuthSession();
+    if (!current) {
+      throw new Error("Remote controller session required. Sign in through Alpha Platform first.");
+    }
+    return current;
+  }
 
   return await setRemoteAuthSession(tokens);
 }
