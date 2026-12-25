@@ -89,8 +89,9 @@ describe("sshNodes", () => {
       keyLine: "games.example ssh-ed25519 AAA",
     });
 
-    invokeMock.mockResolvedValueOnce("games.example ssh-ed25519 AAA");
-    await expect(api.readSshHostKey("games-1")).resolves.toBe("games.example ssh-ed25519 AAA");
+    const offer = { line: "games.example ssh-ed25519 AAA", fingerprint: "SHA256:example-offered-fingerprint" };
+    invokeMock.mockResolvedValueOnce(offer);
+    await expect(api.readSshHostKey("games-1")).resolves.toEqual(offer);
     expect(invokeMock).toHaveBeenCalledWith("read_ssh_host_key", { nodeId: "games-1" });
 
     invokeMock.mockResolvedValueOnce([{ nodeId: "games-1", serverId: "cs2" }]);

@@ -61,6 +61,14 @@ pub struct SshNodeServer {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct SshHostKeyOffer {
+    /// The exact line to save if the user trusts it.
+    pub line: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SshHostKeyChange {
     pub old_key_type: String,
     pub old_fingerprint: String,
@@ -139,11 +147,11 @@ pub fn trust_ssh_host_key(
 pub async fn read_ssh_host_key(
     app: tauri::AppHandle,
     node_id: String,
-) -> Result<String, SshError> {
+) -> Result<SshHostKeyOffer, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh-keyscan")?;
-    tauri::async_runtime::spawn_blocking(move || read_ssh_host_key_in(&dir, &program, &node_id))
+    tauri::async_runtime::spawn_blocking(move || offer_ssh_host_key_in(&dir, &program, &node_id))
         .await
         .map_err(|_| SshError::Other("SSH host key scan task failed.".to_string()))?
 }
@@ -504,6 +512,18 @@ fn trust_ssh_host_key_in(dir: &Path, node_id: &str, key_line: &str) -> Result<()
     let node = find_node(&nodes, node_id)?;
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     remember_host_key(&known_hosts_path(dir), &node.host, node.port, key_line)
+}
+
+fn offer_ssh_host_key_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+) -> Result<SshHostKeyOffer, SshError> {
+    let line = read_ssh_host_key_in(dir, program, node_id)?;
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let fingerprint = host_key_line_fingerprint(&line, &node.host, node.port)?;
+    Ok(SshHostKeyOffer { line, fingerprint })
 }
 
 fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<String, SshError> {
@@ -1348,6 +1368,13 @@ mod tests {
             offering_keyscan(&program, &[&format!("{key_type} b2xk")]);
             let line = read_ssh_host_key_in(&dir, &program, "games-1").unwrap();
             assert_eq!(line, format!("games.example {key_type} b2xk"));
+            let offer = offer_ssh_host_key_in(&dir, &program, "games-1").unwrap();
+            assert_eq!(offer.line, line);
+            assert_eq!(
+                offer.fingerprint,
+                host_key_line_fingerprint(&line, "games.example", 22).unwrap()
+            );
+            assert!(offer.fingerprint.starts_with("SHA256:"));
             trust_ssh_host_key_in(&dir, "games-1", &line).unwrap();
 
             // The rebuilt host offers ed25519 too; the comparison keeps the trusted type.
