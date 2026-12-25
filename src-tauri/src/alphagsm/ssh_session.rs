@@ -560,6 +560,8 @@ fn send_input_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| Regex::new(r"^[\x20-\x7E]{1,200}$").expect("send input pattern"))
 }
 
+const CONSOLE_DIAGNOSTIC_BYTES: usize = 8_192;
+
 #[derive(Clone)]
 pub struct SshConsoleSession {
     inner: Arc<SshConsoleStore>,
@@ -652,6 +654,7 @@ impl SshConsoleSession {
         }
         self.spawn_supervisor(
             emit,
+            target.clone(),
             session_id.clone(),
             child,
             stdout,
@@ -823,6 +826,7 @@ impl SshConsoleSession {
     fn spawn_supervisor<F>(
         &self,
         emit: F,
+        target: SshTarget,
         session_id: String,
         mut child: Child,
         stdout: Option<std::process::ChildStdout>,
@@ -841,7 +845,11 @@ impl SshConsoleSession {
             });
             let stderr_emit = emit.clone();
             let stderr_session = session_id.clone();
+            // With -tt the remote's stderr arrives on stdout, so this is ssh's own.
+            let diagnostics = Arc::new(Mutex::new(Vec::new()));
+            let tail = Arc::clone(&diagnostics);
             let stderr_thread = stderr.map(|pipe| {
+                let pipe = TailReader { pipe, tail };
                 std::thread::spawn(move || read_console_pipe(stderr_emit, stderr_session, pipe))
             });
 
@@ -859,7 +867,17 @@ impl SshConsoleSession {
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {
-                emit_console_exit(&emit, &session_id, exit_code);
+                // Only ssh's own failures: any other status belongs to the console.
+                let failure = matches!(exit_code, Some(255) | None)
+                    .then(|| {
+                        let tail = diagnostics
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let stderr = String::from_utf8_lossy(&tail);
+                        classify_ssh_failure(exit_code, &stderr, &target, false)
+                    })
+                    .flatten();
+                emit_console_exit(&emit, &session_id, exit_code, failure);
             }
             {
                 let (lock, cvar) = &*finished;
@@ -985,13 +1003,48 @@ where
     emit(CONSOLE_OUTPUT_EVENT, payload);
 }
 
-fn emit_console_exit<F>(emit: &F, session_id: &str, exit_code: Option<i32>)
-where
+/// Remembers the end of what passes through it.
+struct TailReader<R> {
+    pipe: R,
+    tail: Arc<Mutex<Vec<u8>>>,
+}
+
+impl<R: Read> Read for TailReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.pipe.read(buffer)?;
+        let mut tail = self
+            .tail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tail.extend_from_slice(&buffer[..read]);
+        let excess = tail.len().saturating_sub(CONSOLE_DIAGNOSTIC_BYTES);
+        tail.drain(..excess);
+        Ok(read)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SshConsoleExitEvent {
+    #[serde(flatten)]
+    exit: ConsoleExitEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<SshFailure>,
+}
+
+fn emit_console_exit<F>(
+    emit: &F,
+    session_id: &str,
+    exit_code: Option<i32>,
+    failure: Option<SshFailure>,
+) where
     F: Fn(&str, Value),
 {
-    let payload = serde_json::to_value(ConsoleExitEvent {
-        session_id: session_id.to_string(),
-        exit_code,
+    let payload = serde_json::to_value(SshConsoleExitEvent {
+        exit: ConsoleExitEvent {
+            session_id: session_id.to_string(),
+            exit_code,
+        },
+        failure,
     })
     .unwrap_or(Value::Null);
     emit(CONSOLE_EXIT_EVENT, payload);
@@ -3717,5 +3770,45 @@ while true; do sleep 30; done
             let _ = child.wait();
         }
         guard.0 = None;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_console_that_loses_its_connection_reports_the_classified_failure() {
+        let root = temp_dir("ssh-console-lost");
+        let program = write_fake_ssh(
+            &root,
+            "#!/bin/sh\necho 'Connection to games.example closed by remote host.' >&2\nexit 255\n",
+        );
+        let sessions = SshConsoleSession::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        sessions
+            .start(
+                move |event, payload| {
+                    let _ = tx.send((event.to_string(), payload));
+                },
+                &program,
+                &sample_target(),
+                &root.join("known_hosts"),
+                "cs2",
+            )
+            .unwrap();
+
+        let exit = loop {
+            let event = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("timed out waiting for console exit");
+            if event.0 == CONSOLE_EXIT_EVENT {
+                break event.1;
+            }
+        };
+
+        assert_eq!(exit["exitCode"], 255);
+        assert_eq!(exit["failure"]["kind"], "connection-lost");
+        assert_eq!(
+            exit["failure"]["message"],
+            "The connection to games.example was lost."
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

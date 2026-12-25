@@ -7,6 +7,7 @@ import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
 import type { SshFleetState } from "./useSshFleet";
 import type { TelemetrySnapshot } from "../servers/serverTelemetry";
 import { SshServerActions } from "./SshServerActions";
+import { SshNodeError } from "./sshFailure";
 
 afterEach(() => { cleanup(); for (const job of streamingJobRegistry.getSnapshot().activeJobs) for (const handler of jobFinishHandlers) handler({ payload: { jobId: job.id, exitCode: 1 } }); jobFinishHandlers.clear(); streamingJobRegistry.clearHistory(); });
 const jobFinishHandlers = new Set<(event: { payload: { jobId: string; exitCode: number } }) => void>();
@@ -67,7 +68,7 @@ describe("SshServerActions", () => {
     telemetry.inspect.mockReset().mockImplementation(async () => telemetry.current);
     streamingJobRegistry.clearHistory();
     setupMock.mockReset().mockImplementation(async (id: string) => id);
-    fleetState.current = { available: true, nodes: [{ id: "games-1", name: "Games", user: "operator", host: "games.example", port: 22 }] as SshFleetState["nodes"], inventoryByNode: { "games-1": { servers: [{ nodeId: "games-1", serverId: "cs2" }], loading: false, error: null } }, loading: false, error: null, refresh: vi.fn(), retryNode: vi.fn() };
+    fleetState.current = { available: true, nodes: [{ id: "games-1", name: "Games", user: "operator", host: "games.example", port: 22 }] as SshFleetState["nodes"], inventoryByNode: { "games-1": { servers: [{ nodeId: "games-1", serverId: "cs2" }], loading: false, error: null } }, loading: false, error: null, refresh: vi.fn(), retryNode: vi.fn(), saveNode: vi.fn(), suspendNode: vi.fn(), removeNode: vi.fn() };
     runSshServerCommandMock.mockReset();
     connectSshServerConsoleMock.mockReset();
     closeSshServerConsoleMock.mockReset();
@@ -462,6 +463,43 @@ describe("SshServerActions", () => {
     await act(async () => finishConnection?.({ launched: true, terminal: "ssh", commandPreview: "ssh alphagsm cs2 connect", sessionId: "sess-1" }));
     expect(await screen.findByRole("button", { name: "Disconnect console" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Connect console" })).not.toBeInTheDocument();
+  });
+
+  it("shows why the console ended when its connection failed", async () => {
+    connectSshServerConsoleMock.mockResolvedValue({ launched: true, terminal: "desktop-client-console", commandPreview: "ssh", sessionId: "s1" });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+    await screen.findByRole("button", { name: "Disconnect console" });
+
+    act(() => consoleListeners.exit?.({ payload: { sessionId: "s1", exitCode: 255, failure: { kind: "connection-lost", message: "The connection to games.example was lost." } } as never }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The connection to games.example was lost."));
+    expect(screen.queryByRole("button", { name: "Disconnect console" })).not.toBeInTheDocument();
+  });
+
+  it("shows a failure that ended the console before the connection response", async () => {
+    connectSshServerConsoleMock.mockImplementation(async () => {
+      consoleListeners.exit?.({ payload: { sessionId: "s1", exitCode: 255, failure: { kind: "auth-rejected", message: "games.example rejected the SSH key for operator." } } as never });
+      return { launched: true, terminal: "desktop-client-console", commandPreview: "ssh", sessionId: "s1" };
+    });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Connect console" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("rejected the SSH key"));
+  });
+
+  it("offers a status check when a command may still be running", async () => {
+    runSshServerCommandMock
+      .mockRejectedValueOnce(new SshNodeError("start on games.example didn't finish within 900 s.", "still-running", {}))
+      .mockResolvedValue({ command: "status", commandPreview: "ssh", success: true, exitCode: 0, stdout: "", stderr: "" });
+    renderActions();
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("didn't finish"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Check server status" }));
+
+    await waitFor(() => expect(runSshServerCommandMock).toHaveBeenLastCalledWith("games-1", "cs2", "status", null, null));
+    expect(runSshServerCommandMock).toHaveBeenCalledTimes(2);
   });
 });
 
