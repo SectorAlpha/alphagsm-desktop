@@ -1,4 +1,4 @@
-use super::ssh_failure::classify_ssh_failure;
+use super::ssh_failure::{classify_ssh_failure, SshFailure};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::Read;
@@ -93,20 +93,60 @@ pub fn inspect_ssh(
         // Only the status probe decides whether the machine can be used.
         if operation == "status" {
             failure = match &output {
-                Ok(output) => classify_ssh_failure(output.exit_code, &output.stderr, target, false)
-                    .map(|failure| failure.knowing_trusted_keys(known_hosts, target)),
+                // Only ssh's own failures: other statuses come from the node.
+                Ok(output) if matches!(output.exit_code, Some(255) | None) => {
+                    classify_ssh_failure(output.exit_code, &output.stderr, target, false).map(
+                        |failure| {
+                            failure
+                                .knowing_trusted_keys(known_hosts, target)
+                                .user_message()
+                        },
+                    )
+                }
+                Ok(output) if output.exit_code == Some(127) => {
+                    remote_timeout_failure(&output.stderr, &target.host)
+                }
+                Ok(_) => None,
                 Err(error) if error == PROBE_TIMED_OUT => {
                     classify_ssh_failure(None, "", target, true)
+                        .map(|failure| failure.user_message())
                 }
                 Err(_) => None,
             };
         }
         output
     });
-    if let Some(failure) = failure {
-        report.error = Some(failure.user_message());
+    if let Some(message) = failure {
+        report.error = Some(message);
     }
     report
+}
+
+/// The probe runs under GNU `timeout`, so exit 127 means either `timeout` could
+/// not start the AlphaGSM binary, or the node has no `timeout` at all.
+fn remote_timeout_failure(stderr: &str, host: &str) -> Option<String> {
+    stderr.lines().find_map(|line| {
+        if let Some(rest) = line.strip_prefix("timeout: failed to run command ") {
+            let (what, _) = rest.rsplit_once(": ")?;
+            let what = what.trim_matches(|c| matches!(c, '\'' | '"' | '‘' | '’'));
+            return Some(
+                SshFailure::RemoteCommandMissing {
+                    what: what.to_string(),
+                    host: host.to_string(),
+                }
+                .user_message(),
+            );
+        }
+        // bash, dash and zsh wording.
+        [
+            ": timeout: command not found",
+            ": timeout: not found",
+            ": command not found: timeout",
+        ]
+        .iter()
+        .any(|suffix| line.ends_with(suffix))
+        .then(|| super::ssh_preflight::missing_timeout_message(host))
+    })
 }
 
 fn validate_server_id(server_id: &str) -> Result<(), String> {
@@ -940,6 +980,83 @@ mod tests {
         assert_eq!(
             report.error.as_deref(),
             Some("games.example refused the connection on port 22. Is SSH running there?")
+        );
+    }
+
+    #[cfg(unix)]
+    fn telemetry_error_for_exit_127(name: &str, stderr: &str) -> Option<String> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("telemetry-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let diagnostics = root.join("stderr");
+        std::fs::write(&diagnostics, stderr).unwrap();
+        let program = root.join("ssh");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\ncat '{}' >&2\nexit 127\n", diagnostics.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target =
+            super::super::ssh_target::parse_ssh_target(super::super::ssh_target::SshTargetInput {
+                id: "games".into(),
+                name: "Games".into(),
+                user: "operator".into(),
+                host: "server.example.com".into(),
+                port: None,
+                identity_file: None,
+                jump: None,
+                remote_bin: None,
+                remote_data_path: None,
+                remote_api_port: None,
+            })
+            .unwrap();
+
+        let report = inspect_ssh(&program, &target, &root.join("known_hosts"), "l4d2");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(report.state, "unavailable");
+        report.error
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_missing_remote_binary_is_named_through_gnu_timeout() {
+        let error = telemetry_error_for_exit_127(
+            "no-bin",
+            include_str!("../../tests/fixtures/ssh/timeout-missing-bin.err"),
+        );
+        assert_eq!(
+            error.as_deref(),
+            Some("/opt/alphagsm/alphagsm wasn't found on server.example.com. Set the full path in this machine's connection settings.")
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_node_without_gnu_timeout_is_told_so() {
+        for stderr in [
+            include_str!("../../tests/fixtures/ssh/no-timeout.err"),
+            "sh: 1: timeout: not found\n",
+            "zsh:1: command not found: timeout\n",
+        ] {
+            assert_eq!(
+                telemetry_error_for_exit_127("no-timeout", stderr).as_deref(),
+                Some("GNU timeout isn't available on server.example.com; status checks won't work until it's installed")
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn another_exit_127_keeps_the_generic_telemetry_error() {
+        assert_eq!(
+            telemetry_error_for_exit_127(
+                "other-127",
+                "env: 'python3': No such file or directory\n"
+            )
+            .as_deref(),
+            Some("Runtime status is unavailable. Try refreshing shortly.")
         );
     }
 }
