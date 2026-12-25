@@ -175,6 +175,64 @@ describe("browser controller requests", () => {
     expect(refreshes).toBe(1);
   });
 
+  function heldRefresh() {
+    let answer!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { answer = resolve; });
+    const started = vi.fn(() => response);
+    serve(started, expireOld);
+    return { answer, started };
+  }
+
+  it("stays signed out when the user signs out during a refresh", async () => {
+    const refresh = heldRefresh();
+    const request = fetchRemoteJson("/api/v1/servers");
+    await vi.waitFor(() => expect(refresh.started).toHaveBeenCalled());
+
+    await clearRemoteAuthSession();
+    refresh.answer(await newPair());
+
+    await expect(request).rejects.toThrow(EXPIRED);
+    expect(getRemoteAuthSession()).toBeNull();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    ["succeeds", newPair],
+    ["is rejected", async () => json(401, {})],
+  ])("keeps the new account when the old account's refresh %s after a switch", async (_name, result) => {
+    const refresh = heldRefresh();
+    const request = fetchRemoteJson("/api/v1/servers");
+    await vi.waitFor(() => expect(refresh.started).toHaveBeenCalled());
+
+    await clearRemoteAuthSession();
+    await setRemoteAuthSession({ access_token: "other", refresh_token: "other-refresh" });
+    refresh.answer(await result());
+
+    await expect(request).resolves.toEqual(["ok"]);
+    expect(getRemoteAuthSession()?.refreshToken).toBe("other-refresh");
+    expect(localStorage.getItem("alphagsm.remote-auth-session")).toContain("other-refresh");
+  });
+
+  it("gives up on a silent auth host and keeps the session", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/auth/refresh-token")) return json(401, {});
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
+      });
+    });
+    const request = expect(fetchRemoteJson("/api/v1/servers")).rejects.toThrow(
+      "Sector Alpha could not renew the session. Try again.",
+    );
+    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(30_000));
+    deadline.abort();
+
+    await request;
+    expect(getRemoteAuthSession()?.refreshToken).toBe("old-refresh");
+    timeout.mockRestore();
+  });
+
   it("reports an unreachable controller without the browser error", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(fetchRemoteJson("/api/v1/servers")).rejects.toThrow("Could not reach the controller.");
