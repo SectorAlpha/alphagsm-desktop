@@ -168,6 +168,7 @@ export function useSshFleet(): SshFleetState {
       inventoryByNode: Object.fromEntries(fixtureNodes.map((node) => [node.id, {
         servers: scenario.sshServersByNode?.[node.id] ?? [], loading: false,
         error: scenario.sshErrorsByNode?.[node.id] ?? null,
+        kind: scenario.sshFailureKindsByNode?.[node.id],
       }])),
       loading: false, error: null, refresh, retryNode, suspendNode, saveNode, removeNode,
     };
