@@ -1989,6 +1989,29 @@ fieldset.ssh-connection-fields {
   gap: 1rem;
 }
 
+.ssh-check-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.ssh-check-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+}
+
+.ssh-check-ok {
+  color: var(--accent);
+}
+
+.ssh-check-bad {
+  color: var(--warn);
+}
+
 .ssh-connection-details {
   gap: 0.75rem;
 }

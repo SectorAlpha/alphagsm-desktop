@@ -27,6 +27,7 @@ pub mod setup_checks;
 pub mod ssh_nodes;
 pub mod ssh_failure;
 pub mod ssh_inventory;
+pub mod ssh_preflight;
 pub mod ssh_provision;
 pub mod ssh_session;
 pub mod ssh_target;

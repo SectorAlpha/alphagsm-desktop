@@ -3,7 +3,7 @@ import type { LocalGameModule, LocalServerCommandResult } from "../local/api";
 import type { SshNode, SshNodeServer } from "../../domain/models";
 import { isTauriRuntime } from "../../platform/runtime";
 import { errorMessage } from "../../platform/errors";
-import { toSshError } from "./sshFailure";
+import { toSshError, type SshFailureDetails, type SshFailureKind } from "./sshFailure";
 
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
 const CONSOLE_SESSION_NOT_FOUND_PREFIX = "Console session not found:";
@@ -97,6 +97,24 @@ export async function replaceSshHostKey(
   newFingerprint: string,
 ): Promise<void> {
   await invokeSsh<void>("replace_ssh_host_key", { nodeId, expectedOldFingerprint, newFingerprint });
+}
+
+export type SshCheck<T> = { ok: boolean; detail: string; value: T | null };
+
+/** Mirrors `SshNodeHealth` in src-tauri/src/alphagsm/ssh_preflight.rs. */
+export type SshNodeHealth = {
+  reachable: {
+    ok: boolean;
+    failure: (SshFailureDetails & { kind: SshFailureKind; message: string }) | null;
+  };
+  alphagsm: SshCheck<{ path: string; version: string }>;
+  python: SshCheck<{ version: string }>;
+  timeoutCmd: SshCheck<null>;
+  dataPath: SshCheck<{ path: string; writable: boolean }>;
+};
+
+export async function testSshNode(nodeId: string): Promise<SshNodeHealth> {
+  return invokeSsh<SshNodeHealth>("test_ssh_node", { nodeId });
 }
 
 export async function listSshNodeServers(nodeId: string): Promise<SshNodeServer[]> {

@@ -430,25 +430,18 @@ fn validate_remote_bin(value: &str) -> Result<(), String> {
     }
 }
 
-fn remote_data_path_has_root(value: &str) -> bool {
-    // Remote data paths are POSIX. A leading slash is absolute even when the
-    // desktop host is Windows, where Path::is_absolute() would miss it.
-    value.starts_with('/') || Path::new(value).has_root()
-}
-
 fn validate_remote_data_path(value: &str) -> Result<(), String> {
     let path = Path::new(value);
     let has_parent = path
         .components()
         .any(|component| matches!(component, Component::ParentDir));
     if !value.is_empty()
-        && !remote_data_path_has_root(value)
         && !has_parent
         && is_exact_match(remote_data_path_pattern(), value)
     {
         Ok(())
     } else {
-        Err("Remote data path must be a non-empty relative path of letters, digits, dots, underscores, slashes, and hyphens without a parent-directory component.".to_string())
+        Err("Remote data path must be a non-empty relative or absolute path of letters, digits, dots, underscores, slashes, and hyphens without a parent-directory component.".to_string())
     }
 }
 
@@ -1059,7 +1052,7 @@ mod tests {
         input.remote_bin = Some("alpha gsm".into());
         assert!(parse_ssh_target(input).is_err());
 
-        for path in ["", "/alphagsm/conf", ".alphagsm/../conf", "conf/../../etc"] {
+        for path in ["", "/alphagsm/../etc", ".alphagsm/../conf", "conf/../../etc", "/a\nb", "/a\0b"] {
             let mut input = sample_input();
             input.remote_data_path = Some(path.into());
             let error = parse_ssh_target(input).unwrap_err();
@@ -1141,21 +1134,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_posix_absolute_remote_data_path_without_the_host_absolute_check() {
-        let path = "/alphagsm/conf";
-        assert!(path.starts_with('/'));
-        let mut input = sample_input();
-        input.remote_data_path = Some(path.into());
-        let error = parse_ssh_target(input).unwrap_err();
-        assert!(!error.contains('\n'));
-        assert!(error.ends_with('.'));
-
-        let mut input = sample_input();
-        input.remote_data_path = Some(".alphagsm/conf".into());
-        assert_eq!(
-            parse_ssh_target(input).unwrap().remote_data_path,
-            ".alphagsm/conf"
-        );
+    fn accepts_absolute_posix_remote_data_paths() {
+        for path in ["/alphagsm/conf", "/srv/games/.alphagsm/conf"] {
+            let mut input = sample_input();
+            input.remote_data_path = Some(path.into());
+            assert_eq!(parse_ssh_target(input).unwrap().remote_data_path, path);
+        }
     }
 
     #[test]
