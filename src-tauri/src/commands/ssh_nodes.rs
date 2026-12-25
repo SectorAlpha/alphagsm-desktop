@@ -11,6 +11,7 @@ use crate::alphagsm::ssh_failure::{
     classify_keyscan_failure, classify_ssh_failure, SshError, SshFailure,
 };
 use crate::alphagsm::ssh_inventory::{capture, CaptureError, DISCOVERY_DEADLINE};
+use crate::alphagsm::ssh_preflight::{test_ssh_target, SshNodeHealth};
 use crate::alphagsm::ssh_provision::{
     list_remote_game_modules, stream_remote_provision, validate_provisioning_ids, ProvisionAction,
 };
@@ -187,6 +188,22 @@ pub async fn replace_ssh_host_key(
     })
     .await
     .map_err(|_| SshError::Other("SSH host key replacement task failed.".to_string()))?
+}
+
+/// Checks the connection and what the machine needs. Changes nothing.
+#[tauri::command]
+pub async fn test_ssh_node(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<SshNodeHealth, SshError> {
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (program, node, known_hosts) = prepare_ssh_job(&dir, &context, &node_id)?;
+        test_ssh_target(&program, &node, &known_hosts)
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH connection check task failed.".to_string()))?
 }
 
 #[tauri::command]

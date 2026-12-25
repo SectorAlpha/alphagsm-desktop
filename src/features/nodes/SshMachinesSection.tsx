@@ -10,9 +10,11 @@ import {
   readSshHostKeyChange,
   replaceSshHostKey,
   saveSshNode,
+  testSshNode,
   trustSshHostKey,
   type SshHostKeyChange,
 } from "./sshNodes";
+import { SshConnectionChecklist, type ConnectionCheck } from "./SshConnectionChecklist";
 import type { SshFailureKind } from "./sshFailure";
 import { useSshFleet, type SshFleetNodeInventory } from "./useSshFleet";
 
@@ -147,6 +149,8 @@ export function SshMachinesSection() {
   const addInFlight = useRef(false);
   const trustInFlight = useRef<Set<string>>(new Set());
   const removeInFlight = useRef<Set<string>>(new Set());
+  const checkRequests = useRef(new Map<string, number>());
+  const [checks, setChecks] = useState<Record<string, ConnectionCheck>>({});
   const [scans, setScans] = useState<Record<string, HostKeyScan>>({});
   // A failed Trust or Replace, shown in place of the listing error it was offered for.
   const [actionErrors, setActionErrors] = useState<Record<string, { attempt: number | undefined; message: string }>>({});
@@ -168,6 +172,27 @@ export function SshMachinesSection() {
 
   function refreshServers(node: SshNode) {
     return fleet.retryNode(node.id);
+  }
+
+  /** Forgets a machine's check result, including one still running. */
+  function dropCheck(nodeId: string) {
+    checkRequests.current.set(nodeId, (checkRequests.current.get(nodeId) ?? 0) + 1);
+    setChecks((current) => omitRecordKey(current, nodeId));
+  }
+
+  async function testConnection(nodeId: string) {
+    const request = (checkRequests.current.get(nodeId) ?? 0) + 1;
+    checkRequests.current.set(nodeId, request);
+    setChecks((current) => ({ ...current, [nodeId]: {} }));
+    let result: ConnectionCheck;
+    try {
+      result = { health: await testSshNode(nodeId) };
+    } catch (error) {
+      result = { error: sshErrorMessage(error) };
+    }
+    if (checkRequests.current.get(nodeId) === request) {
+      setChecks((current) => ({ ...current, [nodeId]: result }));
+    }
   }
 
   useEffect(() => {
@@ -258,6 +283,7 @@ export function SshMachinesSection() {
     setFormError(null);
     if (editingId) {
       fleet.suspendNode(editingId);
+      dropCheck(editingId);
     }
     try {
       const saved = await saveSshNode({
@@ -277,6 +303,8 @@ export function SshMachinesSection() {
       }
       fleet.saveNode(saved);
       resetForm();
+      // Saved already: whatever the check finds is only reported.
+      void testConnection(saved.id);
     } catch (error) {
       setFormError(sshErrorMessage(error));
       if (editingId) {
@@ -304,6 +332,8 @@ export function SshMachinesSection() {
     setTrustingIds((current) => ({ ...current, [node.id]: true }));
     try {
       await change();
+      // An earlier check ran against the old trust.
+      dropCheck(node.id);
       if (!stale()) {
         await refreshServers(node);
       }
@@ -338,6 +368,7 @@ export function SshMachinesSection() {
       await deleteSshNode(nodeId);
       removedNodeIds.current.add(nodeId);
       fleet.removeNode(nodeId);
+      dropCheck(nodeId);
       setScans((current) => omitRecordKey(current, nodeId));
       setActionErrors((current) => omitRecordKey(current, nodeId));
       setTrustingIds((current) => omitRecordKey(current, nodeId));
@@ -481,6 +512,8 @@ export function SshMachinesSection() {
                 const change = actionError === undefined && kind === "host-key-changed" ? scan?.change : undefined;
                 const editHint = kind ? EDIT_HINTS[kind] : undefined;
                 const busy = Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id);
+                const check = checks[node.id];
+                const testing = check !== undefined && !check.health && !check.error;
                 const refreshLabel = loading ? "Refreshing servers…"
                   : !listError || editHint || kind === "host-key-changed" ? "Refresh servers"
                   : kind === "still-running" ? "Check status" : "Retry connection";
@@ -531,7 +564,17 @@ export function SshMachinesSection() {
                           {refreshLabel}
                         </button>
                       )}
+                      <button
+                        className={SECONDARY}
+                        disabled={testing || busy}
+                        onClick={() => void testConnection(node.id)}
+                        type="button"
+                      >
+                        {testing ? "Testing connection…" : "Test connection"}
+                      </button>
                     </div>
+
+                    {check ? <SshConnectionChecklist check={check} host={node.host} name={node.name} /> : null}
 
                     {servers.length > 0 ? (
                       <>

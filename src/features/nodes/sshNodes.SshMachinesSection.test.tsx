@@ -21,6 +21,7 @@ const readSshHostKeyMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown
 const listSshNodeServersMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 const readSshHostKeyChangeMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 const replaceSshHostKeyMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
+const testSshNodeMock = vi.hoisted(() => vi.fn((..._args: unknown[]): unknown => undefined));
 
 vi.mock("../../platform/runtime", () => ({
   isTauriRuntime: () => tauriState.enabled,
@@ -35,6 +36,7 @@ vi.mock("./sshNodes", () => ({
   listSshNodeServers: (...args: unknown[]) => listSshNodeServersMock(...args),
   readSshHostKeyChange: (...args: unknown[]) => readSshHostKeyChangeMock(...args),
   replaceSshHostKey: (...args: unknown[]) => replaceSshHostKeyMock(...args),
+  testSshNode: (...args: unknown[]) => testSshNodeMock(...args),
 }));
 
 function sshNode(overrides: Partial<SshNode> = {}): SshNode {
@@ -49,6 +51,17 @@ function sshNode(overrides: Partial<SshNode> = {}): SshNode {
     remoteBin: "alphagsm",
     remoteDataPath: ".alphagsm/conf",
     remoteApiPort: null,
+    ...overrides,
+  };
+}
+
+function sshHealth(overrides: Record<string, unknown> = {}) {
+  return {
+    reachable: { ok: true, failure: null },
+    alphagsm: { ok: true, detail: "AlphaGSM 1.4.0 found at /usr/bin/alphagsm", value: null },
+    python: { ok: true, detail: "python3 3.12.3 found", value: null },
+    timeoutCmd: { ok: true, detail: "GNU timeout is available", value: null },
+    dataPath: { ok: true, detail: "Data folder /home/operator/.alphagsm/conf is writable", value: null },
     ...overrides,
   };
 }
@@ -80,6 +93,8 @@ describe("SshMachinesSection", () => {
       newFingerprint: "SHA256:newnew",
     });
     replaceSshHostKeyMock.mockReset();
+    testSshNodeMock.mockReset();
+    testSshNodeMock.mockResolvedValue(sshHealth());
   });
 
   it("links each saved machine to its preselected server creation flow", async () => {
@@ -627,5 +642,62 @@ describe("SshMachinesSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("didn't respond in time");
     expect(screen.getByRole("link", { name: "cs2" })).toBeInTheDocument();
     expect(screen.getByText(/Last seen \d/)).toBeInTheDocument();
+  });
+
+  it("shows each check's result after Test connection", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    testSshNodeMock.mockResolvedValue(sshHealth({
+      python: { ok: false, detail: "python3 3.9+ is required on games.example (found 3.8.10)", value: null },
+      timeoutCmd: { ok: false, detail: "GNU timeout isn't available on games.example; status checks will use a slower fallback", value: null },
+    }));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    const list = await screen.findByRole("list", { name: "Connection check for Games" });
+    const [connection, alphagsm, python, timeout, data] = within(list).getAllByRole("listitem");
+    expect(testSshNodeMock).toHaveBeenCalledWith("games-1");
+    expect(connection).toHaveTextContent("ConnectionOKConnected to games.example");
+    expect(alphagsm).toHaveTextContent("AlphaGSMOKAlphaGSM 1.4.0 found at /usr/bin/alphagsm");
+    expect(python).toHaveTextContent("PythonProblempython3 3.9+ is required on games.example (found 3.8.10)");
+    expect(timeout).toHaveTextContent("GNU timeoutWarning");
+    expect(data).toHaveTextContent("Data folderOK");
+  });
+
+  it("shows only the connection failure for a machine that can't be reached", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    const skipped = { ok: false, detail: "Not checked: the machine couldn't be checked over SSH.", value: null };
+    testSshNodeMock.mockResolvedValue(sshHealth({
+      reachable: { ok: false, failure: { kind: "dns-failed", message: "Can't find games.example. Check the address." } },
+      alphagsm: skipped, python: skipped, timeoutCmd: skipped, dataPath: skipped,
+    }));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    const list = await screen.findByRole("list", { name: "Connection check for Games" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(list).toHaveTextContent("ConnectionProblemCan't find games.example. Check the address.");
+  });
+
+  it("says when the check itself could not run and allows another try", async () => {
+    listSshNodesMock.mockResolvedValue([sshNode()]);
+    testSshNodeMock.mockRejectedValueOnce(new Error("The connection check on games.example didn't return a result."));
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(
+      "Connection check failed: The connection check on games.example didn't return a result.",
+    ));
+    await userEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("checks a machine after saving it and keeps it when the check fails", async () => {
+    saveSshNodeMock.mockResolvedValue(sshNode());
+    testSshNodeMock.mockRejectedValue(new Error("SSH connection check task failed."));
+    renderSection();
+    await userEvent.type(screen.getByLabelText("SSH user"), "operator");
+    await userEvent.type(screen.getByLabelText("SSH host"), "games.example");
+    await userEvent.click(screen.getByRole("button", { name: "Add SSH node" }));
+    await waitFor(() => expect(screen.getByText("Connection check failed: SSH connection check task failed.")).toBeInTheDocument());
+    expect(testSshNodeMock).toHaveBeenCalledWith("games-1");
+    expect(screen.getByRole("heading", { name: "Games" })).toBeInTheDocument();
+    expect(deleteSshNodeMock).not.toHaveBeenCalled();
   });
 });

@@ -5,7 +5,7 @@ use super::console_session::{
 };
 use super::runner::{read_output_lines, RunnerFinishEvent, RunnerLineEvent};
 use super::ssh_failure::{classify_ssh_failure, SshError, SshFailure};
-use super::ssh_inventory::{capture_up_to, CaptureError, DISCOVERY_DEADLINE};
+use super::ssh_inventory::{capture_with_input, CaptureError, DISCOVERY_DEADLINE};
 use super::ssh_target::{
     ssh_console_args, ssh_exec_args, ssh_forward_args, SshTarget, CONNECT_TIMEOUT_SECS,
 };
@@ -60,10 +60,27 @@ pub(super) fn capture_ssh(
     deadline: Duration,
     output_limit: usize,
 ) -> Result<Output, SshError> {
+    capture_ssh_with_input(program, args, None, target, deadline, output_limit)
+}
+
+pub(super) fn capture_ssh_with_input(
+    program: &Path,
+    args: &[String],
+    input: Option<&[u8]>,
+    target: &SshTarget,
+    deadline: Duration,
+    output_limit: usize,
+) -> Result<Output, SshError> {
     if program.is_absolute() && !program.is_file() {
         return Err(SshFailure::ClientMissing.into());
     }
-    capture_up_to(Command::new(program).args(args), deadline, output_limit).map_err(|error| {
+    capture_with_input(
+        Command::new(program).args(args),
+        input,
+        deadline,
+        output_limit,
+    )
+    .map_err(|error| {
         match error {
             CaptureError::TimedOut => classify_ssh_failure(None, "", target, true)
                 .map(SshError::from)

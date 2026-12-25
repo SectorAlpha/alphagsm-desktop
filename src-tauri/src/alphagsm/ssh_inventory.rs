@@ -1,7 +1,7 @@
 use super::ssh_target::{ssh_exec_args, SshTarget};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -85,6 +85,16 @@ pub fn capture_up_to(
     limit: Duration,
     output_limit: usize,
 ) -> Result<Output, CaptureError> {
+    capture_with_input(command, None, limit, output_limit)
+}
+
+/// `capture_up_to` that also feeds `input` to the process's stdin.
+pub fn capture_with_input(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+    output_limit: usize,
+) -> Result<Output, CaptureError> {
     super::runtime_paths::configure_background_command(command);
     #[cfg(unix)]
     {
@@ -92,11 +102,23 @@ pub fn capture_up_to(
         command.process_group(0);
     }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| CaptureError::Spawn(error.to_string()))?;
+    // Written from a thread so a process that never reads cannot outlast the deadline.
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_vec();
+        std::thread::spawn(move || {
+            // A process that exits early closes the pipe; its status says why.
+            let _ = stdin.write_all(&input);
+        });
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let pipes: Vec<Box<dyn Read + Send>> = vec![
         Box::new(child.stdout.take().expect("piped discovery stdout")),
