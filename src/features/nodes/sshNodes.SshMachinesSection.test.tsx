@@ -576,6 +576,25 @@ describe("SshMachinesSection", () => {
     expect(readSshHostKeyChangeMock).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the changed-key warning when the new key cannot be read", async () => {
+    readSshHostKeyChangeMock.mockRejectedValue(new Error("No SSH host key was offered by games.example."));
+    const card = await failWith("host-key-changed", "games.example's host key has changed. Someone may be intercepting the connection.");
+
+    expect(await within(card).findByText("No SSH host key was offered by games.example.")).toBeInTheDocument();
+    expect(within(card).getByRole("alert")).toHaveTextContent(/intercepting the connection.*No SSH host key was offered/);
+    expect(within(card).queryByRole("button", { name: /replace/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the changed-key warning when a replacement is refused", async () => {
+    replaceSshHostKeyMock.mockRejectedValue(new Error("Nothing was replaced."));
+    const card = await failWith("host-key-changed", "games.example's host key has changed. Someone may be intercepting the connection.");
+    await userEvent.click(await within(card).findByRole("button", { name: "Replace trusted key" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Yes, replace the trusted key" }));
+
+    expect(await within(card).findByText("Nothing was replaced.")).toBeInTheDocument();
+    expect(within(card).getByRole("alert")).toHaveTextContent(/intercepting the connection.*Nothing was replaced/);
+  });
+
   it("does not offer to replace a key with the one already trusted", async () => {
     readSshHostKeyChangeMock.mockResolvedValue({ oldFingerprint: "SHA256:same", newFingerprint: "SHA256:same" });
     const card = await failWith("host-key-changed");
