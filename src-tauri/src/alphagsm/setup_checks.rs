@@ -316,7 +316,7 @@ fn inspect_runtime(context: &DiscoveryContext, root: Option<&Path>) -> SetupChec
         let executable = resolve_alphagsm_executable(context)?;
         if super::desktop_cli::uses_binary_api(root) {
             let mut capabilities = super::desktop_cli::command(context, root, "capabilities").ok()?;
-            let output = super::windows_docker::bounded_output(&mut capabilities, Duration::from_secs(30))?;
+            let output = super::windows_docker::bounded_output(&mut capabilities, super::desktop_cli::COLD_START_TIMEOUT)?;
             let capabilities = super::desktop_cli::capabilities(&output)?;
             reported_version = capabilities.alpha_gsm_version.filter(|version| {
                 !version.is_empty() && version.len() <= 80

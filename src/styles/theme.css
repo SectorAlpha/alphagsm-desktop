@@ -316,6 +316,22 @@ details:not([open]) .nav-group-chevron {
   color: #d8fff9;
 }
 
+.status-banner-warning {
+  border-color: rgba(255, 190, 92, 0.45);
+  background: rgba(52, 38, 14, 0.82);
+  color: #ffeccc;
+}
+
+.status-banner-warning p,
+.status-banner-warning ul {
+  margin: 0;
+}
+
+.status-banner-warning ul {
+  padding-left: 1.2rem;
+  margin-top: 0.35rem;
+}
+
 .scenario-banner {
   display: flex;
   flex-wrap: wrap;
@@ -1207,6 +1223,18 @@ html[data-theme="light"] .module-hero-credit a {
   letter-spacing: 0.02em;
 }
 
+.job-entry-error {
+  margin: 0;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.job-entry-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
 .job-entry-message {
   margin: 0;
   font-size: 0.8rem;
@@ -1547,6 +1575,12 @@ html[data-theme="light"] .status-banner-success {
   background: rgba(215, 244, 239, 0.92);
   border-color: rgba(14, 143, 133, 0.32);
   color: #134742;
+}
+
+html[data-theme="light"] .status-banner-warning {
+  background: rgba(255, 241, 214, 0.92);
+  border-color: rgba(176, 112, 20, 0.36);
+  color: #5a3a08;
 }
 
 html[data-theme="light"] .status-ok-banner {

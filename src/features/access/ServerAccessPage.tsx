@@ -3,10 +3,11 @@ import { Link } from "react-router-dom";
 import { isTauriRuntime } from "../../platform/runtime";
 import { useScreenshotScenario } from "../demo/scenarios";
 import { accessActions, actionLabels, grantFor, importControlProfile, listControlProfiles, removeControlProfile, requestControl, type AccessAction, type AccessGrant, type AccessList, type AccessResource, type ControlJob, type ControlProfile } from "./controlAccess";
+import { errorMessage } from "../../platform/errors";
 import "../settings/settings.css";
 import "./access.css";
 
-const failureMessage = (failure: unknown) => failure instanceof Error ? failure.message : "Server access is unavailable.";
+const failureMessage = (failure: unknown) => errorMessage(failure, "Server access is unavailable.");
 const grantTime = (value: number) => new Date(value * 1000).toLocaleString();
 const STALE_ACCESS = "Access could not be refreshed. Saved server data has been cleared.";
 /** Minimum gap between the starts of two `access.list` refreshes. Refreshes never overlap. */

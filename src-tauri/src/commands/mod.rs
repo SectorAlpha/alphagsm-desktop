@@ -25,3 +25,16 @@ pub(crate) mod desktop_update_policy;
 pub(crate) mod update_activity;
 
 pub mod docker_status;
+
+/// Runs a command's blocking work (disk, AlphaGSM) on a worker thread, so a slow call
+/// never freezes the window. Argument names stay on the command, so the frontend's
+/// camelCase invoke arguments are unchanged.
+pub(crate) async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
+}

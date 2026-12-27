@@ -8,10 +8,11 @@ import { InstallationFolderSettings } from "../servers/InstallationFolderSetting
 import { openLocalSetupAction } from "../setup/setupApi";
 import { getDesktopUpdateStatus } from "../updates/updateApi";
 import { CHECK_DESKTOP_UPDATES, readDesktopPreferences, saveDesktopPreferences } from "./desktopPreferences";
+import { errorMessage } from "../../platform/errors";
 import "./settings.css";
 
 const ignoreFolderChoice = () => undefined;
-const message = (failure: unknown) => failure instanceof Error ? failure.message : String(failure);
+const message = (failure: unknown) => errorMessage(failure, String(failure));
 
 export function GeneralSettingsPage() { return <CatalogDestination page={Settings} />; }
 

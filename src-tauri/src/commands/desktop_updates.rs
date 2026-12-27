@@ -330,63 +330,63 @@ mod tests {
         let _install = update_activity::gate().install().unwrap();
         let commands: Vec<Box<dyn FnOnce() -> Result<(), String>>> = vec![
             Box::new(|| {
-                server::create_local_server_directory(String::new(), None, "new".into()).map(|_| ())
+                tauri::async_runtime::block_on(server::create_local_server_directory(String::new(), None, "new".into())).map(|_| ())
             }),
             Box::new(|| {
-                server::create_local_server_file(String::new(), "new".into(), "text".into())
+                tauri::async_runtime::block_on(server::create_local_server_file(String::new(), "new".into(), "text".into()))
                     .map(|_| ())
             }),
             Box::new(|| {
-                server::update_local_server_file(String::new(), "old".into(), "text".into())
+                tauri::async_runtime::block_on(server::update_local_server_file(String::new(), "old".into(), "text".into()))
                     .map(|_| ())
             }),
             Box::new(|| {
-                server::upload_local_server_file(String::new(), None, "new".into(), "text".into())
+                tauri::async_runtime::block_on(server::upload_local_server_file(String::new(), None, "new".into(), "text".into()))
                     .map(|_| ())
             }),
-            Box::new(|| server::delete_local_server_path(String::new(), "old".into()).map(|_| ())),
+            Box::new(|| tauri::async_runtime::block_on(server::delete_local_server_path(String::new(), "old".into())).map(|_| ())),
             Box::new(|| {
-                server::move_local_server_path(String::new(), "old".into(), "new".into())
-                    .map(|_| ())
-            }),
-            Box::new(|| {
-                server::archive_local_server_path(String::new(), "old".into(), "archive.zip".into())
+                tauri::async_runtime::block_on(server::move_local_server_path(String::new(), "old".into(), "new".into()))
                     .map(|_| ())
             }),
             Box::new(|| {
-                server::extract_local_server_archive(String::new(), "archive.zip".into(), None)
+                tauri::async_runtime::block_on(server::archive_local_server_path(String::new(), "old".into(), "archive.zip".into()))
                     .map(|_| ())
             }),
             Box::new(|| {
-                server::write_local_server_setting_command(
+                tauri::async_runtime::block_on(server::extract_local_server_archive(String::new(), "archive.zip".into(), None))
+                    .map(|_| ())
+            }),
+            Box::new(|| {
+                tauri::async_runtime::block_on(server::write_local_server_setting_command(
                     "server".into(),
                     "key".into(),
                     "value".into(),
-                )
+                ))
                 .map(|_| ())
             }),
             Box::new(|| {
-                server::create_local_server_schedule(
+                tauri::async_runtime::block_on(server::create_local_server_schedule(
                     "server".into(),
                     "name".into(),
                     "restart".into(),
                     "daily".into(),
                     None,
-                )
+                ))
                 .map(|_| ())
             }),
             Box::new(|| {
-                server::set_local_server_schedule_enabled("server".into(), "schedule".into(), true)
+                tauri::async_runtime::block_on(server::set_local_server_schedule_enabled("server".into(), "schedule".into(), true))
                     .map(|_| ())
             }),
             Box::new(|| {
-                server::delete_local_server_schedule("server".into(), "schedule".into()).map(|_| ())
+                tauri::async_runtime::block_on(server::delete_local_server_schedule("server".into(), "schedule".into())).map(|_| ())
             }),
             Box::new(|| {
-                server::remove_local_server_desired_mod_command("server".into(), "source".into(), 0)
+                tauri::async_runtime::block_on(server::remove_local_server_desired_mod_command("server".into(), "source".into(), 0))
                     .map(|_| ())
             }),
-            Box::new(|| config::write_local_config("user".into(), "config".into()).map(|_| ())),
+            Box::new(|| tauri::async_runtime::block_on(config::write_local_config("user".into(), "config".into(), None)).map(|_| ())),
             Box::new(|| auth::write_remote_auth_session(None)),
             Box::new(|| {
                 auth::login_sector_alpha("name".into(), "password".into(), None).map(|_| ())

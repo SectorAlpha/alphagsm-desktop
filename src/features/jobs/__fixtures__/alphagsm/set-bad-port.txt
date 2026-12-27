@@ -1,0 +1,5 @@
+# exit: 3
+--- stdout
+--- stderr
+Error running command
+invalid literal for int() with base 10: 'abc'

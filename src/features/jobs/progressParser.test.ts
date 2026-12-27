@@ -52,6 +52,20 @@ describe("parseProgressLine", () => {
     expect(result?.step).toBe("completed");
   });
 
+  it("uses the last percentage in a line of several updates", () => {
+    expect(parseProgressLine("[5%] downloading [42%] downloading [99%]")?.percent).toBe(99);
+  });
+
+  it("does not treat a zero-error summary as a failure", () => {
+    expect(parseProgressLine("Checked 0 errors")?.step).toBe("verifying");
+  });
+
+  it("recognises AlphaGSM error lines and failed operations", () => {
+    expect(parseProgressLine("Error running command")?.step).toBe("failed");
+    expect(parseProgressLine("ERROR: port in use")?.step).toBe("failed");
+    expect(parseProgressLine("Failed to fetch the server archive")?.step).toBe("failed");
+  });
+
   it("returns null for blank lines", () => {
     expect(parseProgressLine("")).toBeNull();
     expect(parseProgressLine("   ")).toBeNull();

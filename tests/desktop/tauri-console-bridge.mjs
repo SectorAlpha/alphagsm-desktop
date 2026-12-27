@@ -118,10 +118,14 @@ async function main() {
         })
         .then((launch) => {
           sessionId = launch.sessionId;
-          return invoke("send_local_server_console_input", {
-            sessionId,
-            input: "status",
-          })
+          // The bridge holds console output until the view says its listeners are ready.
+          return invoke("local_server_console_ready", { sessionId })
+            .then(() =>
+              invoke("send_local_server_console_input", {
+                sessionId,
+                input: "status",
+              }),
+            )
             .then(() =>
               invoke("send_local_server_console_input", {
                 sessionId,

@@ -39,6 +39,7 @@ export function ServerCreationProgress({
       <h3>{submission.runSetup || job.command === "setup" ? "Installation progress" : "Registration progress"}</h3>
       {submission.installDirectory && <output className="command-preview" aria-label="Installation folder for this server">{submission.installDirectory}</output>}
       {job.status === "completed" && job.command !== "start" && <p role="status">{submission.runSetup ? "Server files installed. Start the server to check its running state." : "Server registered. Download its files before starting."}</p>}
+      {job.status === "cancelled" && <p role="status">{partialServer ? "Setup cancelled. Retry setup to finish installing the server files." : "Setup cancelled."}</p>}
       <JobTimeline jobs={[job]} />
       <Link className="games-back" to={`/jobs${scenarioName ? `?scenario=${encodeURIComponent(scenarioName)}` : ""}#${activityAnchor(job)}`}>
         View in activity
@@ -71,7 +72,7 @@ export function ServerCreationProgress({
           ) : null}
         </div>
       ) : null}
-      {job.status === "failed" && !partialServer ? (
+      {(job.status === "failed" || job.status === "cancelled") && !partialServer ? (
         <p className="panel-copy">{inventoryMessage}</p>
       ) : null}
     </section>

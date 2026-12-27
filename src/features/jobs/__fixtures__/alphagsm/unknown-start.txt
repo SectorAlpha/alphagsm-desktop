@@ -1,0 +1,85 @@
+# exit: 1
+--- stdout
+--- stderr
+Can't find server
+('Error reading data', DataError("file doesn't exist: /home/user/.alphagsm/conf/nosuch.json"))
+
+
+/home/user/alphagsm/alphagsm SERVER COMMAND [ARGS...]
+/home/user/alphagsm/alphagsm COUNT SERVER... COMMAND [ARGS...]
+/home/user/alphagsm/alphagsm --welcome : Replay the optional setup tour.
+/home/user/alphagsm/alphagsm --skip-welcome : Skip the first-run tour.
+Top-level commands:
+
+help [COMMAND] : Print a help message. Without a command print
+                 this message or with a command print detailed help
+                 for that command.
+create TYPE [setup ARGS] : Create a new server of the specified
+                 type. If setup is specified then will call setup on
+                 the new server immediately. ARGS is passed directly
+                 on to setup so see there for the format and options
+                 available.
+list : list the servers this is run on one per line. Useful for
+                 checking what servers a wildcard matched or in
+                 scripts to list the servers in a script processable
+                 way.
+desktop capabilities : Show the desktop protocol version and operations as JSON.
+steam-auth login|status|logout : Manage local SteamCMD sessions.
+agent COMMAND : Optional Sector Alpha connection. install-service
+                 keeps alphagsm agent run running for this user.
+                 install-service --system installs that same command
+                 as a system service. Neither changes reporting
+                 or management.
+self-update [OPTION]... : Check for a newer AlphaGSM release and
+                 apply it when supported.
+
+Lifecycle:
+  setup [OPTION]... : Setup the game server.
+  start : Start the server.
+  stop : Stop the server.
+  restart : Stop the server and start it again.
+  kill : Force-kill the server process immediately without a graceful shutdown.
+
+Check:
+  status [OPTION]... : Check the status of the server. At the minimum will
+        report if the server is running.
+  query : Query the game server to check whether it is responding.
+  info [OPTION]... : Retrieve detailed server information: player count, map,
+        version, etc.
+  doctor [OPTION]... : Print runtime diagnostics for this server, including the
+        effective backend, Docker image/container details, and local runtime
+        health checks.
+
+Console:
+  send INPUT : Send a line of text directly to the server console (for admin
+        commands, not player chat).
+  message MESSAGE : Message the server. By default sends the message to all
+        users.
+  connect : Connect to the server's console session.
+  logs [OPTION]... : Show the last lines of the server console log (default 50).
+        Use -n to change the count.
+
+Settings:
+  set [OPTION]... [KEY] [VALUE]... : Set a parameter in data store to a new
+        value.
+  dump : Dump the servers data store.
+
+Backup and worlds:
+  backup : Backup the game server
+  restore [BACKUP] : Restore the game server from a backup.
+  wipe [OPTION]... : Delete game-world data, or reinstall the server and keep
+        configuration.
+  reset-world [OPTION]... : Alias for wipe. --mode soft deletes world data.
+        --mode hard reinstalls server files and keeps configuration. Stop the
+        server first; -Y skips the confirmation prompt.
+
+Start on boot:
+  activate [OPTION]... : Set the server to restart on reboots and start now
+        unless --delay is specified.
+  deactivate [OPTION]... : Stop the server from restarting on reboots and stop
+        now unless --delay is specified.
+
+Game extras:
+  assets [OPTION]... ACTION [SOURCE] : Check, import or export module-declared
+        owned game assets from local folders or archives.
+

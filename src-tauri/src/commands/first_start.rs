@@ -32,7 +32,8 @@ pub async fn start_local_world_streaming(
             return Err("This server does not need guided world creation. Use Start to open an existing world.".into());
         }
         let command = world_command(&context, &server_id, &options)?;
-        super::jobs::spawn_streaming_process_for_target(app, job_id.clone(), command, Some(lock), &server_id)?;
+        // World setup ends by starting the server, so it is not cancellable.
+        super::jobs::spawn_streaming_process_for_target(app, job_id.clone(), command, Some(lock), &server_id, false)?;
         Ok(job_id)
     }).await.map_err(|_| "The first-world operation stopped unexpectedly.".to_string())?
 }

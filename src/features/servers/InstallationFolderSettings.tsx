@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { chooseInstallationFolder, getInstallationFolder, installationPath, saveInstallationFolder, validInstallationFolder } from "./installationFolders";
+import { errorMessage } from "../../platform/errors";
 export type InstallationFolderChoice = { ready: boolean; installDirectory?: string; effectiveDirectory?: string };
 type Props = {
   nodeId: string | null;
@@ -46,7 +47,7 @@ function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explic
       if (!active) return;
       setRoot(preference.folder);
       setDraftRoot(preference.folder);
-    }).catch((failure) => { if (active) setError(failure instanceof Error ? failure.message : String(failure)); })
+    }).catch((failure) => { if (active) setError(errorMessage(failure, String(failure))); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [enabled, nodeId, revision]);
@@ -61,7 +62,7 @@ function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explic
       const saved = await saveInstallationFolder(nodeId, draftRoot);
       if (mounted.current) { setRoot(saved.folder); setDraftRoot(saved.folder); }
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+      if (mounted.current) setError(errorMessage(failure, String(failure)));
     } finally { if (mounted.current) setSaving(false); }
   }
   async function browse(forServer: boolean) {
@@ -73,7 +74,7 @@ function MachineInstallationFolder({ nodeId, serverId, enabled, disabled, explic
         if (forServer) setFolder(chosen); else setDraftRoot(chosen);
       }
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+      if (mounted.current) setError(errorMessage(failure, String(failure)));
     } finally { if (mounted.current) setBrowsing(false); }
   }
   if (!enabled) return null;

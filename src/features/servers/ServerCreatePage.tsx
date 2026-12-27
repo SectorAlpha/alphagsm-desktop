@@ -33,6 +33,7 @@ import {
   serverBannerStyleOptions,
   type ServerBannerStyle,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 export function ServerCreatePage() {
   return <CatalogDestination page={ServerCreateForm} />;
@@ -112,6 +113,8 @@ function ServerCreateJourney({
   }, [state.job?.id, state.job?.status]);
   const { activeJobs, jobs } = useSharedJobs();
   const busy = state.isRunning || checking;
+  // Only while the banner is showing the job's own reason; form validation messages have no job hint.
+  const failureHint = state.job?.status === "failed" && submissionError === state.job.error ? state.job.errorHint : null;
   const gameChoiceLocked = Boolean(draft?.operationId || (submission && state.job));
   const available = ssh ? Boolean(node) : localReady;
   const canSubmitOperation = available && (ssh || !runSetup || canDownloadLocally(local?.environment));
@@ -123,7 +126,7 @@ function ServerCreateJourney({
   const submittedInventory = submittedTarget
     ? fleet.inventoryByNode[submittedTarget.nodeId]
     : null;
-  const partialServer = Boolean(submission && state.job?.status === "failed" && ["create", "setup"].includes(state.job.command) && (
+  const partialServer = Boolean(submission && (state.job?.status === "failed" || state.job?.status === "cancelled") && ["create", "setup"].includes(state.job.command) && (
     submission.target.transport === "local"
       ? local?.environment?.servers.some((entry) => entry.id === submission.serverId)
       : submittedInventory && !submittedInventory.loading && !submittedInventory.error && submittedInventory.servers.some((entry) => entry.serverId === submission.serverId)
@@ -200,12 +203,13 @@ function ServerCreateJourney({
       return;
     finishedJobRef.current = job.id;
     submittingRef.current = false;
-    if (job.status === "completed") {
+    // Cancelled is the user's choice, not a failure: the progress panel says so neutrally.
+    if (job.status === "completed" || job.status === "cancelled") {
       setSubmissionError(null);
     } else
       setSubmissionError(
         job.error ||
-          "AlphaGSM reported a non-zero exit code during create/setup.",
+          "Setup failed. Check the job output for details.",
       );
     // useSshFleet owns SSH terminal refreshes, including failures and jobs finished after navigation.
     if (submission.target.transport === "local") void local?.refresh();
@@ -288,7 +292,7 @@ function ServerCreateJourney({
           return;
         }
       } catch (error) {
-        setSubmissionError(error instanceof Error ? error.message : "Could not check this computer.");
+        setSubmissionError(errorMessage(error, "Could not check this computer."));
         submittingRef.current = false;
         return;
       } finally { setChecking(false); }
@@ -451,7 +455,7 @@ function ServerCreateJourney({
                 className="action-button action-button-secondary"
                 type="button"
                 disabled={!native || busy}
-                onClick={() => void local?.refresh()}
+                onClick={() => void local?.refresh(true)}
               >
                 Refresh environment
               </button>
@@ -555,6 +559,7 @@ function ServerCreateJourney({
         {submissionError ? (
           <div className="status-banner status-banner-error" role="alert">
             {submissionError}
+            {failureHint ? <p>{failureHint}</p> : null}
           </div>
         ) : null}
         {draft?.operationId && !busy && <button className="action-button action-button-secondary" type="button" onClick={onNew}>

@@ -3,6 +3,45 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerDetailPage } from "./ServerDetailPage";
+import unknownStart from "../jobs/__fixtures__/alphagsm/unknown-start.txt?raw";
+import { streamingJobRegistry } from "../jobs/streamingJobRegistry";
+import * as serverConnection from "./serverConnection";
+
+const jobBridge = vi.hoisted(() => ({
+  tauri: false,
+  run: vi.fn(),
+  finishHandlers: new Set<(event: { payload: { jobId: string; exitCode: number | null; cancelled?: boolean } }) => void>(),
+  consoleHandlers: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+  calls: [] as string[],
+}));
+vi.mock("../../platform/runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../platform/runtime")>();
+  return { ...actual, isTauriRuntime: () => jobBridge.tauri };
+});
+vi.mock("@tauri-apps/api/event", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/event")>();
+  return {
+    ...actual,
+    listen: async (name: string, handler: (event: { payload: { jobId: string; exitCode: number | null } }) => void) => {
+      if (!jobBridge.tauri) return actual.listen(name, handler);
+      if (name.startsWith("alphagsm-console-")) {
+        jobBridge.calls.push(`listen:${name}`);
+        const handlers = jobBridge.consoleHandlers.get(name) ?? new Set();
+        jobBridge.consoleHandlers.set(name, handlers);
+        const consoleHandler = handler as (event: { payload: unknown }) => void;
+        handlers.add(consoleHandler);
+        return () => { handlers.delete(consoleHandler); };
+      }
+      if (name !== "job:finish") return () => undefined;
+      jobBridge.finishHandlers.add(handler);
+      return () => { jobBridge.finishHandlers.delete(handler); };
+    },
+  };
+});
+vi.mock("../setup/deviceState", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../setup/deviceState")>(),
+  persistDeviceState: async () => undefined,
+}));
 
 afterEach(cleanup);
 
@@ -19,6 +58,8 @@ const {
   archiveLocalServerPathMock,
   extractLocalServerArchiveMock,
   connectLocalServerConsoleMock,
+  markLocalServerConsoleReadyMock,
+  closeLocalServerConsoleSessionMock,
   runLocalServerCommandMock,
   readLocalServerActivityMock,
   readLocalServerSchedulesMock,
@@ -69,6 +110,8 @@ const {
   archiveLocalServerPathMock: vi.fn(),
   extractLocalServerArchiveMock: vi.fn(),
   connectLocalServerConsoleMock: vi.fn(),
+  markLocalServerConsoleReadyMock: vi.fn(),
+  closeLocalServerConsoleSessionMock: vi.fn(),
   runLocalServerCommandMock: vi.fn(),
   readLocalServerActivityMock: vi.fn(),
   readLocalServerSchedulesMock: vi.fn(),
@@ -161,6 +204,8 @@ vi.mock("../local/api", () => ({
   archiveLocalServerPath: archiveLocalServerPathMock,
   extractLocalServerArchive: extractLocalServerArchiveMock,
   connectLocalServerConsole: connectLocalServerConsoleMock,
+  markLocalServerConsoleReady: markLocalServerConsoleReadyMock,
+  closeLocalServerConsoleSession: closeLocalServerConsoleSessionMock,
   runLocalServerCommand: runLocalServerCommandMock,
   readLocalServerActivity: readLocalServerActivityMock,
   readLocalServerSchedules: readLocalServerSchedulesMock,
@@ -173,6 +218,10 @@ vi.mock("../local/api", () => ({
   readLocalServerModState: readLocalServerModStateMock,
   removeLocalServerDesiredMod: removeLocalServerDesiredModMock,
   runLocalServerModuleCommand: runLocalServerModuleCommandMock,
+  runLocalServerJobStreaming: jobBridge.run,
+  cancelLocalJob: vi.fn(),
+  JOB_LINE_EVENT: "job:line",
+  JOB_FINISH_EVENT: "job:finish",
 }));
 
 vi.mock("../../platform/remoteApi", () => ({
@@ -236,6 +285,8 @@ describe("ServerDetailPage", () => {
     archiveLocalServerPathMock.mockReset();
     extractLocalServerArchiveMock.mockReset();
     connectLocalServerConsoleMock.mockReset();
+    markLocalServerConsoleReadyMock.mockReset();
+    closeLocalServerConsoleSessionMock.mockReset().mockResolvedValue(undefined);
     runLocalServerCommandMock.mockReset();
     readLocalServerActivityMock.mockReset();
     readLocalServerSchedulesMock.mockReset();
@@ -329,6 +380,186 @@ describe("ServerDetailPage", () => {
     expect(readLocalServerDetailsMock).not.toHaveBeenCalled();
     expect(runLocalServerCommandMock).not.toHaveBeenCalled();
     expect(connectLocalServerConsoleMock).not.toHaveBeenCalled();
+  });
+
+  function unknownStartResult() {
+    const [, output] = unknownStart.split("--- stdout\n");
+    const [stdout, stderr] = output.split("--- stderr\n");
+    return { success: false, exitCode: 1, stdout, stderr };
+  }
+
+  async function renderLocalDetail(details: Record<string, unknown> | null = null) {
+    readLocalServerDetailsMock.mockResolvedValue(details);
+    readLocalServerSettingsMock.mockResolvedValue({ settings: [] });
+    readLocalServerModStateMock.mockResolvedValue({
+      serverId: "tf2-main", moduleId: "tf2", supportsMod: true, enabled: true, autoapply: false,
+      desired: { curated: [], url: [], gamebanana: [], moddb: [], workshop: [] },
+      installed: [], lastApply: null, errors: [],
+    });
+    readLocalServerModuleCommandsMock.mockResolvedValue({ serverId: "tf2-main", moduleId: "tf2", commands: [
+      { name: "mod", description: "Manage server-side mods.", requiredArguments: [], optionalArguments: [], options: [] },
+    ] });
+    render(<MemoryRouter initialEntries={["/servers/tf2-main"]}><Routes>
+      <Route path="/servers/:serverId" element={<ServerDetailPage />} />
+    </Routes></MemoryRouter>);
+  }
+
+  it("leads a failed server command with its reason, not the help dump", async () => {
+    runLocalServerCommandMock.mockResolvedValue({ command: "start", commandPreview: "alphagsm tf2-main start", ...unknownStartResult() });
+    await renderLocalDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+
+    const alert = await screen.findByText("AlphaGSM can't find server 'tf2-main'. Check the server name, or create the server first.");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).not.toHaveTextContent("Top-level commands");
+    expect(alert).not.toHaveTextContent("exit code");
+    expect(screen.getByText("start (failed, exit code 1)")).toBeInTheDocument();
+    expect(screen.getByText(/Top-level commands/)).toBeInTheDocument();
+  });
+
+  it("detail Start appears in Activity", async () => {
+    jobBridge.tauri = true;
+    jobBridge.run.mockReset().mockImplementation(async (jobId: string) => jobId);
+    try {
+      await renderLocalDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      await waitFor(() => expect(jobBridge.run).toHaveBeenCalledWith(expect.any(String), "tf2-main", "start"));
+      expect(runLocalServerCommandMock).not.toHaveBeenCalledWith("tf2-main", "start", expect.anything());
+      const job = streamingJobRegistry.getSnapshot().activeJobs.find((entry) => entry.serverId === "tf2-main");
+      expect(job).toMatchObject({ command: "start", target: { transport: "local" } });
+      expect(await screen.findByRole("progressbar", { name: "Job progress" })).toBeInTheDocument();
+      for (const handler of [...jobBridge.finishHandlers]) handler({ payload: { jobId: job!.id, exitCode: 0 } });
+      await waitFor(() => expect(streamingJobRegistry.getSnapshot().history[0]).toMatchObject({ id: job!.id, status: "completed" }));
+    } finally {
+      jobBridge.tauri = false;
+      streamingJobRegistry.clearHistory();
+    }
+  });
+
+  it("rechecks the server's state after a cancelled Stop", async () => {
+    jobBridge.tauri = true;
+    jobBridge.run.mockReset().mockImplementation(async (jobId: string) => jobId);
+    const inspect = vi.spyOn(serverConnection, "inspectLocalServerConnection").mockResolvedValue({
+      serverId: "tf2-main", runtimeStatus: "running", localAddress: null, externallyVerified: false, message: "Running",
+    });
+    try {
+      await renderLocalDetail();
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(jobBridge.run).toHaveBeenCalledWith(expect.any(String), "tf2-main", "stop"));
+      const job = streamingJobRegistry.getSnapshot().activeJobs.find((entry) => entry.serverId === "tf2-main");
+      const before = inspect.mock.calls.length;
+      for (const handler of [...jobBridge.finishHandlers]) handler({ payload: { jobId: job!.id, exitCode: null, cancelled: true } });
+      await waitFor(() => expect(streamingJobRegistry.getSnapshot().history[0]).toMatchObject({ id: job!.id, status: "cancelled" }));
+      await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(before));
+    } finally {
+      inspect.mockRestore();
+      jobBridge.tauri = false;
+      streamingJobRegistry.clearHistory();
+    }
+  });
+
+  it("shows why the console ended when it exits before the view is ready", async () => {
+    jobBridge.tauri = true;
+    jobBridge.calls.length = 0;
+    const emit = (name: string, payload: unknown) => {
+      for (const handler of [...(jobBridge.consoleHandlers.get(name) ?? [])]) handler({ payload });
+    };
+    connectLocalServerConsoleMock.mockImplementation(async () => {
+      jobBridge.calls.push("connect");
+      return {
+        launched: true,
+        terminal: "desktop-client-console",
+        commandPreview: "/workspace/AlphaGSM/alphagsm tf2-main connect",
+        sessionId: "console-session-7",
+      };
+    });
+    // The bridge held the connector's output and exit until the view said it was ready.
+    markLocalServerConsoleReadyMock.mockImplementation(async (sessionId: string) => {
+      jobBridge.calls.push(`ready:${sessionId}`);
+      emit("alphagsm-console-output", { sessionId: "console-session-other", chunk: "unrelated\r\n" });
+      emit("alphagsm-console-output", {
+        sessionId,
+        chunk: "Script started, output log file is '/dev/null'.\r\n"
+          + "There is no screen to be resumed matching AlphaGSM#tf2-main.\r\nScript done.\r\n"
+          + "Error running Command\r\nScreen Failed with return value: 1\r\n",
+      });
+      emit("alphagsm-console-exit", { sessionId, exitCode: 1 });
+    });
+    try {
+      await renderLocalDetail({
+        id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json", module: "tf2",
+        runtimeBackend: "subprocess", mounts: [], ports: [], backupFiles: [], backupProfiles: [],
+        backupSchedule: [], consoleSupported: true,
+      });
+      const connect = await screen.findByRole("button", { name: "Connect to Console" }, { timeout: 5000 });
+      await waitFor(() => expect(connect).toBeEnabled());
+      fireEvent.click(connect);
+
+      const alert = await screen.findByText(
+        "Console ended: server isn't running. Start the server, then connect again.",
+      );
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).not.toHaveTextContent("exit code");
+      expect(jobBridge.calls).toEqual([
+        "listen:alphagsm-console-output",
+        "listen:alphagsm-console-exit",
+        "connect",
+        "ready:console-session-7",
+      ]);
+      expect(screen.getByText(/There is no screen to be resumed matching AlphaGSM#tf2-main/)).toBeInTheDocument();
+      expect(screen.queryByText(/unrelated/)).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Connect to Console" })).toBeEnabled());
+      // Listeners are released once the session has ended.
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size ?? 0).toBe(0);
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-exit")?.size ?? 0).toBe(0);
+    } finally {
+      jobBridge.tauri = false;
+    }
+  });
+
+  it("releases console listeners and closes the session when the page closes during connect", async () => {
+    jobBridge.tauri = true;
+    jobBridge.calls.length = 0;
+    let finishConnect: (value: unknown) => void = () => undefined;
+    connectLocalServerConsoleMock.mockImplementation(() => new Promise((resolve) => { finishConnect = resolve; }));
+    try {
+      await renderLocalDetail({
+        id: "tf2-main", path: "/home/user/.alphagsm/conf/tf2-main.json", module: "tf2",
+        runtimeBackend: "subprocess", mounts: [], ports: [], backupFiles: [], backupProfiles: [],
+        backupSchedule: [], consoleSupported: true,
+      });
+      const connect = await screen.findByRole("button", { name: "Connect to Console" }, { timeout: 5000 });
+      await waitFor(() => expect(connect).toBeEnabled());
+      fireEvent.click(connect);
+      await waitFor(() => expect(connectLocalServerConsoleMock).toHaveBeenCalled());
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size).toBe(1);
+
+      cleanup();
+      finishConnect({
+        launched: true, terminal: "desktop-client-console",
+        commandPreview: "/workspace/AlphaGSM/alphagsm tf2-main connect", sessionId: "console-session-9",
+      });
+
+      await waitFor(() => expect(closeLocalServerConsoleSessionMock).toHaveBeenCalledWith("console-session-9"));
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-output")?.size ?? 0).toBe(0);
+      expect(jobBridge.consoleHandlers.get("alphagsm-console-exit")?.size ?? 0).toBe(0);
+      expect(markLocalServerConsoleReadyMock).not.toHaveBeenCalled();
+    } finally {
+      jobBridge.tauri = false;
+    }
+  });
+
+  it("leads a failed mod command with its reason", async () => {
+    runLocalServerModuleCommandMock.mockResolvedValue({
+      serverId: "tf2-main", command: "mod", args: ["apply"], success: false, exitCode: 1,
+      stdout: "", stderr: "Error running command\n'dir'\n",
+    });
+    await renderLocalDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Apply Mods" }, { timeout: 5000 }));
+
+    const alert = await screen.findByText("This server isn't set up yet. Run Download & set up first.");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(screen.getByText("mod (failed, exit code 1)")).toBeInTheDocument();
   });
 
   it("puts server actions and console ahead of artwork, metadata and files", () => {

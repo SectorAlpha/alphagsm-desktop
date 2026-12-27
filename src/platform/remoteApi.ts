@@ -544,7 +544,8 @@ async function invokeRemoteHttp(path: string, init?: RequestInit): Promise<Respo
           // In-memory sign-out already happened. Keep the expired-session error.
         }
       }
-      throw error instanceof Error ? error : new Error(REMOTE_SESSION_EXPIRED_ERROR);
+      if (error instanceof Error) throw error;
+      throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
     }
 
     throw error;

@@ -3,7 +3,7 @@ import { isTauriRuntime } from "../../platform/runtime";
 
 export type LocalJobState = {
   jobId: string;
-  status: "running" | "completed" | "failed" | "interrupted";
+  status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   exitCode: number | null;
   lines: string[];
 };

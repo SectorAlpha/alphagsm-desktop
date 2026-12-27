@@ -66,7 +66,8 @@ describe("computer setup", () => {
     await waitFor(() => expect(setupLocalAlphaGsmStreaming).toHaveBeenCalledTimes(1));
     const id = vi.mocked(setupLocalAlphaGsmStreaming).mock.calls[0][0];
     await act(async () => events.get("job:finish")?.({ payload: { jobId: id, exitCode: 1 } }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Server tools could not be updated");
+    // The job card also reports its own failure, so pick out the setup warning.
+    expect(await screen.findByText(/Server tools could not be updated/)).toHaveAttribute("role", "alert");
     expect(screen.getByRole("button", { name: "Update server tools" })).toBeEnabled();
     expect(screen.queryByRole("link", { name: "Continue with selected game" })).not.toBeInTheDocument();
   });
@@ -103,7 +104,8 @@ describe("computer setup", () => {
     await waitFor(() => expect(setupLocalAlphaGsmStreaming).toHaveBeenCalledTimes(1));
     const id = vi.mocked(setupLocalAlphaGsmStreaming).mock.calls[0][0];
     await act(async () => events.get("job:finish")?.({ payload: { jobId: id, exitCode: 1 } }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Server tools could not be updated");
+    // The job card also reports its own failure, so pick out the setup warning.
+    expect(await screen.findByText(/Server tools could not be updated/)).toHaveAttribute("role", "alert");
     expect(screen.getByRole("link", { name: "Continue with selected game" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Update server tools" })).toBeEnabled();
   });

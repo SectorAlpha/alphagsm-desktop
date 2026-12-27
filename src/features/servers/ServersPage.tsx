@@ -24,6 +24,7 @@ import {
   subscribeServerBannerOverrides,
   type ServerBannerOverrides,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
 
 const heroPhoto = { sourceUrl: "https://unsplash.com/photos/aerial-shot-of-forest-2Hzmz15wGik", photographerName: "pine watt" };
 
@@ -138,9 +139,12 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
     };
   }
 
-  const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server) =>
-    instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
-      ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null));
+  const localInstances = (isRemoteScenario ? [] : environment?.servers ?? []).map((server): LibraryInstance => ({
+    ...instance(server.id, server.id, { transport: "local" }, "This machine", "Status unknown",
+      ["local", server.path], server.module ?? screenshotScenario?.serverDetails[server.id]?.module ?? null),
+    definitionUnreadable: server.corrupt,
+  }));
+  const localIssues = desktop && environment?.supported && !isRemoteScenario ? environment.issues : [];
   const controllerInstances = controllerServers.map((server) => ({
     ...instance(server.id, server.name, { transport: "controller" }, "Remote controller",
       remoteLoadState === "error" ? "Unavailable" : server.status === "running" ? "Online" : server.status === "stopped" ? "Offline" : "Unavailable",
@@ -236,9 +240,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
         startTransition(() => {
           setRemoteLoadState("error");
           setRemoteLoadError(
-            remoteFailure instanceof Error
-              ? remoteFailure.message
-              : "Failed to load remote servers.",
+            errorMessage(remoteFailure, "Failed to load remote servers."),
           );
         });
       });
@@ -254,7 +256,7 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
   }, [liveRemoteEnabled]);
 
   function refreshFleet() {
-    void Promise.allSettled([refresh(), sshFleet.refresh(), telemetry.refresh()]);
+    void Promise.allSettled([refresh(true), sshFleet.refresh(), telemetry.refresh()]);
     if (liveRemoteEnabled) setRemoteRefresh((current) => current + 1);
   }
 
@@ -288,6 +290,9 @@ function ServersPageContents({ liveEnvironment, screenshotScenario, remoteAccess
           <h2 id="library-results-heading">Your servers</h2>
           <button type="button" className="action-button action-button-secondary" onClick={refreshFleet} aria-label="Refresh library">Refresh</button>
         </div>
+        {localIssues.length > 0 && <div className="status-banner status-banner-warning" role="status">
+          <ul>{localIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+        </div>}
         {instances.length > 0 && <>
           <div className="library-toolbar">
             <label className="library-search"><span>Search servers</span>

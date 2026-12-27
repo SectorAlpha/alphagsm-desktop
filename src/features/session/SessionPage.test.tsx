@@ -210,7 +210,7 @@ describe("SessionPage", () => {
   });
 
   it("says Sector Alpha when sign-in fails with a non-Error", async () => {
-    vi.mocked(loginToAlphaPlatform).mockRejectedValue("offline");
+    vi.mocked(loginToAlphaPlatform).mockRejectedValue({});
     render(
       <MemoryRouter>
         <SessionPage />

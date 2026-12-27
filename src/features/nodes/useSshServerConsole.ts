@@ -5,6 +5,7 @@ import {
   connectSshServerConsole,
   sendSshServerConsoleInput,
 } from "./sshNodes";
+import { errorMessage } from "../../platform/errors";
 
 const MAX_OUTPUT = 120_000;
 type Output = { sessionId: string; chunk: string };
@@ -32,7 +33,7 @@ async function dispose(attempt: Attempt) {
 }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error, String(error));
 }
 
 export function useSshServerConsole(native: boolean, nodeId?: string, serverId?: string) {

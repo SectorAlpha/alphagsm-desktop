@@ -26,15 +26,27 @@ export type JobRecord = {
   exitCode: number | null;
   progress: JobProgress[];
   rawLines: string[];
+  /** Set while the last raw line is a progress update from this stream. */
+  redrawing?: "stdout" | "stderr" | null;
   target?: JobTarget;
   install?: InstallIntent;
   error?: string | null;
+  /** Next step for the user when the job failed, from summarizeJobFailure. */
+  errorHint?: string | null;
+  /** JobFailureSummary kind, e.g. "not-set-up"; absent on older records. */
+  failureKind?: string | null;
 };
 
 const HISTORY_STORAGE_KEY = "alphagsm.jobHistory";
 export const MAX_HISTORY_SIZE = 50;
 export const MAX_JOB_LINES = 1000;
 export const MAX_JOB_PROGRESS = 250;
+export const MAX_SAVED_FAILED_LINES = 50;
+export const MAX_SAVED_LINE_LENGTH = 2000;
+/** Longest saved progress message; progress keeps up to MAX_JOB_PROGRESS entries per job. */
+export const MAX_SAVED_PROGRESS_MESSAGE_LENGTH = 500;
+/** Saved output shares the desktop's 4 MiB device-state limit, so it has its own budget. */
+const MAX_SAVED_OUTPUT_BYTES = 1024 * 1024;
 
 function makeJobId(): string {
   return `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -60,11 +72,18 @@ export function createJobRecord(
   };
 }
 
-export function appendJobLine(job: JobRecord, line: string): JobRecord {
+export function appendJobLine(
+  job: JobRecord,
+  line: string,
+  source?: { stream: "stdout" | "stderr"; replace?: boolean },
+): JobRecord {
   const progress = parseProgressLine(line);
+  const redrawing = source?.replace ? source.stream : null;
+  const kept = redrawing && job.redrawing === redrawing ? job.rawLines.slice(0, -1) : job.rawLines;
   return {
     ...job,
-    rawLines: [...job.rawLines, line].slice(-MAX_JOB_LINES),
+    redrawing,
+    rawLines: [...kept, line].slice(-MAX_JOB_LINES),
     progress: progress ? [...job.progress, progress].slice(-MAX_JOB_PROGRESS) : job.progress,
   };
 }
@@ -72,15 +91,31 @@ export function appendJobLine(job: JobRecord, line: string): JobRecord {
 export function finalizeJobRecord(
   job: JobRecord,
   exitCode: number | null,
+  cancelled = false,
 ): JobRecord {
-  const status: JobStatus =
-    exitCode === null || exitCode === 0 ? "completed" : "failed";
+  // A missing exit code means the process was interrupted, never that it succeeded.
+  const status: JobStatus = cancelled ? "cancelled" : exitCode === 0 ? "completed" : "failed";
   return {
     ...job,
     status,
     exitCode,
     finishedAt: Date.now(),
   };
+}
+
+/**
+ * Commands the desktop refuses to cancel: start and restart may launch a game server, and
+ * stopping a restore part-way leaves a stopped server with partly restored files.
+ * Must match `MirroredServerCommand::cancellable` in src-tauri/src/alphagsm/actions.rs (a test checks).
+ */
+export const UNCANCELLABLE_COMMANDS: ReadonlySet<string> = new Set(["start", "restart", "restore"]);
+
+/** Whether the desktop can cancel this job: a running local server job that is safe to stop part-way. */
+export function isCancellableJob(job: JobRecord): boolean {
+  return (job.status === "running" || job.status === "queued")
+    && job.target?.transport === "local"
+    && job.serverId !== null
+    && !UNCANCELLABLE_COMMANDS.has(job.command);
 }
 
 export function getLatestJobProgress(job: JobRecord): JobProgress | null {
@@ -121,7 +156,8 @@ export function readStoredJob(value: unknown): JobRecord | null {
     || !(value.exitCode === null || (typeof value.exitCode === "number" && Number.isFinite(value.exitCode)))
     || typeof value.status !== "string" || !["queued", "running", "completed", "failed", "cancelled"].includes(value.status)
     || !["serverId", "serverName"].every((key) => value[key] === null || typeof value[key] === "string")
-    || !(value.error === undefined || value.error === null || typeof value.error === "string")) return null;
+    || !["error", "errorHint", "failureKind"].every((key) =>
+      value[key] === undefined || value[key] === null || typeof value[key] === "string")) return null;
 
   const target = value.target;
   if (target !== undefined && (!isObject(target)
@@ -166,16 +202,30 @@ export function loadJobHistory(): JobRecord[] {
 
 /**
  * Persist the job history to localStorage.
- * Caps at MAX_HISTORY_SIZE and strips rawLines to keep storage compact.
+ * Caps at MAX_HISTORY_SIZE and, to keep storage compact, keeps only the last lines of failed jobs' output,
+ * newest jobs first until the output budget is spent.
  * Fails silently (private mode, quota exceeded, etc.).
  */
 export function saveJobHistory(jobs: JobRecord[]): void {
   try {
-    const toStore = jobs.slice(0, MAX_HISTORY_SIZE).map((job) => ({
-      ...job,
-      rawLines: [],
-      progress: job.progress.slice(-MAX_JOB_PROGRESS),
-    }));
+    const encoder = new TextEncoder();
+    let budget = MAX_SAVED_OUTPUT_BYTES;
+    const toStore = jobs.slice(0, MAX_HISTORY_SIZE).map(({ redrawing: _redrawing, ...job }) => {
+      let rawLines: string[] = [];
+      if (job.status === "failed") {
+        const tail = job.rawLines.slice(-MAX_SAVED_FAILED_LINES).map((line) => line.slice(0, MAX_SAVED_LINE_LENGTH));
+        const size = encoder.encode(JSON.stringify(tail)).length;
+        if (size <= budget) {
+          budget -= size;
+          rawLines = tail;
+        }
+      }
+      const progress = job.progress.slice(-MAX_JOB_PROGRESS).map((entry) =>
+        entry.message && entry.message.length > MAX_SAVED_PROGRESS_MESSAGE_LENGTH
+          ? { ...entry, message: entry.message.slice(0, MAX_SAVED_PROGRESS_MESSAGE_LENGTH) }
+          : entry);
+      return { ...job, rawLines, progress };
+    });
     window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(toStore));
     queueDeviceState();
   } catch {
@@ -195,7 +245,7 @@ export function loadPendingJobs(): JobRecord[] {
 }
 export function savePendingJobs(jobs: readonly JobRecord[]): void {
   try {
-    localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(jobs.map((job) => ({
+    localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(jobs.map(({ redrawing: _redrawing, ...job }) => ({
       ...job, rawLines: [], progress: [],
     }))));
     queueDeviceState();

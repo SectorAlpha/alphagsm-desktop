@@ -180,7 +180,16 @@ pub(crate) fn configure_local_cli_command(command: &mut Command, context: &Disco
     } else {
         configure_background_command(command);
         super::windows_docker::configure_docker_path(command, context);
+        configure_python_output(command);
     }
+}
+
+/// AlphaGSM's output is read through a pipe while it runs. Without these,
+/// older installations hold it in Python's buffer and may not write UTF-8.
+fn configure_python_output(command: &mut Command) {
+    command
+        .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONIOENCODING", "utf-8");
 }
 
 pub(crate) fn configure_managed_command(
@@ -189,6 +198,7 @@ pub(crate) fn configure_managed_command(
     root: &Path,
 ) {
     configure_background_command(command);
+    configure_python_output(command);
     if let Some(path) = &context.path_env {
         command.env("PATH", path);
     }
@@ -219,6 +229,22 @@ mod managed_runtime_tests {
             env_system_config: Some(root.join("external-cli/alphagsm.conf").display().to_string()),
             env_user_config: None,
             path_env: None,
+        }
+    }
+
+    #[test]
+    fn local_cli_commands_ask_python_for_live_utf8_output() {
+        let root = std::env::temp_dir().join(format!("alphagsm-live-output-{}", std::process::id()));
+        let context = resource_context(&root);
+        let mut external = Command::new("alphagsm");
+        configure_local_cli_command(&mut external, &context);
+        let mut managed = Command::new("alphagsm");
+        configure_managed_command(&mut managed, &context, &root);
+        for command in [external, managed] {
+            for (name, value) in [("PYTHONUNBUFFERED", "1"), ("PYTHONIOENCODING", "utf-8")] {
+                assert!(command.get_envs().any(|(key, set)| key == name
+                    && set == Some(std::ffi::OsStr::new(value))), "{name} is not set");
+            }
         }
     }
 

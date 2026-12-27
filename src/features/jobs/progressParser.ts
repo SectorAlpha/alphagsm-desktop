@@ -1,11 +1,12 @@
 import type { JobProgress } from "../../domain/models";
 
-const percentPattern = /(\d+(?:\.\d+)?)%/;
+const percentPattern = /(\d+(?:\.\d+)?)%/g;
 
 export type ProgressPhase = JobProgress["step"];
 
 const phasePatterns: Array<{ pattern: RegExp; step: ProgressPhase }> = [
-  { pattern: /error|fail|exception/i, step: "failed" },
+  // Anchored so summaries such as "0 errors" do not read as a failure.
+  { pattern: /^\s*(Error|ERROR)[: ]|\b[Ff]ailed\b|\bFAILED\b/, step: "failed" },
   { pattern: /complet|finish|done|success/i, step: "completed" },
   { pattern: /extract/i, step: "extracting" },
   { pattern: /apply|patch/i, step: "applying" },
@@ -21,7 +22,8 @@ export function parseProgressLine(line: string): JobProgress | null {
     return null;
   }
 
-  const percentMatch = line.match(percentPattern);
+  // One line can carry several redraws of a progress bar; the last is current.
+  const percentMatch = [...line.matchAll(percentPattern)].pop();
   if (percentMatch) {
     return {
       status: "running",

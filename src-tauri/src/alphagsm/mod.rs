@@ -34,6 +34,7 @@ pub mod server_connection;
 
 pub mod operation_lock;
 pub mod game_requirements;
+pub(crate) mod health;
 pub mod server_installation;
 pub mod first_start;
 pub mod windows_docker;

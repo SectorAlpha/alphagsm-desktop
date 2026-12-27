@@ -290,7 +290,7 @@ where
 
         let exit_code = child.wait().ok().and_then(|status| status.code());
         let payload =
-            serde_json::to_value(RunnerFinishEvent { job_id, exit_code }).unwrap_or(Value::Null);
+            serde_json::to_value(RunnerFinishEvent { job_id, exit_code, cancelled: false }).unwrap_or(Value::Null);
         emit(JOB_FINISH_EVENT, payload);
     });
 
@@ -305,6 +305,7 @@ where
         job_id: job_id.to_string(),
         line,
         stream: stream.to_string(),
+        replace: false,
     })
     .unwrap_or(Value::Null);
     emit(JOB_LINE_EVENT, payload);

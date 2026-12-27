@@ -15,6 +15,7 @@ import {
 } from "../../platform/remoteAuth";
 import { useServerFleetScope } from "../../platform/serverFleetScope";
 import { useRemoteAccessState } from "../../platform/useRemoteAccessState";
+import { errorMessage } from "../../platform/errors";
 
 export function SessionPage() {
   const alphaPlatformBaseUrl = getAlphaPlatformBaseUrl();
@@ -87,7 +88,7 @@ export function SessionPage() {
     } catch (failure) {
       startTransition(() => {
         setAuthStatus("idle");
-        setAuthError(failure instanceof Error ? failure.message : "Sector Alpha sign-in failed.");
+        setAuthError(errorMessage(failure, "Sector Alpha sign-in failed."));
       });
     }
   }
@@ -105,7 +106,7 @@ export function SessionPage() {
       setControllerUrlInput(saved);
     } catch (failure) {
       setControllerUrlError(
-        failure instanceof Error ? failure.message : "Could not save the controller URL.",
+        errorMessage(failure, "Could not save the controller URL."),
       );
     }
   }
@@ -123,7 +124,7 @@ export function SessionPage() {
       startTransition(() => {
         setAuthStatus("idle");
         setAuthMessage(null);
-        setAuthError(failure instanceof Error ? failure.message : "Sector Alpha sign-out failed.");
+        setAuthError(errorMessage(failure, "Sector Alpha sign-out failed."));
       });
       return;
     }

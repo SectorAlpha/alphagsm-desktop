@@ -9,6 +9,7 @@ import {
   installDesktopUpdate, listenDesktopUpdateProgress, RELEASES_URL,
   openDesktopReleasePage, type DesktopUpdate, type DesktopUpdateStatus, type UpdateProgress,
 } from "./updateApi";
+import { errorMessage } from "../../platform/errors";
 import "./desktopUpdates.css";
 
 type Phase = "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing" | "current" | "error";
@@ -17,7 +18,7 @@ function dismissedVersion() {
   try { return localStorage.getItem(DISMISSED); } catch { return null; }
 }
 function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error || "Unable to check for updates. Try again.");
+  return errorMessage(error, "Unable to check for updates. Try again.");
 }
 
 /** A non-modal prompt: checking or deferring updates never blocks server management. */

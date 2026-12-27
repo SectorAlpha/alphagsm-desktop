@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../platform/runtime";
+import { errorMessage } from "../../platform/errors";
 
 export const accessActions = ["status", "logs", "start", "stop", "restart"] as const;
 export type AccessAction = typeof accessActions[number];
@@ -20,7 +21,7 @@ async function native<T>(command: string, args?: Record<string, unknown>): Promi
   if (!isTauriRuntime()) throw new Error("Server access requires the desktop app.");
   try { return await invoke<T>(command, args); }
   catch (failure) {
-    const text = typeof failure === "string" ? failure : failure instanceof Error ? failure.message : "";
+    const text = errorMessage(failure, "");
     throw new Error(safeErrors.has(text) ? text : "Server access is unavailable.");
   }
 }

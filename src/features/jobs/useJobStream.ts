@@ -64,5 +64,6 @@ export function useJobStream() {
           : createLocalServerStreaming(jobId, serverId, moduleId, runSetup, eulaAccepted), { transport: "local" }, { moduleId, runSetup, ...(installDirectory !== undefined ? { installDirectory } : {}) }),
     [startJob],
   );
-  return { state, startJob, startServerJob, startCreateJob, selectJob, cleanup };
+  const cancel = useCallback((jobId: string) => streamingJobRegistry.cancelJob(jobId), []);
+  return { state, startJob, startServerJob, startCreateJob, selectJob, cleanup, cancel };
 }

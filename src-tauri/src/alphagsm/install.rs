@@ -98,7 +98,10 @@ pub fn install_local_alphagsm_with_progress(
     progress: &mut dyn FnMut(&str),
 ) -> Result<InstallLocalAlphaGsmResult, String> {
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
-    install_with_progress(&context, Some(resources), progress)
+    let result = install_with_progress(&context, Some(resources), progress);
+    // A failed attempt may have changed files too.
+    super::health::PROBES.invalidate();
+    result
 }
 
 #[cfg(test)]
@@ -600,7 +603,7 @@ fn ensure_template_config(base: &Path, runtime: &Path) -> Result<(), String> {
     }
     let template =
         fs::read_to_string(runtime.join("alphagsm.conf-template")).map_err(|e| e.to_string())?;
-    write_config_file(&path, super::config::ConfigScope::System, &template)
+    write_config_file(&path, super::config::ConfigScope::System, &template, None)
         .map_err(|e| e.to_string())?;
     Ok(())
 }

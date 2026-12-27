@@ -51,10 +51,13 @@ pub(crate) fn uses_binary_api(root: &Path) -> bool {
             || root.join(super::console::cli_name()).is_file())
 }
 
+/// A frozen one-file executable unpacks its native libraries before it can
+/// answer, so its first launch needs this long.
+pub(crate) const COLD_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(crate) fn probe_timeout(root: &Path) -> std::time::Duration {
-    // A frozen one-file executable unpacks its native libraries before it can
-    // return metadata. Source installations retain their existing short probe.
-    std::time::Duration::from_secs(if uses_binary_api(root) { 30 } else { 3 })
+    // Source installations retain their existing short probe.
+    if uses_binary_api(root) { COLD_START_TIMEOUT } else { std::time::Duration::from_secs(3) }
 }
 
 pub(crate) fn command(
@@ -84,7 +87,7 @@ pub(crate) fn command(
             .ok_or("The desktop support script is unavailable.")?;
         let mut cmd = Command::new(python);
         if operation == "first-start" {
-            cmd.args(["-I", "-B"]);
+            cmd.args(["-I", "-B", "-u"]);
         }
         cmd.env("ALPHAGSM_ROOT", root).arg(script);
         cmd
@@ -170,7 +173,7 @@ mod tests {
             assert_eq!(cmd.get_program(), python.as_os_str());
             let mut expected = Vec::new();
             if op == "first-start" {
-                expected.extend([OsStr::new("-I"), OsStr::new("-B")]);
+                expected.extend([OsStr::new("-I"), OsStr::new("-B"), OsStr::new("-u")]);
             }
             expected.push(script.as_os_str());
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), expected);

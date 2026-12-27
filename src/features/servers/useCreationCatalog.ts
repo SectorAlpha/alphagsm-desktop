@@ -3,6 +3,7 @@ import type { ScreenshotScenario } from "../demo/scenarios";
 import { listLocalGameModules, type LocalGameModule } from "../local/api";
 import { presentGame } from "./gameCatalog";
 import { listSshGameModules } from "../nodes/sshNodes";
+import { errorMessage } from "../../platform/errors";
 
 type Catalog = {
   destination: string;
@@ -62,7 +63,7 @@ export function useCreationCatalog({
             destination,
             state: "error",
             modules: [],
-            error: failure instanceof Error ? failure.message : String(failure),
+            error: errorMessage(failure, String(failure)),
           });
       });
     return () => {

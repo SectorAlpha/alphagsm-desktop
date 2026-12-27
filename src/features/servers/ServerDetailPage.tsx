@@ -6,6 +6,8 @@ import { GamePictureControls } from "./GamePictureControls";
 import { useServerDisplayNames } from "./serverNames";
 import { ServerJoinPanel } from "./ServerJoinPanel";
 import { FirstStartWorld } from "./FirstStartWorld";
+import { JobTimeline } from "../../components/JobTimeline";
+import { useJobStream } from "../jobs/useJobStream";
 import { useServerConnection } from "./useServerConnection";
 import { listen } from "@tauri-apps/api/event";
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +23,7 @@ import {
   deleteLocalServerSchedule,
   closeLocalServerConsoleSession,
   connectLocalServerConsole,
+  markLocalServerConsoleReady,
   extractLocalServerArchive,
   moveLocalServerPath,
   removeLocalServerDesiredMod,
@@ -74,6 +77,9 @@ import {
   resolveServerVisualSummary,
   type ServerBannerOverrides,
 } from "./serverVisuals";
+import { errorMessage } from "../../platform/errors";
+import { commandFailureHeadline } from "../jobs/jobFailure";
+import { describeConsoleExit } from "./consoleExit";
 
 const SERVER_ACTIONS: Array<{
   command: MirroredServerCommandName;
@@ -87,6 +93,9 @@ const SERVER_ACTIONS: Array<{
   { command: "stop", label: "Stop" },
   { command: "restart", label: "Restart" },
 ];
+
+/** Local commands that run as tracked jobs, so they appear in Downloads & Activity. */
+const JOB_SERVER_COMMANDS: ReadonlySet<MirroredServerCommandName> = new Set(["start", "stop", "restart"]);
 
 const MOD_ACTIONS = [
   { value: "list", label: "List Mods" },
@@ -562,6 +571,10 @@ function UnavailableDetail({ title, message, scenario = "" }: { title: string; m
   </section>;
 }
 
+function failedLabel(exitCode: number | null) {
+  return exitCode === null ? "failed" : `failed, exit code ${exitCode}`;
+}
+
 export function ServerDetailPage() {
   const { serverId = "" } = useParams<{ serverId: string }>();
   const [params] = useSearchParams();
@@ -717,6 +730,11 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
   const [consoleInput, setConsoleInput] = useState("");
   const [consoleInputStatus, setConsoleInputStatus] = useState<"idle" | "sending">("idle");
   const consoleViewportRef = useRef<HTMLPreElement | null>(null);
+  // The live session's id, its listener teardown and its raw output for the exit reason.
+  const consoleSessionIdRef = useRef<string | null>(null);
+  const consoleUnlistenRef = useRef<(() => void) | null>(null);
+  const consoleTranscriptRef = useRef("");
+  const pageMountedRef = useRef(true);
   const [commandStatus, setCommandStatus] = useState<"idle" | "running">("idle");
   const [commandResult, setCommandResult] = useState<LocalServerCommandResult | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
@@ -725,6 +743,16 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
     serverId,
     Boolean(localServer && !isRemoteDetail && !screenshotScenario),
   );
+  const { state: actionJobState, startServerJob } = useJobStream();
+  const actionJob = actionJobState.job?.serverId === serverId ? actionJobState.job : null;
+  const actionJobRunning = actionJobState.isRunning && actionJob !== null;
+  const actionBusy = commandStatus === "running" || actionJobRunning;
+  const checkedActionJob = useRef<string | null>(null);
+  useEffect(() => {
+    if (!actionJob || actionJobRunning || checkedActionJob.current === actionJob.id) return;
+    checkedActionJob.current = actionJob.id;
+    if (actionJob.status === "completed" || actionJob.status === "failed" || actionJob.status === "cancelled") void checkServerConnection();
+  }, [actionJob, actionJobRunning, checkServerConnection]);
   const [sendInput, setSendInput] = useState("");
   const [settingsStatus, setSettingsStatus] = useState<"idle" | "loading" | "error">(
     isRemoteDetail ? "idle" : "loading",
@@ -931,11 +959,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setSettingsDrafts({});
           setSettingsStatus("error");
           setSettingsError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote server settings."
-                : "Failed to load schema-backed AlphaGSM settings.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote server settings." : "Failed to load schema-backed AlphaGSM settings."),
           );
         });
       }
@@ -994,7 +1018,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setActivityRecords([]);
           setActivityStatus("error");
           setActivityError(
-            loadError instanceof Error ? loadError.message : "Failed to load activity history.",
+            errorMessage(loadError, "Failed to load activity history."),
           );
         });
       }
@@ -1053,7 +1077,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setScheduleRecords([]);
           setSchedulesStatus("error");
           setSchedulesError(
-            loadError instanceof Error ? loadError.message : "Failed to load schedules.",
+            errorMessage(loadError, "Failed to load schedules."),
           );
         });
       }
@@ -1129,11 +1153,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setModState(null);
           setModStateStatus("error");
           setModStateError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote mod state."
-                : "Failed to load AlphaGSM mod state.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote mod state." : "Failed to load AlphaGSM mod state."),
           );
         });
       }
@@ -1205,11 +1225,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setModuleCommandDrafts({});
           setModuleCommandsStatus("error");
           setModuleCommandError(
-            loadError instanceof Error
-              ? loadError.message
-              : isRemoteDetail
-                ? "Failed to load remote module commands."
-                : "Failed to load module-specific AlphaGSM commands.",
+            errorMessage(loadError, isRemoteDetail ? "Failed to load remote module commands." : "Failed to load module-specific AlphaGSM commands."),
           );
         });
       }
@@ -1318,11 +1334,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         }
 
         const message =
-          loadError instanceof Error
-            ? loadError.message
-            : localServer
-              ? "Failed to load local server details."
-              : "Failed to load remote server details.";
+          errorMessage(loadError, localServer ? "Failed to load local server details." : "Failed to load remote server details.");
         startTransition(() => {
           setLiveRemoteServer(null);
           setServerDetails(null);
@@ -1391,9 +1403,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setServerFiles(null);
           setServerFilesStatus("error");
           setServerFilesError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Failed to load server files.",
+            errorMessage(loadError, "Failed to load server files."),
           );
         });
       }
@@ -1463,9 +1473,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           setSelectedRemoteFileDraft("");
           setSelectedRemoteFileStatus("error");
           setSelectedRemoteFileError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Failed to load remote file content.",
+            errorMessage(loadError, "Failed to load remote file content."),
           );
         });
       }
@@ -1502,8 +1510,29 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       setConsoleMessage(null);
     });
 
+    stopConsoleListening();
+    consoleSessionIdRef.current = null;
+    consoleTranscriptRef.current = "";
     try {
-      const launchResult: LocalConsoleLaunchResult = await connectLocalServerConsole(serverId);
+      // Listen first: the bridge holds early output and the exit until markLocalServerConsoleReady.
+      const bridged = isTauriRuntime();
+      const unlisten = bridged ? await listenForConsoleEvents(serverId) : () => undefined;
+      consoleUnlistenRef.current = unlisten;
+      let launchResult: LocalConsoleLaunchResult;
+      try {
+        launchResult = await connectLocalServerConsole(serverId);
+      } catch (connectError) {
+        stopConsoleListening();
+        throw connectError;
+      }
+      if (!pageMountedRef.current || consoleUnlistenRef.current !== unlisten) {
+        // The page closed or another connect started while this one was launching.
+        unlisten();
+        if (consoleUnlistenRef.current === unlisten) consoleUnlistenRef.current = null;
+        void closeLocalServerConsoleSession(launchResult.sessionId).catch(() => undefined);
+        return;
+      }
+      consoleSessionIdRef.current = launchResult.sessionId;
       startTransition(() => {
         setConsoleStatus("idle");
         setConsoleSession(launchResult);
@@ -1515,11 +1544,14 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
           `Console attached in the desktop client: ${launchResult.commandPreview}`,
         );
       });
+      if (bridged) await markLocalServerConsoleReady(launchResult.sessionId);
     } catch (launchError) {
+      const failedSessionId = consoleSessionIdRef.current;
+      consoleSessionIdRef.current = null;
+      stopConsoleListening();
+      if (failedSessionId) void closeLocalServerConsoleSession(failedSessionId).catch(() => undefined);
       const message =
-        launchError instanceof Error
-          ? launchError.message
-          : "Failed to connect to the server console.";
+        errorMessage(launchError, "Failed to connect to the server console.");
       startTransition(() => {
         setConsoleStatus("idle");
         setConsoleConnected(false);
@@ -1569,55 +1601,78 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setConsoleInputStatus("idle");
         setConsoleError(
-          sendError instanceof Error
-            ? sendError.message
-            : "Failed to send console input through AlphaGSM.",
+          errorMessage(sendError, "Failed to send console input through AlphaGSM."),
         );
       });
     }
   }
+
+  function stopConsoleListening() {
+    const unlisten = consoleUnlistenRef.current;
+    consoleUnlistenRef.current = null;
+    unlisten?.();
+  }
+
+  /** Registers both console listeners; events for any other session are ignored. */
+  async function listenForConsoleEvents(targetServerId: string): Promise<() => void> {
+    const unlistenOutput = await listen<LocalConsoleOutputEvent>(CONSOLE_OUTPUT_EVENT, (event) => {
+      if (event.payload.sessionId !== consoleSessionIdRef.current) {
+        return;
+      }
+
+      const { chunk } = event.payload;
+      consoleTranscriptRef.current = appendConsoleOutput(consoleTranscriptRef.current, chunk);
+      startTransition(() => {
+        setConsoleOutput((current) => appendConsoleOutput(current, chunk));
+      });
+    });
+
+    let unlistenExit: () => void;
+    try {
+      unlistenExit = await listen<LocalConsoleExitEvent>(CONSOLE_EXIT_EVENT, (event) => {
+        if (event.payload.sessionId !== consoleSessionIdRef.current) {
+          return;
+        }
+
+        const ended = describeConsoleExit(consoleTranscriptRef.current, event.payload.exitCode, targetServerId);
+        consoleSessionIdRef.current = null;
+        stopConsoleListening();
+        startTransition(() => {
+          setConsoleConnected(false);
+          setConsoleMessage(ended.failed ? null : ended.message);
+          setConsoleError(ended.failed ? ended.message : null);
+        });
+      });
+    } catch (listenError) {
+      unlistenOutput();
+      throw listenError;
+    }
+
+    return () => {
+      unlistenOutput();
+      unlistenExit();
+    };
+  }
+
+  useEffect(() => {
+    pageMountedRef.current = true;
+    return () => {
+      pageMountedRef.current = false;
+      stopConsoleListening();
+    };
+  }, []);
 
   useEffect(() => {
     if (!consoleSession || !consoleConnected || screenshotScenario || !isTauriRuntime()) {
       return;
     }
 
-    let active = true;
-    let unlistenOutput: (() => void) | null = null;
-    let unlistenExit: (() => void) | null = null;
     const sessionId = consoleSession.sessionId;
-
-    void (async () => {
-      unlistenOutput = await listen<LocalConsoleOutputEvent>(CONSOLE_OUTPUT_EVENT, (event) => {
-        if (!active || event.payload.sessionId !== sessionId) {
-          return;
-        }
-
-        startTransition(() => {
-          setConsoleOutput((current) => appendConsoleOutput(current, event.payload.chunk));
-        });
-      });
-
-      unlistenExit = await listen<LocalConsoleExitEvent>(CONSOLE_EXIT_EVENT, (event) => {
-        if (!active || event.payload.sessionId !== sessionId) {
-          return;
-        }
-
-        startTransition(() => {
-          setConsoleConnected(false);
-          setConsoleMessage(
-            event.payload.exitCode === null
-              ? "Console session ended."
-              : `Console session ended with exit code ${event.payload.exitCode}.`,
-          );
-        });
-      });
-    })();
-
     return () => {
-      active = false;
-      unlistenOutput?.();
-      unlistenExit?.();
+      if (consoleSessionIdRef.current === sessionId) {
+        consoleSessionIdRef.current = null;
+        stopConsoleListening();
+      }
       void closeLocalServerConsoleSession(sessionId).catch(() => undefined);
     };
   }, [consoleConnected, consoleSession, screenshotScenario]);
@@ -1637,6 +1692,15 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
     }
 
     if (screenshotScenario) return;
+    if (!isRemoteDetail && isTauriRuntime() && JOB_SERVER_COMMANDS.has(command)) {
+      startTransition(() => {
+        setCommandError(null);
+        setCommandResult(null);
+      });
+      // The job's own panel shows its progress, output and failure reason.
+      await startServerJob(serverId, command, visualServerName ?? serverId);
+      return;
+    }
     startTransition(() => {
       setCommandStatus("running");
       setCommandError(null);
@@ -1657,7 +1721,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         setCommandError(
           nextResult.success
             ? null
-            : `AlphaGSM ${command} failed with exit code ${nextResult.exitCode ?? "unknown"}.`,
+            : commandFailureHeadline(nextResult, command, serverId),
         );
         setCommandResult(nextResult);
         if (["start", "stop", "restart", "status"].includes(command) && !isRemoteDetail) void checkServerConnection();
@@ -1667,9 +1731,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       });
     } catch (runError) {
       const message =
-        runError instanceof Error
-          ? runError.message
-          : `Failed to run AlphaGSM ${command}.`;
+        errorMessage(runError, `Failed to run AlphaGSM ${command}.`);
       startTransition(() => {
         setCommandStatus("idle");
         setCommandError(message);
@@ -1726,9 +1788,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setSavingSettingKey(null);
         setSettingsError(
-          saveError instanceof Error
-            ? saveError.message
-            : `Failed to save ${setting.canonicalKey}.`,
+          errorMessage(saveError, `Failed to save ${setting.canonicalKey}.`),
         );
       });
     }
@@ -1764,7 +1824,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         setRunningModuleCommand(null);
         setModuleCommandResult(result);
         setModuleCommandError(
-          result.success ? null : `AlphaGSM ${commandName} failed with exit code ${result.exitCode}.`,
+          result.success ? null : commandFailureHeadline(result, commandName, serverId),
         );
         if (refreshedModState) {
           setModState(refreshedModState);
@@ -1775,9 +1835,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRunningModuleCommand(null);
         setModuleCommandError(
-          runError instanceof Error
-            ? runError.message
-            : `Failed to run module command ${commandName}.`,
+          errorMessage(runError, `Failed to run module command ${commandName}.`),
         );
       });
       return false;
@@ -1815,9 +1873,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          createError instanceof Error
-            ? createError.message
-            : "Failed to create remote directory.",
+          errorMessage(createError, "Failed to create remote directory."),
         );
       });
     }
@@ -1856,9 +1912,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          createError instanceof Error
-            ? createError.message
-            : "Failed to create remote file.",
+          errorMessage(createError, "Failed to create remote file."),
         );
       });
     }
@@ -1896,7 +1950,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          saveError instanceof Error ? saveError.message : "Failed to save remote file.",
+          errorMessage(saveError, "Failed to save remote file."),
         );
       });
     }
@@ -1932,9 +1986,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          uploadError instanceof Error
-            ? uploadError.message
-            : "Failed to upload remote file.",
+          errorMessage(uploadError, "Failed to upload remote file."),
         );
       });
     }
@@ -1971,9 +2023,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          deleteError instanceof Error
-            ? deleteError.message
-            : "Failed to delete remote path.",
+          errorMessage(deleteError, "Failed to delete remote path."),
         );
       });
     }
@@ -2040,7 +2090,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          moveError instanceof Error ? moveError.message : "Failed to move server path.",
+          errorMessage(moveError, "Failed to move server path."),
         );
       });
     }
@@ -2079,7 +2129,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          archiveError instanceof Error ? archiveError.message : "Failed to archive server path.",
+          errorMessage(archiveError, "Failed to archive server path."),
         );
       });
     }
@@ -2121,7 +2171,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          extractError instanceof Error ? extractError.message : "Failed to extract archive.",
+          errorMessage(extractError, "Failed to extract archive."),
         );
       });
     }
@@ -2156,9 +2206,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setRemoteFileActionStatus("idle");
         setRemoteFileActionError(
-          downloadError instanceof Error
-            ? downloadError.message
-            : "Failed to download file.",
+          errorMessage(downloadError, "Failed to download file."),
         );
       });
     }
@@ -2205,7 +2253,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to create schedule.",
+          errorMessage(scheduleError, "Failed to create schedule."),
         );
       });
     }
@@ -2235,7 +2283,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to update schedule.",
+          errorMessage(scheduleError, "Failed to update schedule."),
         );
       });
     }
@@ -2265,7 +2313,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setScheduleMutationStatus("idle");
         setSchedulesError(
-          scheduleError instanceof Error ? scheduleError.message : "Failed to delete schedule.",
+          errorMessage(scheduleError, "Failed to delete schedule."),
         );
       });
     }
@@ -2348,9 +2396,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setMutatingDesiredMod(null);
         setModuleCommandError(
-          removeError instanceof Error
-            ? removeError.message
-            : `Failed to remove ${entry.requestedId}.`,
+          errorMessage(removeError, `Failed to remove ${entry.requestedId}.`),
         );
       });
     }
@@ -2411,9 +2457,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
       startTransition(() => {
         setMutatingDesiredMod(null);
         setModuleCommandError(
-          removeError instanceof Error
-            ? removeError.message
-            : `Failed to update ${originalEntry.requestedId}.`,
+          errorMessage(removeError, `Failed to update ${originalEntry.requestedId}.`),
         );
       });
       return;
@@ -2637,7 +2681,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               {SERVER_ACTIONS.map((action) => (
                 action.command === "start" && localServer && !isRemoteDetail && !screenshotScenario ?
                 <FirstStartWorld key={`first-start:${serverId}:${localServer.path}`} serverId={serverId}
-                  serverName={visualServerName ?? undefined} disabled={!mirroredCommandsAvailable || commandStatus === "running"}
+                  serverName={visualServerName ?? undefined} disabled={!mirroredCommandsAvailable || actionBusy}
                   onStart={() => void handleServerCommand("start")} onStarted={() => void checkServerConnection()} /> :
                 <button
                   className={action.command === "stop" || action.command === "restart"
@@ -2645,7 +2689,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                     : action.command === "start"
                       ? "action-button"
                       : "action-button action-button-secondary"}
-                  disabled={!mirroredCommandsAvailable || commandStatus === "running" || Boolean(screenshotScenario && !screenshotScenario.commandResults?.[action.command])}
+                  disabled={!mirroredCommandsAvailable || actionBusy || Boolean(screenshotScenario && !screenshotScenario.commandResults?.[action.command])}
                   key={action.command}
                   onClick={() => void handleServerCommand(action.command)}
                   type="button"
@@ -2662,7 +2706,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               <div className="command-input-actions">
                 <input
                   className="command-input"
-                  disabled={!mirroredCommandsAvailable || commandStatus === "running"}
+                  disabled={!mirroredCommandsAvailable || actionBusy}
                   id="console-send-input"
                   onChange={(event) => setSendInput(event.target.value)}
                   placeholder="status or say server maintenance in 5"
@@ -2687,15 +2731,19 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
               <div className="command-output-header">
                 <p className="eyebrow">Command Output</p>
                 <span className="panel-copy">
-                  {commandStatus === "running"
+                  {actionBusy
                     ? "Running..."
+                    : actionJob && !commandResult
+                      ? `${actionJob.command} (${actionJob.status})`
                     : commandResult
-                      ? `${commandResult.command} (${commandResult.success ? "ok" : "failed"})`
+                      ? `${commandResult.command} (${commandResult.success ? "ok" : failedLabel(commandResult.exitCode)})`
                       : "No command run yet"}
                 </span>
               </div>
 
-              {commandResult ? (
+              {actionJob && !commandResult ? (
+                <JobTimeline jobs={[actionJob]} />
+              ) : commandResult ? (
                 <>
                   <p className="command-preview">{commandResult.commandPreview}</p>
                   <pre className="command-output-block">{commandResult.stdout || "(no stdout)"}</pre>
@@ -2880,7 +2928,8 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
         <RegisteredServerDownload serverId={serverId} moduleId={serverDetails?.module} serverName={visualServerName ?? serverId} />}
       {localServer && !isRemoteDetail && !screenshotScenario ? <ServerJoinPanel
         report={connectionReport} moduleId={serverDetails?.module}
-        startRequested={commandResult?.command === "start" && commandResult.success}
+        startRequested={(commandResult?.command === "start" && commandResult.success)
+          || (!commandResult && actionJob?.command === "start" && actionJob.status === "completed")}
         onCheck={checkServerConnection} checking={connectionChecking} error={connectionError}
         onLogs={() => void handleServerCommand("logs")}
       /> : null}
@@ -4331,7 +4380,7 @@ function ServerDetailContents({ serverId, explicitSource, access, liveEnvironmen
                 <div className="command-output-header">
                   <p className="eyebrow">Module Command Output</p>
                   <span className="panel-copy">
-                    {moduleCommandResult.command} ({moduleCommandResult.success ? "ok" : "failed"})
+                    {moduleCommandResult.command} ({moduleCommandResult.success ? "ok" : failedLabel(moduleCommandResult.exitCode)})
                   </span>
                 </div>
                 <p className="command-preview">

@@ -270,3 +270,38 @@ describe("SSH fleet on ServersPage", () => {
   });
 
 });
+
+describe("local discovery problems on ServersPage", () => {
+  const issue = "Some server definitions can't be read: broken";
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    Object.values(mocks).forEach((mock) => mock.mockReset());
+    mocks.telemetry.mockResolvedValue({ state: "offline", playerCount: null, maxPlayers: null, map: null, checkedAt: 123, error: null });
+    mocks.desktop.mockReturnValue(true);
+    mocks.refresh.mockResolvedValue(undefined);
+    mocks.remoteAccess.mockReturnValue({ controllerConfigured: false, remoteAuthAvailable: false, sessionReady: true, enabled: false });
+    mocks.nodes.mockResolvedValue([]);
+    const local = missingInstall();
+    local.environment!.alphagsmInstalled = true;
+    local.environment!.issues = [issue];
+    local.environment!.servers = [
+      { id: "broken", path: "/conf/broken.json", corrupt: true },
+      { id: "healthy", path: "/conf/healthy.json", corrupt: false },
+    ];
+    mocks.local.mockReturnValue(local);
+  });
+
+  it("shows the issue and marks only the unreadable server", async () => {
+    renderPage();
+
+    expect(screen.getByText(issue).closest("details")).toBeNull();
+    // A standing issue is status, not an interruption: screen readers announce it politely.
+    expect(screen.getByText(issue).closest("[role=status]")).not.toBeNull();
+    expect(screen.getByText(issue).closest("[role=alert]")).toBeNull();
+    const broken = screen.getByRole("link", { name: "Open server broken on This machine" });
+    expect(within(broken).getByText("Definition can't be read")).toBeInTheDocument();
+    const healthy = screen.getByRole("link", { name: "Open server healthy on This machine" });
+    expect(within(healthy).queryByText("Definition can't be read")).not.toBeInTheDocument();
+  });
+});
