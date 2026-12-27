@@ -64,7 +64,12 @@ pub fn archive_server_path(
         ));
     }
 
-    let archive_file = fs::File::create(&canonical_destination_path)?;
+    // create_new never follows or truncates a file or symlink already at the name:
+    // the game process can write into this folder.
+    let archive_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&canonical_destination_path)?;
     let mut archive = ZipWriter::new(archive_file);
     let options = FileOptions::default()
         .compression_method(CompressionMethod::Deflated)
@@ -357,9 +362,15 @@ fn write_directory_to_archive<W: Write + Seek>(
 
     for entry in entries {
         let path = entry.path();
-        if path.is_dir() {
+        // file_type does not follow symlinks. A link planted by the game process
+        // must not pull files from outside the server folder into the archive.
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             write_directory_to_archive(archive, canonical_root, &path, options)?;
-        } else {
+        } else if file_type.is_file() {
             write_file_to_archive(archive, canonical_root, &path, options)?;
         }
     }
@@ -575,14 +586,20 @@ pub fn create_server_file(
     let (target_path, relative_target_path) =
         resolve_create_target_path(&canonical_root, relative_path)?;
 
-    if target_path.exists() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "Requested file path already exists.",
-        ));
-    }
-
-    fs::write(&target_path, content)?;
+    // create_new refuses any existing name, including a dangling symlink that
+    // exists() reports as missing and fs::write would follow outside the folder.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target_path)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                io::Error::new(io::ErrorKind::AlreadyExists, "Requested file path already exists.")
+            } else {
+                error
+            }
+        })?;
+    file.write_all(content.as_bytes())?;
 
     Ok(LocalServerFileOperationResult {
         path: to_display_path(&relative_target_path),
@@ -831,6 +848,55 @@ mod tests {
         update_server_file, upload_server_file,
     };
     use std::fs;
+
+    #[cfg(unix)]
+    fn link_test_folders(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let temporary = std::env::temp_dir().join(format!("alphagsm-{name}-{}-{unique}", std::process::id()));
+        let root = temporary.join("server");
+        let outside = temporary.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        (temporary, root, outside)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn archiving_skips_symlinks_planted_inside_the_server_folder() {
+        use std::os::unix::fs::symlink;
+        let (temporary, root, outside) = link_test_folders("archive-link");
+        fs::write(outside.join("id_ed25519"), "PRIVATE KEY").unwrap();
+        fs::create_dir_all(root.join("world")).unwrap();
+        fs::write(root.join("world/level.dat"), "level").unwrap();
+        symlink(&outside, root.join("world/keys")).unwrap();
+        symlink(outside.join("id_ed25519"), root.join("world/key-file")).unwrap();
+
+        archive_server_path(&root, "world", "world.zip").expect("archive");
+        let archive = zip::ZipArchive::new(fs::File::open(root.join("world.zip")).unwrap()).unwrap();
+        let names: Vec<String> = archive.file_names().map(|name| name.unwrap().to_string()).collect();
+        assert!(names.contains(&"world/level.dat".to_string()), "{names:?}");
+        assert!(names.iter().all(|name| !name.contains("keys") && !name.contains("key-file")), "{names:?}");
+        fs::remove_dir_all(temporary).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn creating_or_archiving_never_writes_through_a_planted_symlink() {
+        use std::os::unix::fs::symlink;
+        let (temporary, root, outside) = link_test_folders("create-link");
+        fs::write(root.join("level.dat"), "level").unwrap();
+        // Dangling: exists() reports false, but fs::write would create the target.
+        symlink(outside.join("autostart.desktop"), root.join("evil.desktop")).unwrap();
+        assert!(create_server_file(&root, "evil.desktop", "Exec=evil").is_err());
+        assert!(upload_server_file(&root, None, "evil.desktop", "Exec=evil").is_err());
+        assert!(!outside.join("autostart.desktop").exists());
+
+        fs::write(outside.join("victim.txt"), "keep").unwrap();
+        symlink(outside.join("victim.txt"), root.join("level.zip")).unwrap();
+        assert!(archive_server_path(&root, "level.dat", "level.zip").is_err());
+        assert_eq!(fs::read_to_string(outside.join("victim.txt")).unwrap(), "keep");
+        fs::remove_dir_all(temporary).unwrap();
+    }
 
     #[test]
     #[cfg(unix)]
