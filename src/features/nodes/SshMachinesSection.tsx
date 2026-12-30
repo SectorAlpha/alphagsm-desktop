@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import type { SshNode, SshNodeServer } from "../../domain/models";
+import type { SshNode } from "../../domain/models";
 import { useScreenshotScenario } from "../demo/scenarios";
 import { createServerHref, serverHref } from "../servers/serverTargets";
 import { isTauriRuntime } from "../../platform/runtime";
 import {
   deleteSshNode,
-  listSshNodeServers,
-  listSshNodes,
   readSshHostKey,
+  readSshHostKeyChange,
+  replaceSshHostKey,
   saveSshNode,
+  testSshNode,
   trustSshHostKey,
+  type SshHostKeyChange,
 } from "./sshNodes";
+import { SshConnectionChecklist, type ConnectionCheck } from "./SshConnectionChecklist";
+import type { SshFailureKind } from "./sshFailure";
+import { useSshFleet, type SshFleetNodeInventory } from "./useSshFleet";
 
 const DESKTOP_ONLY_SSH_MESSAGE = "SSH nodes are available in the desktop app.";
 const SSH_HELPER_TEXT =
@@ -20,11 +25,43 @@ const SSH_CONFIG_HELPER_TEXT =
   "SSH config is ignored. Enter the host address here and set any key or jump host explicitly in Advanced connection settings.";
 
 function untrustedHostKeyMessage(host: string): string {
-  return `Host key for ${host} is not trusted yet.`;
+  return `${host}'s host key isn't trusted yet. Review its fingerprint to trust it.`;
 }
 
 function alreadyTrustedHostKeyMessage(host: string): string {
   return `Host key for ${host} is already trusted. Refusing to replace it.`;
+}
+
+/** Failures that only a change to the connection (or to the jump machine) can fix. */
+const EDIT_HINTS: Partial<Record<SshFailureKind, string>> = {
+  "auth-rejected": "Check the key or user under Edit connection.",
+  "dns-failed": "Check the address under Edit connection.",
+  "remote-command-missing": "Set the full path of the remote binary under Edit connection.",
+  "remote-path-missing": "Correct the remote data path under Edit connection.",
+  "jump-host-key":
+    "Add and trust the jump machine first, or change the jump under Edit connection. Then refresh.",
+  "jump-host-key-changed":
+    "Review the key on the jump machine's own entry, or change the jump under Edit connection. This machine's key is not affected.",
+};
+const RETRY_KINDS: ReadonlySet<SshFailureKind> = new Set(["timed-out", "unreachable", "refused", "connection-lost"]);
+const PRIMARY = "action-button";
+const SECONDARY = "action-button action-button-secondary";
+
+/** What was read about a failed machine's host key, for one listing attempt. */
+type HostKeyScan = {
+  attempt: number | undefined;
+  line?: string;
+  fingerprint?: string;
+  change?: SshHostKeyChange;
+  error?: string;
+};
+
+function failureKindOf(node: SshNode, inventory: SshFleetNodeInventory | undefined): SshFailureKind | undefined {
+  if (!inventory?.error) {
+    return undefined;
+  }
+  // Plain string errors are matched by their exact text.
+  return inventory.kind ?? (inventory.error === untrustedHostKeyMessage(node.host) ? "host-key-unknown" : undefined);
 }
 
 function sshErrorMessage(error: unknown): string {
@@ -104,18 +141,23 @@ function omitRecordKey<T>(current: Record<string, T>, key: string): Record<strin
 export function SshMachinesSection() {
   const scenario = useScreenshotScenario();
   const desktop = isTauriRuntime() && !scenario;
-  const serverListTokens = useRef<Record<string, number>>({});
+  // A scenario with classified failures shows the real cards, with every action disabled.
+  const preview = Boolean(scenario?.sshFailureKindsByNode);
+  const fleet = useSshFleet();
+  const { nodes, inventoryByNode } = fleet;
+  const inventoryRef = useRef(inventoryByNode);
+  inventoryRef.current = inventoryByNode;
+  const scanRequests = useRef(new Map<string, number | undefined>());
   const removedNodeIds = useRef<Set<string>>(new Set());
   const addInFlight = useRef(false);
   const trustInFlight = useRef<Set<string>>(new Set());
   const removeInFlight = useRef<Set<string>>(new Set());
-  const [nodes, setNodes] = useState<SshNode[]>([]);
-  const [serversByNode, setServersByNode] = useState<Record<string, SshNodeServer[]>>({});
-  const [serverListState, setServerListState] = useState<
-    Record<string, "loading" | "ready" | "error">
-  >({});
-  const [hostKeys, setHostKeys] = useState<Record<string, string>>({});
-  const [nodeErrors, setNodeErrors] = useState<Record<string, string>>({});
+  const checkRequests = useRef(new Map<string, number>());
+  const [checks, setChecks] = useState<Record<string, ConnectionCheck>>({});
+  const [scans, setScans] = useState<Record<string, HostKeyScan>>({});
+  // A failed Trust or Replace, shown in place of the listing error it was offered for.
+  const [actionErrors, setActionErrors] = useState<Record<string, { attempt: number | undefined; message: string }>>({});
+  const [confirming, setConfirming] = useState<Record<string, number | undefined>>({});
   const [trustingIds, setTrustingIds] = useState<Record<string, boolean>>({});
   const [removingIds, setRemovingIds] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -131,60 +173,28 @@ export function SshMachinesSection() {
   const [remoteDataPath, setRemoteDataPath] = useState(".alphagsm/conf");
   const [remoteApiPort, setRemoteApiPort] = useState("");
 
-  function nextServerListToken(nodeId: string): number {
-    const next = (serverListTokens.current[nodeId] ?? 0) + 1;
-    serverListTokens.current[nodeId] = next;
-    return next;
+  function refreshServers(node: SshNode) {
+    return fleet.retryNode(node.id);
   }
 
-  function isCurrentServerList(nodeId: string, token: number): boolean {
-    return serverListTokens.current[nodeId] === token && !removedNodeIds.current.has(nodeId);
+  /** Forgets a machine's check result, including one still running. */
+  function dropCheck(nodeId: string) {
+    checkRequests.current.set(nodeId, (checkRequests.current.get(nodeId) ?? 0) + 1);
+    setChecks((current) => omitRecordKey(current, nodeId));
   }
 
-  async function refreshServers(node: SshNode) {
-    const token = nextServerListToken(node.id);
-    setServersByNode((current) => omitRecordKey(current, node.id));
-    setHostKeys((current) => omitRecordKey(current, node.id));
-    setNodeErrors((current) => omitRecordKey(current, node.id));
-    setServerListState((current) => ({ ...current, [node.id]: "loading" }));
+  async function testConnection(nodeId: string) {
+    const request = (checkRequests.current.get(nodeId) ?? 0) + 1;
+    checkRequests.current.set(nodeId, request);
+    setChecks((current) => ({ ...current, [nodeId]: {} }));
+    let result: ConnectionCheck;
     try {
-      const servers = await listSshNodeServers(node.id);
-      if (!isCurrentServerList(node.id, token)) {
-        return;
-      }
-      setServersByNode((current) => ({ ...current, [node.id]: servers }));
-      setHostKeys((current) => omitRecordKey(current, node.id));
-      setNodeErrors((current) => omitRecordKey(current, node.id));
-      setServerListState((current) => ({ ...current, [node.id]: "ready" }));
+      result = { health: await testSshNode(nodeId) };
     } catch (error) {
-      if (!isCurrentServerList(node.id, token)) {
-        return;
-      }
-      const message = sshErrorMessage(error);
-      // Match the bridge text exactly. The already-trusted error must not offer replacement.
-      if (message !== untrustedHostKeyMessage(node.host)) {
-        setHostKeys((current) => omitRecordKey(current, node.id));
-        setNodeErrors((current) => ({ ...current, [node.id]: message }));
-        setServerListState((current) => ({ ...current, [node.id]: "error" }));
-        return;
-      }
-
-      try {
-        const keyLine = await readSshHostKey(node.id);
-        if (!isCurrentServerList(node.id, token)) {
-          return;
-        }
-        setHostKeys((current) => ({ ...current, [node.id]: keyLine }));
-        setNodeErrors((current) => ({ ...current, [node.id]: message }));
-        setServerListState((current) => ({ ...current, [node.id]: "error" }));
-      } catch (readError) {
-        if (!isCurrentServerList(node.id, token)) {
-          return;
-        }
-        setHostKeys((current) => omitRecordKey(current, node.id));
-        setNodeErrors((current) => ({ ...current, [node.id]: sshErrorMessage(readError) }));
-        setServerListState((current) => ({ ...current, [node.id]: "error" }));
-      }
+      result = { error: sshErrorMessage(error) };
+    }
+    if (checkRequests.current.get(nodeId) === request) {
+      setChecks((current) => ({ ...current, [nodeId]: result }));
     }
   }
 
@@ -192,39 +202,29 @@ export function SshMachinesSection() {
     if (!desktop) {
       return;
     }
-
-    let active = true;
-    void (async () => {
-      try {
-        const loaded = await listSshNodes();
-        if (!active) {
-          return;
-        }
-        setNodes((current) => {
-          const catalog = loaded.filter((node) => !removedNodeIds.current.has(node.id));
-          const catalogIds = new Set(catalog.map((node) => node.id));
-          const addedWhileLoading = current.filter(
-            (node) => !catalogIds.has(node.id) && !removedNodeIds.current.has(node.id),
-          );
-          return [...catalog, ...addedWhileLoading];
-        });
-        await Promise.all(
-          loaded
-            .filter((node) => !removedNodeIds.current.has(node.id))
-            .map((node) => refreshServers(node)),
-        );
-      } catch (error) {
-        if (!active) {
-          return;
-        }
-        setFormError(sshErrorMessage(error));
+    for (const node of nodes) {
+      const inventory = inventoryByNode[node.id];
+      const kind = failureKindOf(node, inventory);
+      if (!inventory || (kind !== "host-key-unknown" && kind !== "host-key-changed")) {
+        continue;
       }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [desktop]);
+      const attempt = inventory.attempt;
+      if (scanRequests.current.get(node.id) === attempt) {
+        continue;
+      }
+      scanRequests.current.set(node.id, attempt);
+      const scan: Promise<Omit<HostKeyScan, "attempt">> = kind === "host-key-unknown"
+        ? readSshHostKey(node.id)
+        : readSshHostKeyChange(node.id).then((change) => ({ change }));
+      void scan
+        .catch((error: unknown) => ({ error: sshErrorMessage(error) }))
+        .then((result) => {
+          if (scanRequests.current.get(node.id) === attempt) {
+            setScans((current) => ({ ...current, [node.id]: { attempt, ...result } }));
+          }
+        });
+    }
+  }, [desktop, nodes, inventoryByNode]);
 
   function resetForm() {
     setEditingId(null);
@@ -285,11 +285,8 @@ export function SshMachinesSection() {
     setSaving(true);
     setFormError(null);
     if (editingId) {
-      nextServerListToken(editingId);
-      setServersByNode((current) => omitRecordKey(current, editingId));
-      setHostKeys((current) => omitRecordKey(current, editingId));
-      setNodeErrors((current) => omitRecordKey(current, editingId));
-      setServerListState((current) => ({ ...current, [editingId]: "loading" }));
+      fleet.suspendNode(editingId);
+      dropCheck(editingId);
     }
     try {
       const saved = await saveSshNode({
@@ -307,13 +304,14 @@ export function SshMachinesSection() {
       if (removedNodeIds.current.has(saved.id)) {
         return;
       }
-      setNodes((current) => [...current.filter((node) => node.id !== saved.id), saved]);
+      fleet.saveNode(saved);
       resetForm();
-      void refreshServers(saved);
+      // Saved already: whatever the check finds is only reported.
+      void testConnection(saved.id);
     } catch (error) {
       setFormError(sshErrorMessage(error));
       if (editingId) {
-        setServerListState((current) => ({ ...current, [editingId]: "error" }));
+        void fleet.retryNode(editingId);
       }
     } finally {
       addInFlight.current = false;
@@ -321,37 +319,40 @@ export function SshMachinesSection() {
     }
   }
 
-  async function handleTrust(node: SshNode) {
-    const keyLine = hostKeys[node.id];
+  /** Runs Trust or Replace for one machine, then lists it again. */
+  async function changeHostKey(node: SshNode, change: () => Promise<void>) {
     if (
-      !keyLine || trustInFlight.current.has(node.id) || removeInFlight.current.has(node.id) ||
+      trustInFlight.current.has(node.id) || removeInFlight.current.has(node.id) ||
       (addInFlight.current && editingId === node.id)
     ) {
       return;
     }
 
-    const token = serverListTokens.current[node.id] ?? 0;
+    const attempt = inventoryRef.current[node.id]?.attempt;
+    const stale = () => removedNodeIds.current.has(node.id) || removeInFlight.current.has(node.id)
+      || inventoryRef.current[node.id]?.attempt !== attempt;
     trustInFlight.current.add(node.id);
     setTrustingIds((current) => ({ ...current, [node.id]: true }));
     try {
-      await trustSshHostKey(node.id, keyLine);
-      if (!isCurrentServerList(node.id, token) || removeInFlight.current.has(node.id)) {
-        return;
+      await change();
+      // An earlier check ran against the old trust.
+      dropCheck(node.id);
+      if (!stale()) {
+        await refreshServers(node);
       }
-      setHostKeys((current) => omitRecordKey(current, node.id));
-      await refreshServers(node);
     } catch (error) {
-      if (!isCurrentServerList(node.id, token) || removeInFlight.current.has(node.id)) {
+      if (stale()) {
         return;
       }
       const message = sshErrorMessage(error);
       if (message === alreadyTrustedHostKeyMessage(node.host)) {
-        setHostKeys((current) => omitRecordKey(current, node.id));
+        setScans((current) => omitRecordKey(current, node.id));
       }
-      setNodeErrors((current) => ({ ...current, [node.id]: message }));
+      setActionErrors((current) => ({ ...current, [node.id]: { attempt, message } }));
     } finally {
       trustInFlight.current.delete(node.id);
       setTrustingIds((current) => omitRecordKey(current, node.id));
+      setConfirming((current) => omitRecordKey(current, node.id));
     }
   }
 
@@ -369,11 +370,10 @@ export function SshMachinesSection() {
     try {
       await deleteSshNode(nodeId);
       removedNodeIds.current.add(nodeId);
-      nextServerListToken(nodeId);
-      setNodes((current) => current.filter((node) => node.id !== nodeId));
-      setServersByNode((current) => omitRecordKey(current, nodeId));
-      setHostKeys((current) => omitRecordKey(current, nodeId));
-      setNodeErrors((current) => omitRecordKey(current, nodeId));
+      fleet.removeNode(nodeId);
+      dropCheck(nodeId);
+      setScans((current) => omitRecordKey(current, nodeId));
+      setActionErrors((current) => omitRecordKey(current, nodeId));
       setTrustingIds((current) => omitRecordKey(current, nodeId));
     } catch (error) {
       setFormError(sshErrorMessage(error));
@@ -383,7 +383,7 @@ export function SshMachinesSection() {
     }
   }
 
-  if (scenario)
+  if (scenario && !preview)
     return (
       <section className="panel page-stack ssh-machines-section" id="ssh-machines">
         <div>
@@ -443,67 +443,96 @@ export function SshMachinesSection() {
         <h3>Your machines</h3>
       </div>
 
-      {desktop ? (
+      {desktop || preview ? (
         <>
-          <p className="panel-copy">{SSH_HELPER_TEXT}</p>
-          <p className="panel-copy">{SSH_CONFIG_HELPER_TEXT}</p>
-          <form className="page-stack ssh-connection-form" onSubmit={(event) => void handleSave(event)}>
-            {editingId ? <p className="eyebrow">Edit connection · {editingId}</p> : null}
-            <fieldset className="ssh-connection-fields" disabled={saving}>
-              <div className="inline-form-row">
-                <SshField label="SSH name" onChange={setName} value={name} />
-                <SshField label="SSH user" onChange={setUser} value={user} />
-                <SshField label="SSH host" onChange={setHost} value={host} />
-              </div>
-              <details className="ssh-advanced-settings">
-                <summary>Advanced connection settings</summary>
-                <div className="inline-form-row">
-                  <SshField label="SSH port" onChange={setPort} value={port} />
-                  <SshField
-                    hint="The identity file must be an absolute path, such as /home/me/.ssh/id_ed25519."
-                    label="SSH identity file"
-                    onChange={setIdentityFile}
-                    value={identityFile}
-                  />
-                  <SshField label="SSH jump" onChange={setJump} value={jump} />
-                  <SshField label="Remote binary" onChange={setRemoteBin} value={remoteBin} />
-                  <SshField label="Remote data path" onChange={setRemoteDataPath} value={remoteDataPath} />
-                  <SshField label="Remote API port" onChange={setRemoteApiPort} value={remoteApiPort} />
+          {preview ? (
+            <p className="status-banner">
+              Preview only. SSH connections require the desktop app without a
+              preview scenario.
+            </p>
+          ) : (
+            <>
+              <p className="panel-copy">{SSH_HELPER_TEXT}</p>
+              <p className="panel-copy">{SSH_CONFIG_HELPER_TEXT}</p>
+              <form className="page-stack ssh-connection-form" onSubmit={(event) => void handleSave(event)}>
+                {editingId ? <p className="eyebrow">Edit connection · {editingId}</p> : null}
+                <fieldset className="ssh-connection-fields" disabled={saving}>
+                  <div className="inline-form-row">
+                    <SshField label="SSH name" onChange={setName} value={name} />
+                    <SshField label="SSH user" onChange={setUser} value={user} />
+                    <SshField label="SSH host" onChange={setHost} value={host} />
+                  </div>
+                  <details className="ssh-advanced-settings">
+                    <summary>Advanced connection settings</summary>
+                    <div className="inline-form-row">
+                      <SshField label="SSH port" onChange={setPort} value={port} />
+                      <SshField
+                        hint="The identity file must be an absolute path, such as /home/me/.ssh/id_ed25519."
+                        label="SSH identity file"
+                        onChange={setIdentityFile}
+                        value={identityFile}
+                      />
+                      <SshField label="SSH jump" onChange={setJump} value={jump} />
+                      <SshField label="Remote binary" onChange={setRemoteBin} value={remoteBin} />
+                      <SshField label="Remote data path" onChange={setRemoteDataPath} value={remoteDataPath} />
+                      <SshField label="Remote API port" onChange={setRemoteApiPort} value={remoteApiPort} />
+                    </div>
+                  </details>
+                </fieldset>
+                <div className="button-row">
+                  <button
+                    className="action-button"
+                    disabled={saving || Boolean(editingId && (trustingIds[editingId] || removingIds[editingId]))}
+                    type="submit"
+                  >
+                    {saving
+                      ? (editingId ? "Saving changes…" : "Adding SSH node...")
+                      : editingId ? "Save changes" : "Add SSH node"}
+                  </button>
+                  {editingId ? (
+                    <button className="action-button action-button-secondary" disabled={saving} onClick={resetForm} type="button">
+                      Cancel
+                    </button>
+                  ) : null}
                 </div>
-              </details>
-            </fieldset>
-            <div className="button-row">
-              <button
-                className="action-button"
-                disabled={saving || Boolean(editingId && (trustingIds[editingId] || removingIds[editingId]))}
-                type="submit"
-              >
-                {saving
-                  ? (editingId ? "Saving changes…" : "Adding SSH node...")
-                  : editingId ? "Save changes" : "Add SSH node"}
-              </button>
-              {editingId ? (
-                <button className="action-button action-button-secondary" disabled={saving} onClick={resetForm} type="button">
-                  Cancel
-                </button>
-              ) : null}
-            </div>
-          </form>
+              </form>
+            </>
+          )}
 
-          {formError ? (
+          {formError || fleet.error ? (
             <div className="status-banner status-banner-error" role="alert">
-              {formError}
+              {formError ?? fleet.error}
             </div>
           ) : null}
 
           {nodes.length > 0 ? (
             <div className="detail-grid">
               {nodes.map((node) => {
-                const servers = serversByNode[node.id] ?? [];
-                const hostKey = hostKeys[node.id];
-                const nodeError = nodeErrors[node.id];
-                const offerTrust = Boolean(hostKey) && nodeError === untrustedHostKeyMessage(node.host);
-                const listState = serverListState[node.id] ?? "loading";
+                const inventory = inventoryByNode[node.id];
+                const servers = inventory?.servers ?? [];
+                const loading = inventory?.loading ?? true;
+                const listError = loading ? null : inventory?.error ?? null;
+                const kind = loading ? undefined : failureKindOf(node, inventory);
+                const nodeScan: HostKeyScan | undefined = preview
+                  ? { attempt: inventory?.attempt, ...scenario?.sshHostKeyScansByNode?.[node.id] }
+                  : scans[node.id];
+                const scan = nodeScan?.attempt === inventory?.attempt && listError ? nodeScan : undefined;
+                const actionError = node.id in actionErrors && actionErrors[node.id].attempt === inventory?.attempt && listError
+                  ? actionErrors[node.id].message : undefined;
+                // The changed-key warning is never replaced: a later scan or Replace error goes under it.
+                const keepWarning = kind === "host-key-changed" || kind === "jump-host-key-changed";
+                const followUpError = actionError ?? scan?.error;
+                const nodeError = keepWarning ? listError : followUpError ?? listError;
+                const offeredLine = actionError === undefined && kind === "host-key-unknown" ? scan?.line : undefined;
+                const change = actionError === undefined && kind === "host-key-changed" ? scan?.change : undefined;
+                const editHint = kind ? EDIT_HINTS[kind] : undefined;
+                const busy = preview || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id);
+                const check = checks[node.id];
+                const testing = check !== undefined && !check.health && !check.error;
+                const refreshLabel = loading ? "Refreshing servers…"
+                  : !listError || editHint || kind === "host-key-changed" ? "Refresh servers"
+                  : kind === "still-running" ? "Check status" : "Retry connection";
+                const refreshIsNextStep = kind !== undefined && (kind === "still-running" || RETRY_KINDS.has(kind));
                 return (
                   <article className="detail-card page-stack" key={node.id}>
                     <div className="server-card-header">
@@ -516,8 +545,8 @@ export function SshMachinesSection() {
                       </div>
                       <div className="button-row">
                         <button
-                          className="action-button action-button-secondary"
-                          disabled={saving || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id])}
+                          className={editHint ? PRIMARY : SECONDARY}
+                          disabled={preview || saving || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id])}
                           onClick={() => handleEdit(node)}
                           type="button"
                         >
@@ -525,7 +554,7 @@ export function SshMachinesSection() {
                         </button>
                         <button
                           className="action-button action-button-secondary"
-                          disabled={Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
+                          disabled={preview || Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
                           onClick={() => void handleDelete(node.id)}
                           type="button"
                         >
@@ -539,54 +568,134 @@ export function SshMachinesSection() {
                       <div><dt>Remote data path</dt><dd>{node.remoteDataPath}</dd></div>
                     </dl>
                     <div className="button-row">
-                      <Link className="action-button" to={createServerHref({ transport: "ssh", nodeId: node.id })}>Create server on this machine</Link>
+                      <Link className="action-button" to={createServerHref({ transport: "ssh", nodeId: node.id }, scenario?.name)}>Create server on this machine</Link>
+                      {kind === "client-missing" ? null : (
+                        <button
+                          className={refreshIsNextStep ? PRIMARY : SECONDARY}
+                          disabled={loading || busy}
+                          onClick={() => void refreshServers(node)}
+                          type="button"
+                        >
+                          {refreshLabel}
+                        </button>
+                      )}
                       <button
-                        className="action-button action-button-secondary"
-                        disabled={listState === "loading" || Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
-                        onClick={() => void refreshServers(node)}
+                        className={SECONDARY}
+                        disabled={testing || busy}
+                        onClick={() => void testConnection(node.id)}
                         type="button"
                       >
-                        {listState === "loading"
-                          ? "Refreshing servers…"
-                          : listState === "error" ? "Retry connection" : "Refresh servers"}
+                        {testing ? "Testing connection…" : "Test connection"}
                       </button>
                     </div>
 
+                    {check ? <SshConnectionChecklist check={check} host={node.host} name={node.name} /> : null}
+
                     {servers.length > 0 ? (
-                      <ul>
-                        {servers.map((server) => (
-                          <li key={server.serverId}>
-                            <Link to={serverHref({ transport: "ssh", nodeId: node.id }, server.serverId)}>
-                              {server.serverId}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : listState === "loading" ? (
+                      <>
+                        {listError && inventory?.lastSeen ? (
+                          <p className="panel-copy">Last seen {new Date(inventory.lastSeen).toLocaleTimeString()}</p>
+                        ) : null}
+                        <ul>
+                          {servers.map((server) => (
+                            <li key={server.serverId}>
+                              <Link to={serverHref({ transport: "ssh", nodeId: node.id }, server.serverId, scenario?.name)}>
+                                {server.serverId}
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : loading ? (
                       <p className="panel-copy">Checking this machine for servers.</p>
-                    ) : listState === "ready" && !offerTrust ? (
+                    ) : !listError ? (
                       <p className="panel-copy">No servers reported for this machine yet.</p>
                     ) : null}
 
                     {nodeError ? (
                       <div className="status-banner status-banner-error" role="alert">
                         {nodeError}
+                        {keepWarning && followUpError ? <p>{followUpError}</p> : null}
                       </div>
                     ) : null}
 
-                    {offerTrust ? (
+                    {editHint ? <p className="panel-copy">{editHint}</p> : null}
+                    {kind === "client-missing" ? (
+                      <p className="panel-copy">
+                        Install the OpenSSH client on this computer, then restart AlphaGSM Desktop.
+                      </p>
+                    ) : null}
+
+                    {offeredLine !== undefined ? (
                       <div className="page-stack">
-                        <pre aria-label={`Host key for ${node.host}`}>{hostKey}</pre>
+                        <dl className="detail-list">
+                          <div><dt>Offered fingerprint</dt><dd><strong>{scan?.fingerprint}</strong></dd></div>
+                        </dl>
+                        <p className="panel-copy">
+                          Trust it only if it matches the fingerprint shown on {node.host} itself.
+                        </p>
+                        <pre aria-label={`Host key for ${node.host}`}>{offeredLine}</pre>
                         <div className="button-row">
                           <button
                             className="action-button"
-                            disabled={Boolean(trustingIds[node.id]) || Boolean(removingIds[node.id]) || (saving && editingId === node.id)}
-                            onClick={() => void handleTrust(node)}
+                            disabled={busy}
+                            onClick={() => void changeHostKey(node, () => trustSshHostKey(node.id, offeredLine))}
                             type="button"
                           >
                             Trust this host key
                           </button>
                         </div>
+                      </div>
+                    ) : null}
+
+                    {change ? (
+                      <div className="page-stack">
+                        <dl className="detail-list">
+                          <div><dt>Trusted key type</dt><dd>{change.oldKeyType}</dd></div>
+                          <div><dt>Trusted fingerprint</dt><dd>{change.oldFingerprint}</dd></div>
+                          <div><dt>Offered key type</dt><dd>{change.newKeyType}</dd></div>
+                          <div><dt>Offered now</dt><dd>{change.newFingerprint}</dd></div>
+                        </dl>
+                        {change.oldFingerprint === change.newFingerprint ? (
+                          <p className="panel-copy">The key offered now matches the trusted one. Refresh to try again.</p>
+                        ) : confirming[node.id] === inventory?.attempt && node.id in confirming ? (
+                          <>
+                            <p className="panel-copy">
+                              Replace the trusted key only if you expected it to change, for example after
+                              rebuilding {node.host}, and the new fingerprint matches the one on that machine.
+                            </p>
+                            <div className="button-row">
+                              <button
+                                className="action-button"
+                                disabled={busy}
+                                onClick={() => void changeHostKey(node, () =>
+                                  replaceSshHostKey(node.id, change.oldFingerprint, change.newFingerprint))}
+                                type="button"
+                              >
+                                Yes, replace the trusted key
+                              </button>
+                              <button
+                                className="action-button action-button-secondary"
+                                disabled={busy}
+                                onClick={() => setConfirming((current) => omitRecordKey(current, node.id))}
+                                type="button"
+                              >
+                                Keep the old key
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="button-row">
+                            <button
+                              className="action-button action-button-secondary"
+                              disabled={busy}
+                              onClick={() => setConfirming((current) => ({ ...current, [node.id]: inventory?.attempt }))}
+                              type="button"
+                            >
+                              Replace trusted key
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : null}
                   </article>

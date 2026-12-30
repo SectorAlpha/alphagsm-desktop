@@ -3,7 +3,15 @@ use crate::alphagsm::catalog::LocalGameModule;
 use crate::alphagsm::console::find_command_in_path;
 use crate::alphagsm::console_session::ConsoleLaunchResult;
 use crate::alphagsm::discovery::DiscoveryContext;
-use crate::alphagsm::ssh_nodes::{load_nodes, remember_host_key, save_nodes};
+use crate::alphagsm::ssh_nodes::{
+    host_key_line_fingerprint, load_nodes, remember_host_key, replace_host_key, save_nodes,
+    trusted_host_key_fingerprint, trusted_host_key_type, trusted_key_moved, HOST_KEY_TYPES,
+};
+use crate::alphagsm::ssh_failure::{
+    classify_keyscan_failure, classify_ssh_failure, SshError, SshFailure,
+};
+use crate::alphagsm::ssh_inventory::{capture, CaptureError, DISCOVERY_DEADLINE};
+use crate::alphagsm::ssh_preflight::{test_ssh_target, SshNodeHealth};
 use crate::alphagsm::ssh_provision::{
     list_remote_game_modules, stream_remote_provision, validate_provisioning_ids, ProvisionAction,
 };
@@ -14,7 +22,7 @@ use crate::alphagsm::ssh_session::{
 use crate::alphagsm::ssh_target::{parse_ssh_target, SshTarget, SshTargetInput};
 use serde::Serialize;
 use serde_json::Value;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,8 +30,10 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
 const KNOWN_HOSTS_FILE: &str = "ssh-known-hosts";
-const OPENSSH_MISSING: &str =
-    "OpenSSH client was not found. Install the ssh client and try the node again.";
+/// ssh-keyscan's `-T`: how long it waits for a silent host before giving up.
+const KEYSCAN_TIMEOUT_SECS: u64 = 5;
+/// Enough of the jump tunnel's last diagnostics to classify them.
+const TUNNEL_STDERR_LIMIT: usize = 8192;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +57,23 @@ pub struct SshNodeServer {
     pub server_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub module_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SshHostKeyOffer {
+    /// The exact line to save if the user trusts it.
+    pub line: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SshHostKeyChange {
+    pub old_key_type: String,
+    pub old_fingerprint: String,
+    pub new_key_type: String,
+    pub new_fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -117,18 +144,81 @@ pub fn trust_ssh_host_key(
 }
 
 #[tauri::command]
-pub fn read_ssh_host_key(app: tauri::AppHandle, node_id: String) -> Result<String, String> {
+pub async fn read_ssh_host_key(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<SshHostKeyOffer, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh-keyscan")?;
-    read_ssh_host_key_in(&dir, &program, &node_id)
+    tauri::async_runtime::spawn_blocking(move || offer_ssh_host_key_in(&dir, &program, &node_id))
+        .await
+        .map_err(|_| SshError::Other("SSH host key scan task failed.".to_string()))?
+}
+
+/// The trusted and the offered fingerprint of a node whose host key changed.
+/// Nothing is written.
+#[tauri::command]
+pub async fn read_ssh_host_key_change(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<SshHostKeyChange, SshError> {
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let program = resolve_command(&context, "ssh-keyscan")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        read_ssh_host_key_change_in(&dir, &program, &node_id)
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH host key scan task failed.".to_string()))?
+}
+
+/// Only for an explicit user action that showed both fingerprints.
+#[tauri::command]
+pub async fn replace_ssh_host_key(
+    app: tauri::AppHandle,
+    node_id: String,
+    expected_old_fingerprint: String,
+    new_fingerprint: String,
+) -> Result<(), SshError> {
+    let _activity = super::update_activity::begin_job()?;
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    let program = resolve_command(&context, "ssh-keyscan")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        replace_ssh_host_key_in(
+            &dir,
+            &program,
+            &node_id,
+            &expected_old_fingerprint,
+            &new_fingerprint,
+        )
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH host key replacement task failed.".to_string()))?
+}
+
+/// Checks the connection and what the machine needs. Changes nothing.
+#[tauri::command]
+pub async fn test_ssh_node(
+    app: tauri::AppHandle,
+    node_id: String,
+) -> Result<SshNodeHealth, SshError> {
+    let dir = node_config_dir(&app)?;
+    let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (program, node, known_hosts) = prepare_ssh_job(&dir, &context, &node_id)?;
+        test_ssh_target(&program, &node, &known_hosts)
+    })
+    .await
+    .map_err(|_| SshError::Other("SSH connection check task failed.".to_string()))?
 }
 
 #[tauri::command]
 pub async fn list_ssh_node_servers(
     app: tauri::AppHandle,
     node_id: String,
-) -> Result<Vec<SshNodeServer>, String> {
+) -> Result<Vec<SshNodeServer>, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -136,14 +226,14 @@ pub async fn list_ssh_node_servers(
         list_ssh_node_servers_with(&dir, &program, &node_id)
     })
     .await
-    .map_err(|_| "SSH server inventory task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH server inventory task failed.".to_string()))?
 }
 
 #[tauri::command]
 pub async fn list_ssh_game_modules(
     app: tauri::AppHandle,
     node_id: String,
-) -> Result<Vec<LocalGameModule>, String> {
+) -> Result<Vec<LocalGameModule>, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -151,7 +241,7 @@ pub async fn list_ssh_game_modules(
         list_remote_game_modules(&program, &node, &known_hosts)
     })
     .await
-    .map_err(|_| "SSH module catalog task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH module catalog task failed.".to_string()))?
 }
 
 #[tauri::command]
@@ -163,7 +253,7 @@ pub async fn create_ssh_server_streaming(
     module_id: String,
     run_setup: bool,
     install_directory: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_provisioning_ids(&server_id, Some(&module_id))?;
         let dir = node_config_dir(&app)?;
@@ -196,7 +286,7 @@ pub async fn create_ssh_server_streaming(
         Ok(job_id)
     })
     .await
-    .map_err(|_| "The SSH server creation task could not start.".to_string())?
+    .map_err(|_| SshError::Other("The SSH server creation task could not start.".to_string()))?
 }
 
 #[tauri::command]
@@ -206,7 +296,7 @@ pub fn setup_ssh_server_streaming(
     node_id: String,
     server_id: String,
     install_directory: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     validate_provisioning_ids(&server_id, None)?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
@@ -237,7 +327,7 @@ pub async fn run_ssh_server_command(
     command: String,
     input: Option<String>,
     lines: Option<u32>,
-) -> Result<LocalServerCommandResult, String> {
+) -> Result<LocalServerCommandResult, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -253,7 +343,7 @@ pub async fn run_ssh_server_command(
         )
     })
     .await
-    .map_err(|_| "SSH server command task failed.".to_string())?
+    .map_err(|_| SshError::Other("SSH server command task failed.".to_string()))?
 }
 
 #[tauri::command]
@@ -263,7 +353,7 @@ pub fn run_ssh_server_job_streaming(
     node_id: String,
     server_id: String,
     command: String,
-) -> Result<String, String> {
+) -> Result<String, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let (program, node, known_hosts) = begin_streaming_job(&dir, &context, &node_id, &command)?;
@@ -279,13 +369,22 @@ pub fn run_ssh_server_job_streaming(
     Ok(job_id)
 }
 
+/// Stop a running SSH job by killing the local ssh. Start, restart and restore
+/// are refused. The remote command may keep running.
+#[tauri::command]
+pub async fn cancel_ssh_job(job_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::alphagsm::ssh_session::cancel_ssh_job(&job_id))
+        .await
+        .map_err(|_| "The cancel task failed.".to_string())?
+}
+
 #[tauri::command]
 pub fn connect_ssh_server_console(
     node_id: String,
     server_id: String,
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
-) -> Result<ConsoleLaunchResult, String> {
+) -> Result<ConsoleLaunchResult, SshError> {
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
     let program = resolve_command(&context, "ssh")?;
@@ -333,7 +432,7 @@ pub fn start_ssh_node_forward(
     node_id: String,
     app: tauri::AppHandle,
     sessions: tauri::State<SshConsoleSession>,
-) -> Result<u16, String> {
+) -> Result<u16, SshError> {
     let _activity = super::update_activity::begin_job()?;
     let dir = node_config_dir(&app)?;
     let context = DiscoveryContext::from_system().map_err(|error| error.to_string())?;
@@ -357,13 +456,13 @@ fn connect_ssh_server_console_with<F>(
     server_id: &str,
     sessions: &SshConsoleSession,
     emit: F,
-) -> Result<ConsoleLaunchResult, String>
+) -> Result<ConsoleLaunchResult, SshError>
 where
     F: Fn(&str, Value) + Clone + Send + 'static,
 {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
-    sessions.start(emit, program, &node, &known_hosts_path(dir), server_id)
+    Ok(sessions.start(emit, program, &node, &known_hosts_path(dir), server_id)?)
 }
 
 fn start_ssh_node_forward_with(
@@ -371,7 +470,7 @@ fn start_ssh_node_forward_with(
     program: &Path,
     node_id: &str,
     sessions: &SshConsoleSession,
-) -> Result<u16, String> {
+) -> Result<u16, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     sessions.open_node_forward(node_id, program, &node, &known_hosts_path(dir))
@@ -415,9 +514,36 @@ fn trust_ssh_host_key_in(dir: &Path, node_id: &str, key_line: &str) -> Result<()
     remember_host_key(&known_hosts_path(dir), &node.host, node.port, key_line)
 }
 
-fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<String, String> {
+fn offer_ssh_host_key_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+) -> Result<SshHostKeyOffer, SshError> {
+    let line = read_ssh_host_key_in(dir, program, node_id)?;
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
+    let fingerprint = host_key_line_fingerprint(&line, &node.host, node.port)?;
+    Ok(SshHostKeyOffer { line, fingerprint })
+}
+
+fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<String, SshError> {
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let trusted = trusted_host_key_type(&known_hosts_path(dir), &node.host, node.port);
+    let line = scan_node_key(dir, program, &node, trusted)?;
+    // Another type is never offered for trust beside a trusted line.
+    if trusted.is_some_and(|key_type| key_line_type(&line) != key_type) {
+        return Err(SshFailure::HostKeyChanged { host: node.host }.into());
+    }
+    Ok(line)
+}
+
+fn scan_node_key(
+    dir: &Path,
+    program: &Path,
+    node: &SshTarget,
+    key_type: Option<&str>,
+) -> Result<String, SshError> {
     read_offered_host_key(
         program,
         &node.host,
@@ -425,20 +551,92 @@ fn read_ssh_host_key_in(dir: &Path, program: &Path, node_id: &str) -> Result<Str
         node.jump.as_deref(),
         &known_hosts_path(dir),
         node.identity_file.as_deref(),
+        key_type,
     )
+}
+
+fn read_ssh_host_key_change_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+) -> Result<SshHostKeyChange, SshError> {
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let known_hosts = known_hosts_path(dir);
+    let old_fingerprint = trusted_host_key_fingerprint(&known_hosts, &node.host, node.port)
+        .ok_or_else(|| format!("No trusted host key is saved for {}.", node.host))?;
+    let old_key_type = trusted_host_key_type(&known_hosts, &node.host, node.port);
+    // The trusted type if the host still offers it; otherwise the type changed too.
+    let offered = scan_node_key(dir, program, &node, old_key_type)?;
+    Ok(SshHostKeyChange {
+        old_key_type: old_key_type.unwrap_or_default().to_string(),
+        old_fingerprint,
+        new_key_type: key_line_type(&offered).to_string(),
+        new_fingerprint: host_key_line_fingerprint(&offered, &node.host, node.port)?,
+    })
+}
+
+fn replace_ssh_host_key_in(
+    dir: &Path,
+    program: &Path,
+    node_id: &str,
+    expected_old_fingerprint: &str,
+    new_fingerprint: &str,
+) -> Result<(), SshError> {
+    let nodes = load_nodes(dir)?;
+    let node = find_node(&nodes, node_id)?;
+    let known_hosts = known_hosts_path(dir);
+    if trusted_host_key_fingerprint(&known_hosts, &node.host, node.port).as_deref()
+        != Some(expected_old_fingerprint)
+    {
+        return Err(trusted_key_moved(&node.host).into());
+    }
+    // Scan again, so only the key the user saw can be saved.
+    let key_type = trusted_host_key_type(&known_hosts, &node.host, node.port);
+    let offered = scan_node_key(dir, program, &node, key_type)?;
+    if host_key_line_fingerprint(&offered, &node.host, node.port)? != new_fingerprint {
+        return Err(format!(
+            "{} now offers a different key from the one you reviewed. Nothing was replaced.",
+            node.host
+        )
+        .into());
+    }
+    replace_host_key(
+        &known_hosts,
+        &node.host,
+        node.port,
+        expected_old_fingerprint,
+        &offered,
+    )?;
+    Ok(())
 }
 
 fn list_ssh_node_servers_with(
     dir: &Path,
     program: &Path,
     node_id: &str,
-) -> Result<Vec<SshNodeServer>, String> {
+) -> Result<Vec<SshNodeServer>, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
+    let known_hosts = known_hosts_path(dir);
     // Older Python installations or unreadable definitions must not remove a
     // server from the existing filename inventory. Enrichment is best effort.
-    let modules = crate::alphagsm::ssh_inventory::list_remote_server_modules(program, &node, &known_hosts_path(dir)).unwrap_or_default();
-    let ids = list_remote_server_ids(program, &node, &known_hosts_path(dir))?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    {
+        let (program, node, known_hosts) =
+            (program.to_path_buf(), node.clone(), known_hosts.clone());
+        std::thread::spawn(move || {
+            let modules = crate::alphagsm::ssh_inventory::list_remote_server_modules(
+                &program,
+                &node,
+                &known_hosts,
+            );
+            let _ = sender.send(modules.unwrap_or_default());
+        });
+    }
+    // A failed list returns at once. The probe is left to end at its own deadline.
+    let ids = list_remote_server_ids(program, &node, &known_hosts)?;
+    let modules = receiver.recv().unwrap_or_default();
     Ok(ids
         .into_iter()
         .map(|server_id| SshNodeServer {
@@ -457,7 +655,7 @@ fn run_ssh_server_command_with(
     command: &str,
     input: Option<&str>,
     lines: Option<u32>,
-) -> Result<LocalServerCommandResult, String> {
+) -> Result<LocalServerCommandResult, SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     run_remote_command(SshExecRequest {
@@ -476,7 +674,7 @@ fn begin_streaming_job(
     context: &DiscoveryContext,
     node_id: &str,
     command: &str,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     let _parsed = crate::alphagsm::actions::MirroredServerCommand::parse(command)?;
     prepare_ssh_job(dir, context, node_id)
 }
@@ -487,7 +685,7 @@ fn begin_provisioning_job(
     node_id: &str,
     server_id: &str,
     module_id: Option<&str>,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     validate_provisioning_ids(server_id, module_id)?;
     prepare_ssh_job(dir, context, node_id)
 }
@@ -496,7 +694,7 @@ fn prepare_ssh_job(
     dir: &Path,
     context: &DiscoveryContext,
     node_id: &str,
-) -> Result<(PathBuf, SshTarget, PathBuf), String> {
+) -> Result<(PathBuf, SshTarget, PathBuf), SshError> {
     let nodes = load_nodes(dir)?;
     let node = find_node(&nodes, node_id)?;
     let program = resolve_command(context, "ssh")?;
@@ -510,65 +708,106 @@ fn read_offered_host_key(
     jump: Option<&str>,
     known_hosts: &Path,
     identity: Option<&Path>,
-) -> Result<String, String> {
+    key_type: Option<&str>,
+) -> Result<String, SshError> {
     // A leading hyphen is an ssh-keyscan option, not a host. Do not spawn.
     if host.starts_with('-') {
-        return Err("SSH host must not start with a hyphen.".to_string());
+        return Err("SSH host must not start with a hyphen.".to_string().into());
     }
     if let Some(jump) = jump {
-        reject_jump(jump)?;
+        let route = jump_route(jump, host, port)?;
         return read_offered_host_key_through_jump(
             program,
-            host,
-            port,
-            jump,
+            &route,
             known_hosts,
             identity,
+            key_type,
         );
     }
-    scan_host_key(program, host, port, host, port)
+    scan_host_key(program, host, port, host, port, key_type, true)
 }
 
-fn reject_jump(jump: &str) -> Result<(), String> {
-    // Same grammar exec, console, and forward already reject before ssh exists.
-    parse_ssh_target(SshTargetInput {
+/// The machine as reached through its jump, after the same jump grammar that
+/// exec, console, and forward reject before ssh exists.
+fn jump_route(jump: &str, host: &str, port: u16) -> Result<SshTarget, String> {
+    let mut route = parse_ssh_target(SshTargetInput {
         id: "jump-check".into(),
         name: "jump-check".into(),
         user: "operator".into(),
-        host: "games.example".into(),
-        port: Some(22),
+        host: host.to_string(),
+        port: Some(port),
         identity_file: None,
         jump: Some(jump.to_string()),
         remote_bin: None,
         remote_data_path: None,
         remote_api_port: None,
-    })
-    .map(|_| ())
+    })?;
+    // For a diagnostic that names no user, such as too many authentication failures.
+    if let Some((user, _)) = jump.split_once('@') {
+        route.user = user.to_string();
+    }
+    Ok(route)
 }
 
 fn read_offered_host_key_through_jump(
     keyscan: &Path,
-    host: &str,
-    port: u16,
-    jump: &str,
+    route: &SshTarget,
     known_hosts: &Path,
     identity: Option<&Path>,
-) -> Result<String, String> {
+    key_type: Option<&str>,
+) -> Result<String, SshError> {
     // ssh-keyscan has no -J. Forward the target's SSH port through the jump, then
     // scan that socket. The operator still confirms the line; nothing is written
     // to known_hosts here, and StrictHostKeyChecking stays yes.
+    let (host, port) = (route.host.as_str(), route.port);
+    let jump = route.jump.as_deref().unwrap_or_default();
     let local_port = reserve_scan_port()?;
     let args = jump_tunnel_args(jump, host, port, local_port, known_hosts, identity)?;
     let ssh = ssh_beside_keyscan(keyscan);
     let mut child = spawn_jump_tunnel(&ssh, &args)?;
+    let diagnostics = drain_tunnel_stderr(&mut child);
     let (listening, reaped) = tunnel_is_listening(&mut child, local_port);
-    if !listening {
-        finish_jump_tunnel(&mut child, reaped);
-        return Err(format!("No SSH host key was offered by {host}."));
+    let scanned = listening.then(|| {
+        scan_host_key(
+            keyscan,
+            "127.0.0.1",
+            local_port,
+            host,
+            port,
+            key_type,
+            false,
+        )
+    });
+    finish_jump_tunnel(&mut child, reaped);
+    if let Some(Ok(line)) = scanned {
+        return Ok(line);
     }
-    let scanned = scan_host_key(keyscan, "127.0.0.1", local_port, host, port);
-    finish_jump_tunnel(&mut child, false);
-    scanned
+    // The scan only saw the loopback end, so ssh knows better why it failed.
+    let stderr = diagnostics
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default();
+    if let Some(failure) = classify_ssh_failure(Some(255), &stderr, route, false) {
+        return Err(failure.knowing_trusted_keys(known_hosts, route).into());
+    }
+    scanned.unwrap_or_else(|| Err(no_host_key(host)))
+}
+
+/// Reads the tunnel's stderr to its end, keeping the last few lines.
+fn drain_tunnel_stderr(child: &mut Child) -> std::sync::mpsc::Receiver<String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    if let Some(mut stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+                kept.extend_from_slice(&chunk[..read]);
+                let excess = kept.len().saturating_sub(TUNNEL_STDERR_LIMIT);
+                kept.drain(..excess);
+            }
+            let _ = sender.send(String::from_utf8_lossy(&kept).into_owned());
+        });
+    }
+    receiver
 }
 
 fn jump_tunnel_args(
@@ -613,6 +852,7 @@ fn jump_tunnel_args(
         args.push("-o".to_string());
         args.push("IdentitiesOnly=yes".to_string());
     }
+    args.extend(crate::alphagsm::ssh_target::bounded_option_args());
     args.push(destination);
     Ok(args)
 }
@@ -642,13 +882,13 @@ fn ssh_beside_keyscan(keyscan: &Path) -> PathBuf {
     }
 }
 
-fn spawn_jump_tunnel(program: &Path, args: &[String]) -> Result<Child, String> {
+fn spawn_jump_tunnel(program: &Path, args: &[String]) -> Result<Child, SshError> {
     let mut command = Command::new(program);
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -656,9 +896,9 @@ fn spawn_jump_tunnel(program: &Path, args: &[String]) -> Result<Child, String> {
     }
     command.spawn().map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
-            OPENSSH_MISSING.to_string()
+            SshFailure::ClientMissing.into()
         } else {
-            error.to_string()
+            error.to_string().into()
         }
     })
 }
@@ -733,47 +973,111 @@ fn scan_host_key(
     scan_port: u16,
     marker_host: &str,
     marker_port: u16,
-) -> Result<String, String> {
+    key_type: Option<&str>,
+    direct: bool,
+) -> Result<String, SshError> {
+    let timeout_arg = KEYSCAN_TIMEOUT_SECS.to_string();
     let port_arg = scan_port.to_string();
-    let args = ["-T", "5", "-p", port_arg.as_str(), scan_host];
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                OPENSSH_MISSING.to_string()
-            } else {
-                error.to_string()
+    let args = [
+        "-T",
+        timeout_arg.as_str(),
+        "-p",
+        port_arg.as_str(),
+        scan_host,
+    ];
+    if program.is_absolute() && !program.is_file() {
+        return Err(SshFailure::ClientMissing.into());
+    }
+    let started = Instant::now();
+    let output = capture(Command::new(program).args(args), DISCOVERY_DEADLINE).map_err(
+        |error| match error {
+            CaptureError::Spawn(error) => SshError::Other(error),
+            CaptureError::TimedOut => SshFailure::TimedOut {
+                host: marker_host.to_string(),
             }
-        })?;
+            .into(),
+            CaptureError::TooMuchOutput => no_host_key(marker_host),
+        },
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let offered = offered_keys(&stdout);
     // marker_host is the node, even when the scan socket is the jump forward.
-    parse_offered_ed25519(
-        &String::from_utf8_lossy(&output.stdout),
-        marker_host,
-        marker_port,
-    )
+    if let Some(line) = offered_key_line(&offered, key_type, marker_host, marker_port) {
+        return Ok(line);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(failure) = classify_keyscan_failure(&stderr, marker_host, marker_port) {
+        return Err(failure.into());
+    }
+    let silent = stderr.trim().is_empty();
+    let only_banners = stderr
+        .lines()
+        .all(|line| line.trim().is_empty() || line.starts_with('#'));
+    // Half a second of slack for keyscan's own clock.
+    let waited_out =
+        started.elapsed() >= Duration::from_secs(KEYSCAN_TIMEOUT_SECS) - Duration::from_millis(500);
+    if only_banners && waited_out {
+        return Err(SshFailure::TimedOut {
+            host: marker_host.to_string(),
+        }
+        .into());
+    }
+    // A quick, silent failure is how keyscan reports a refused connection.
+    if direct && silent && !output.status.success() {
+        return Err(SshFailure::Refused {
+            host: marker_host.to_string(),
+            port: marker_port,
+        }
+        .into());
+    }
+    Err(no_host_key(marker_host))
 }
 
-fn parse_offered_ed25519(stdout: &str, host: &str, port: u16) -> Result<String, String> {
-    for raw in stdout.lines() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw).trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let _marker = parts.next();
-        let key_type = parts.next();
-        let blob = parts.next();
-        if key_type == Some("ssh-ed25519") {
-            if let Some(blob) = blob {
-                if is_key_blob(blob) {
-                    return Ok(format!("{}ssh-ed25519 {blob}", host_marker(host, port)));
-                }
+fn no_host_key(host: &str) -> SshError {
+    SshError::Other(format!("No SSH host key was offered by {host}."))
+}
+
+/// The `(known_hosts key type, blob)` pairs in ssh-keyscan's output.
+fn offered_keys(stdout: &str) -> Vec<(&'static str, &str)> {
+    stdout
+        .lines()
+        .filter_map(|raw| {
+            let line = raw.trim();
+            if line.starts_with('#') {
+                return None;
             }
-        }
-    }
-    Err(format!("No SSH host key was offered by {host}."))
+            let mut parts = line.split_whitespace().skip(1);
+            let key_type = match parts.next()? {
+                // Signature algorithms of an RSA key, not key types of their own.
+                "rsa-sha2-512" | "rsa-sha2-256" => "ssh-rsa",
+                other => HOST_KEY_TYPES
+                    .into_iter()
+                    .find(|supported| *supported == other)?,
+            };
+            let blob = parts.next().filter(|blob| is_key_blob(blob))?;
+            Some((key_type, blob))
+        })
+        .collect()
+}
+
+/// The known_hosts line for `key_type` when the host offers it, otherwise for
+/// the most preferred type offered. Callers check which they got.
+fn offered_key_line(
+    offered: &[(&str, &str)],
+    key_type: Option<&str>,
+    host: &str,
+    port: u16,
+) -> Option<String> {
+    key_type
+        .into_iter()
+        .chain(HOST_KEY_TYPES)
+        .find_map(|candidate| offered.iter().find(|(offered, _)| *offered == candidate))
+        .map(|(key_type, blob)| format!("{}{key_type} {blob}", host_marker(host, port)))
+}
+
+/// The key type of a `marker type blob` line.
+fn key_line_type(line: &str) -> &str {
+    line.split(' ').nth(1).unwrap_or_default()
 }
 
 fn is_key_blob(blob: &str) -> bool {
@@ -801,8 +1105,8 @@ fn known_hosts_path(dir: &Path) -> PathBuf {
     dir.join(KNOWN_HOSTS_FILE)
 }
 
-fn resolve_command(context: &DiscoveryContext, command: &str) -> Result<PathBuf, String> {
-    find_command_in_path(command, context).ok_or_else(|| OPENSSH_MISSING.to_string())
+fn resolve_command(context: &DiscoveryContext, command: &str) -> Result<PathBuf, SshError> {
+    find_command_in_path(command, context).ok_or_else(|| SshFailure::ClientMissing.into())
 }
 
 fn find_node(nodes: &[SshTarget], node_id: &str) -> Result<SshTarget, String> {
@@ -1017,25 +1321,268 @@ mod tests {
     }
 
     #[test]
-    fn parses_only_an_ed25519_key_line() {
-        let line = parse_offered_ed25519(
-            "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey extra\n",
-            "games.example",
-            22,
+    fn picks_one_supported_key_line() {
+        let all = "host ssh-rsa UlNB\nhost ecdsa-sha2-nistp521 NTIx\nhost ecdsa-sha2-nistp256 MjU2\nhost ssh-ed25519 RUQ= extra\n";
+        let pick =
+            |stdout: &str| offered_key_line(&offered_keys(stdout), None, "games.example", 22);
+        assert_eq!(pick(all).as_deref(), Some("games.example ssh-ed25519 RUQ="));
+        assert_eq!(
+            pick("host ssh-rsa UlNB\nhost ecdsa-sha2-nistp384 Mzg0\n").as_deref(),
+            Some("games.example ecdsa-sha2-nistp384 Mzg0")
+        );
+        for signature in ["ssh-rsa", "rsa-sha2-512", "rsa-sha2-256"] {
+            assert_eq!(
+                pick(&format!("host {signature} UlNB\n")).as_deref(),
+                Some("games.example ssh-rsa UlNB")
+            );
+        }
+        assert_eq!(
+            offered_key_line(&offered_keys(all), Some("ssh-rsa"), "games.example", 22).as_deref(),
+            Some("games.example ssh-rsa UlNB")
+        );
+        assert_eq!(
+            pick("# ssh-ed25519 RUQ=\nhost ssh-dss RFNT\ngames.example ssh-ed25519 not!valid\n"),
+            None
+        );
+    }
+
+    /// A keyscan that offers exactly these `type blob` pairs for games.example.
+    #[cfg(unix)]
+    fn offering_keyscan(program: &Path, keys: &[&str]) {
+        let lines: String = keys
+            .iter()
+            .map(|key| format!("printf '%s\\n' 'games.example {key}'\n"))
+            .collect();
+        write_executable(program, &format!("#!/bin/sh\n{lines}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rsa_only_host_can_be_trusted() {
+        for key_type in ["ssh-rsa", "ecdsa-sha2-nistp256"] {
+            let root = temp_dir("ssh-cmd-rsa");
+            let program = root.join("bin").join("ssh-keyscan");
+            let dir = root.join("config");
+            fs::create_dir_all(&dir).unwrap();
+            save_ssh_node_in(&dir, sample_write()).unwrap();
+            offering_keyscan(&program, &[&format!("{key_type} b2xk")]);
+            let line = read_ssh_host_key_in(&dir, &program, "games-1").unwrap();
+            assert_eq!(line, format!("games.example {key_type} b2xk"));
+            let offer = offer_ssh_host_key_in(&dir, &program, "games-1").unwrap();
+            assert_eq!(offer.line, line);
+            assert_eq!(
+                offer.fingerprint,
+                host_key_line_fingerprint(&line, "games.example", 22).unwrap()
+            );
+            assert!(offer.fingerprint.starts_with("SHA256:"));
+            trust_ssh_host_key_in(&dir, "games-1", &line).unwrap();
+
+            // The rebuilt host offers ed25519 too; the comparison keeps the trusted type.
+            offering_keyscan(&program, &["ssh-ed25519 ZWQ=", &format!("{key_type} bmV3")]);
+            let change = read_ssh_host_key_change_in(&dir, &program, "games-1").unwrap();
+            let new_line = format!("games.example {key_type} bmV3");
+            assert_eq!(
+                change.new_fingerprint,
+                host_key_line_fingerprint(&new_line, "games.example", 22).unwrap()
+            );
+            assert_ne!(change.old_fingerprint, change.new_fingerprint);
+            replace_ssh_host_key_in(
+                &dir,
+                &program,
+                "games-1",
+                &change.old_fingerprint,
+                &change.new_fingerprint,
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join(KNOWN_HOSTS_FILE)).unwrap(),
+                format!("{new_line}\n")
+            );
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_dropped_its_trusted_key_type_is_a_key_change() {
+        let root = temp_dir("ssh-cmd-type-gone");
+        let keyscan = root.join("bin").join("ssh-keyscan");
+        let ssh = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        let known_hosts = dir.join(KNOWN_HOSTS_FILE);
+        let other = "other.example ssh-rsa b3RoZXI=";
+        remember_host_key(&known_hosts, "other.example", 22, other).unwrap();
+        let trusted = "games.example ssh-rsa b2xk";
+        trust_ssh_host_key_in(&dir, "games-1", trusted).unwrap();
+        let stored = format!("{other}\n{trusted}\n");
+        let changed = || {
+            SshError::Failure(SshFailure::HostKeyChanged {
+                host: "games.example".into(),
+            })
+        };
+
+        // ssh itself calls this an unknown key.
+        write_executable(&ssh, "#!/bin/sh\nprintf '%s\\n' 'No ED25519 host key is known for games.example and you have requested strict checking.' 'Host key verification failed.' >&2\nexit 255\n");
+        let error = list_ssh_node_servers_with(&dir, &ssh, "games-1").unwrap_err();
+        assert_eq!(error, changed());
+
+        offering_keyscan(&keyscan, &["ssh-ed25519 ZWQ="]);
+        let error = read_ssh_host_key_in(&dir, &keyscan, "games-1").unwrap_err();
+        assert_eq!(error, changed());
+        let new_line = "games.example ssh-ed25519 ZWQ=";
+        let error = trust_ssh_host_key_in(&dir, "games-1", new_line).unwrap_err();
+        assert!(error.contains("already trusted"), "{error}");
+        assert_eq!(fs::read_to_string(&known_hosts).unwrap(), stored);
+
+        let change = read_ssh_host_key_change_in(&dir, &keyscan, "games-1").unwrap();
+        let fingerprint =
+            |line: &str| host_key_line_fingerprint(line, "games.example", 22).unwrap();
+        assert_eq!(
+            change,
+            SshHostKeyChange {
+                old_key_type: "ssh-rsa".into(),
+                old_fingerprint: fingerprint(trusted),
+                new_key_type: "ssh-ed25519".into(),
+                new_fingerprint: fingerprint(new_line),
+            }
+        );
+        assert_eq!(fs::read_to_string(&known_hosts).unwrap(), stored);
+        replace_ssh_host_key_in(
+            &dir,
+            &keyscan,
+            "games-1",
+            &change.old_fingerprint,
+            &change.new_fingerprint,
         )
         .unwrap();
         assert_eq!(
-            line,
-            "games.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey"
+            fs::read_to_string(&known_hosts).unwrap(),
+            format!("{other}\n{new_line}\n")
         );
-        let error = parse_offered_ed25519(
-            "# ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey\nhost ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7\ngames.example ssh-ed25519 not!valid\n",
-            "games.example",
-            22,
-        )
-        .unwrap_err();
-        assert_eq!(error, "No SSH host key was offered by games.example.");
-        assert!(!error.contains('\n'));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_still_offers_its_trusted_key_type_shows_no_change() {
+        let root = temp_dir("ssh-cmd-type-kept");
+        let keyscan = root.join("bin").join("ssh-keyscan");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        trust_ssh_host_key_in(&dir, "games-1", "games.example ssh-rsa b2xk").unwrap();
+        offering_keyscan(&keyscan, &["ssh-ed25519 ZWQ=", "ssh-rsa b2xk"]);
+        assert_eq!(
+            read_ssh_host_key_in(&dir, &keyscan, "games-1").unwrap(),
+            "games.example ssh-rsa b2xk"
+        );
+        let change = read_ssh_host_key_change_in(&dir, &keyscan, "games-1").unwrap();
+        assert_eq!(change.old_fingerprint, change.new_fingerprint);
+        assert_eq!(change.old_key_type, change.new_key_type);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_unreachable_reports_reason() {
+        let root = temp_dir("ssh-cmd-scan-reason");
+        let program = root.join("bin").join("ssh-keyscan");
+        let scan = |script: &str| {
+            write_executable(&program, script);
+            read_offered_host_key(
+                &program,
+                "games.example",
+                22,
+                None,
+                &root.join("kh"),
+                None,
+                None,
+            )
+            .unwrap_err()
+        };
+        let host = || "games.example".to_string();
+        let failure = |failure: SshFailure| SshError::Failure(failure);
+        assert_eq!(
+            scan("#!/bin/sh\nprintf 'getaddrinfo games.example: Name or service not known\\r\\n' >&2\nexit 1\n"),
+            failure(SshFailure::DnsFailed { host: host() })
+        );
+        assert_eq!(
+            scan("#!/bin/sh\necho \"connect (\\`games.example'): Network is unreachable\" >&2\nexit 1\n"),
+            failure(SshFailure::Unreachable { host: host() })
+        );
+        // ssh-keyscan says nothing about a refused connection or its own -T timeout.
+        assert_eq!(
+            scan("#!/bin/sh\nexit 1\n"),
+            failure(SshFailure::Refused {
+                host: host(),
+                port: 22
+            })
+        );
+        assert_eq!(
+            scan("#!/bin/sh\nsleep 5\nexit 1\n"),
+            failure(SshFailure::TimedOut { host: host() })
+        );
+        assert_eq!(
+            scan("#!/bin/sh\necho '# games.example:22 SSH-2.0-OpenSSH_9.6' >&2\n").to_string(),
+            "No SSH host key was offered by games.example."
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_through_a_jump_reports_why_the_tunnel_failed() {
+        let root = temp_dir("ssh-cmd-jump-reason");
+        let keyscan = root.join("bin").join("ssh-keyscan");
+        let ssh = root.join("bin").join("ssh");
+        write_executable(&keyscan, "#!/bin/sh\nexit 1\n");
+        let scan = |script: &str| {
+            write_executable(&ssh, script);
+            read_offered_host_key(
+                &keyscan,
+                "games.example",
+                22,
+                Some("bastion@jump.example:2201"),
+                &root.join("kh"),
+                None,
+                None,
+            )
+            .unwrap_err()
+        };
+        assert_eq!(
+            scan("#!/bin/sh\necho 'ssh: connect to host jump.example port 2201: Connection refused' >&2\nexit 255\n"),
+            SshError::Failure(SshFailure::Refused {
+                host: "jump.example".into(),
+                port: 2201
+            })
+        );
+        assert_eq!(
+            scan("#!/bin/sh\nprintf '%s\\n' 'No ED25519 host key is known for [jump.example]:2201 and you have requested strict checking.' 'Host key verification failed.' >&2\nexit 255\n"),
+            SshError::Failure(SshFailure::JumpHostKey {
+                jump: "jump.example".into()
+            })
+        );
+        // The tunnel is up, but the jump cannot reach the machine.
+        assert_eq!(
+            scan(
+                r#"#!/bin/sh
+echo 'channel 2: open failed: connect failed: No route to host' >&2
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-L" ]; then forward=$arg; fi
+  prev=$arg
+done
+exec python3 -c 'import socket,sys,time
+s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); time.sleep(30)' "$(printf '%s\n' "$forward" | cut -d: -f2)"
+"#
+            ),
+            SshError::Failure(SshFailure::Unreachable {
+                host: "games.example".into()
+            })
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1047,8 +1594,10 @@ mod tests {
             None,
             Path::new("/tmp/known_hosts"),
             None,
+            None,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert_eq!(error, "SSH host must not start with a hyphen.");
         assert!(!error.contains("-oProxyCommand"));
         assert!(!error.contains('\n'));
@@ -1087,7 +1636,9 @@ mod tests {
             &program,
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../args\"\nprintf '%s\\n' 'connection refused' >&2\nexit 1\n",
         );
-        let error = read_ssh_host_key_in(&dir, &program, "games-1").unwrap_err();
+        let error = read_ssh_host_key_in(&dir, &program, "games-1")
+            .unwrap_err()
+            .to_string();
         assert_eq!(error, "No SSH host key was offered by games.example.");
         assert!(!error.contains("connection refused"));
         assert!(!error.contains('\n'));
@@ -1105,9 +1656,10 @@ mod tests {
             None,
             &root.join("known_hosts"),
             None,
+            None,
         )
         .unwrap_err();
-        assert_eq!(missing, OPENSSH_MISSING);
+        assert_eq!(missing, SshError::Failure(SshFailure::ClientMissing));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1133,8 +1685,10 @@ mod tests {
                 Some(jump),
                 &root.join("known_hosts"),
                 None,
+                None,
             )
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
             assert_eq!(
                 error,
                 "SSH jump host must be user@host or user@host:port and must not start with a hyphen or contain spaces, commas, or '..'."
@@ -1190,6 +1744,13 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let ssh_args = fs::read_to_string(root.join("ssh-args")).unwrap();
         assert!(ssh_args.lines().any(|arg| arg == "-N"));
         assert!(ssh_args.lines().any(|arg| arg == "StrictHostKeyChecking=yes"));
+        for option in [
+            "ConnectTimeout=10",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=3",
+        ] {
+            assert!(ssh_args.lines().any(|arg| arg == option), "{option}");
+        }
         assert!(!ssh_args.contains("StrictHostKeyChecking=no"));
         assert!(ssh_args.lines().any(|arg| arg == "bastion@jump.example"));
         assert!(ssh_args.lines().any(|arg| arg == "2201"));
@@ -1215,9 +1776,10 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
             Some("bastion@jump.example"),
             &root.join("known_hosts"),
             None,
+            None,
         )
         .unwrap_err();
-        assert_eq!(error, OPENSSH_MISSING);
+        assert_eq!(error, SshError::Failure(SshFailure::ClientMissing));
         assert!(!root.join("spawned").exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1247,6 +1809,39 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
 
     #[cfg(unix)]
     #[test]
+    fn inventory_and_list_probes_run_together() {
+        let root = temp_dir("ssh-inventory-parallel");
+        let program = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        // Each probe waits for the other to start, so running them in turn fails.
+        write_executable(&program, "#!/bin/sh\nroot=\"$(dirname \"$0\")/..\"\nmeet() {\n  : > \"$root/$1\"\n  for i in $(seq 200); do [ -e \"$root/$2\" ] && return 0; sleep 0.01; done\n  return 1\n}\ncase \"$*\" in\n*\"'python3'\"*) meet probe list || exit 1; printf '%s' '[{\"serverId\":\"cs2\",\"moduleId\":\"cs2server\"}]';;\n*) meet list probe || exit 1; printf '%s\\n' 'cs2.json';;\nesac\n");
+        let servers = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
+        assert_eq!(servers[0].module_id.as_deref(), Some("cs2server"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_failure_does_not_wait_for_the_inventory_probe() {
+        let root = temp_dir("ssh-inventory-skip");
+        let program = root.join("bin").join("ssh");
+        let dir = root.join("config");
+        fs::create_dir_all(&dir).unwrap();
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        write_executable(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in\n*\"'python3'\"*) sleep 4;;\n*) exit 1;;\nesac\n",
+        );
+        let began = std::time::Instant::now();
+        assert!(list_ssh_node_servers_with(&dir, &program, "games-1").is_err());
+        assert!(began.elapsed() < std::time::Duration::from_secs(2));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lists_and_runs_through_the_injected_ssh_program() {
         let root = temp_dir("ssh-cmd-run");
         let program = root.join("bin").join("ssh");
@@ -1255,7 +1850,7 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         save_ssh_node_in(&dir, sample_write()).unwrap();
         write_executable(
             &program,
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../args\"\nprintf '%s\\n' 'cs2.json' 'bad id.json' '../escape.json' 'valheim.json'\n",
+            "#!/bin/sh\ncase \"$*\" in *\"'ls'\"*) printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../args\";; esac\nprintf '%s\\n' 'cs2.json' 'bad id.json' '../escape.json' 'valheim.json'\n",
         );
         let servers = list_ssh_node_servers_with(&dir, &program, "games-1").unwrap();
         assert_eq!(
@@ -1344,10 +1939,10 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         );
         let rejected =
             run_ssh_server_command_with(&dir, &program, "games-1", "cs2", "dump", None, None)
-                .unwrap_err();
+                .unwrap_err().to_string();
         assert_eq!(rejected, "Unsupported mirrored AlphaGSM command: dump");
         assert!(!marker.exists());
-        let missing = list_ssh_node_servers_with(&dir, &program, "missing").unwrap_err();
+        let missing = list_ssh_node_servers_with(&dir, &program, "missing").unwrap_err().to_string();
         assert_eq!(missing, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1382,10 +1977,14 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let empty = root.join("empty");
         fs::create_dir_all(&empty).unwrap();
         let missing =
-            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err();
-        assert_eq!(missing, OPENSSH_MISSING);
+            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err().to_string();
+        assert_eq!(missing, SshFailure::ClientMissing.user_message());
+        assert_eq!(
+            prepare_ssh_job(&dir, &context_with_path(&root, &empty), "games-1").unwrap_err(),
+            SshError::Failure(SshFailure::ClientMissing)
+        );
         assert!(!marker.exists());
-        let absent = prepare_ssh_job(&dir, &context_with_path(&root, &bin), "missing").unwrap_err();
+        let absent = prepare_ssh_job(&dir, &context_with_path(&root, &bin), "missing").unwrap_err().to_string();
         assert_eq!(absent, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1406,9 +2005,9 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
             "games-1",
             "dump",
         )
-        .unwrap_err();
+        .unwrap_err().to_string();
         assert_eq!(error, "Unsupported mirrored AlphaGSM command: dump");
-        assert_ne!(error, OPENSSH_MISSING);
+        assert_ne!(error, SshFailure::ClientMissing.user_message());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1422,13 +2021,13 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
         let dir = root.join("config");
         for bad in ["--help", "all", "12", "..", "../escape", "start"] {
             let error =
-                begin_provisioning_job(&dir, &context, "missing", bad, Some("tf2")).unwrap_err();
+                begin_provisioning_job(&dir, &context, "missing", bad, Some("tf2")).unwrap_err().to_string();
             assert!(error.starts_with("Server id"), "{bad}: {error}");
             let error = begin_provisioning_job(&dir, &context, "missing", "game-01", Some(bad))
-                .unwrap_err();
+                .unwrap_err().to_string();
             assert!(error.starts_with("Module id"), "{bad}: {error}");
         }
-        let error = begin_provisioning_job(&dir, &context, "missing", "game-01", None).unwrap_err();
+        let error = begin_provisioning_job(&dir, &context, "missing", "game-01", None).unwrap_err().to_string();
         assert_eq!(error, "SSH node missing was not found.");
         let _ = fs::remove_dir_all(root);
     }
@@ -1511,14 +2110,14 @@ printf '%s\n' '127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKey'
                 &sessions,
                 |_, _| {},
             )
-            .unwrap_err();
+            .unwrap_err().to_string();
             assert!(error.contains("must not be '.' or '..'"), "{error}");
             assert!(!error.contains('\n'));
             assert!(!marker.exists(), "{server_id}");
         }
         let missing =
             connect_ssh_server_console_with(&dir, &program, "missing", "cs2", &sessions, |_, _| {})
-                .unwrap_err();
+                .unwrap_err().to_string();
         assert_eq!(missing, "SSH node missing was not found.");
         assert!(!marker.exists());
         let _ = fs::remove_dir_all(&root);
@@ -1560,7 +2159,7 @@ while true; do sleep 30; done
         );
         let sessions = SshConsoleSession::default();
 
-        let absent = start_ssh_node_forward_with(&dir, &program, "missing", &sessions).unwrap_err();
+        let absent = start_ssh_node_forward_with(&dir, &program, "missing", &sessions).unwrap_err().to_string();
         assert_eq!(absent, "SSH node missing was not found.");
         assert!(!root.join("args").exists());
 
@@ -1568,7 +2167,7 @@ while true; do sleep 30; done
         without_port.id = "games-2".into();
         save_ssh_node_in(&dir, without_port).unwrap();
         let no_port =
-            start_ssh_node_forward_with(&dir, &program, "games-2", &sessions).unwrap_err();
+            start_ssh_node_forward_with(&dir, &program, "games-2", &sessions).unwrap_err().to_string();
         assert!(no_port.contains("remote API port"), "{no_port}");
         assert!(!root.join("args").exists());
 
@@ -1600,5 +2199,63 @@ while true; do sleep 30; done
         let missing_forward = stop_ssh_node_forward_with(&sessions, "games-1").unwrap_err();
         assert_eq!(missing_forward, "SSH forward for games-1 was not found.");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replacing_a_host_key_needs_the_trusted_and_the_offered_fingerprints_the_user_saw() {
+        let root = temp_dir("ssh-cmd-replace");
+        let dir = root.join("config");
+        save_ssh_node_in(&dir, sample_write()).unwrap();
+        trust_ssh_host_key_in(&dir, "games-1", "games.example ssh-ed25519 aGVsbG8=").unwrap();
+        let program = root.join("ssh-keyscan");
+        write_executable(
+            &program,
+            "#!/bin/sh\nprintf '%s\\n' 'games.example ssh-ed25519 d29ybGQ='\n",
+        );
+
+        let change = read_ssh_host_key_change_in(&dir, &program, "games-1").unwrap();
+        assert_eq!(
+            change.old_fingerprint,
+            "SHA256:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ"
+        );
+        assert_ne!(change.new_fingerprint, change.old_fingerprint);
+        let stored = || fs::read_to_string(known_hosts_path(&dir)).unwrap();
+
+        // The host now offers a key other than the one the user confirmed.
+        let error = replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            &change.old_fingerprint,
+            "SHA256:somethingelse",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("different key"), "{error}");
+        assert!(stored().contains("aGVsbG8="));
+
+        let error = replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            "SHA256:stale",
+            &change.new_fingerprint,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("changed since"), "{error}");
+        assert!(stored().contains("aGVsbG8="));
+
+        replace_ssh_host_key_in(
+            &dir,
+            &program,
+            "games-1",
+            &change.old_fingerprint,
+            &change.new_fingerprint,
+        )
+        .unwrap();
+        assert!(stored().contains("d29ybGQ="));
+        assert!(!stored().contains("aGVsbG8="));
     }
 }

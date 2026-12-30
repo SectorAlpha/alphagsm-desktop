@@ -58,7 +58,7 @@ impl ControlTransport for NativeTransport {
     }
 }
 fn control_ssh_args(target: &ssh_target::SshTarget, known_hosts: &Path, socket_path: &str) -> Result<Vec<String>, String> {
-    ssh_target::ssh_bounded_exec_args(target, known_hosts, &[target.remote_bin.clone(), "control".into(), "request".into(), "--socket".into(), socket_path.into()]).map_err(|_| UNAVAILABLE.into())
+    ssh_target::ssh_exec_args(target, known_hosts, &[target.remote_bin.clone(), "control".into(), "request".into(), "--socket".into(), socket_path.into()]).map_err(|_| UNAVAILABLE.into())
 }
 
 #[tauri::command]

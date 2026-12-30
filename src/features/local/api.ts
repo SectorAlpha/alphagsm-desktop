@@ -1,3 +1,4 @@
+import type { SshFailureDetails, SshFailureKind } from "../nodes/sshFailure";
 import { invoke } from "@tauri-apps/api/core";
 import type { RuntimeBackend } from "../../domain/models";
 import { isTauriRuntime } from "../../platform/runtime";
@@ -843,6 +844,8 @@ export type JobFinishEvent = {
   exitCode: number | null;
   /** The user cancelled this job; it is not a failure. */
   cancelled?: boolean;
+  /** A classified SSH failure; only SSH jobs send it. */
+  failure?: { kind: SshFailureKind; message: string } & SshFailureDetails;
 };
 
 /**

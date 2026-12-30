@@ -29,6 +29,7 @@ export type AlphaPlatformLoginCredentials = {
 };
 
 const REMOTE_AUTH_STORAGE_KEY = "alphagsm.remote-auth-session";
+const REFRESH_TIMEOUT_MS = 30_000;
 let cachedRemoteAuthSession: RemoteAuthSession | null = null;
 let sessionGeneration = 0;
 
@@ -37,6 +38,7 @@ function bumpSessionGeneration(): number {
   return sessionGeneration;
 }
 
+/** Explicit login/session replacement epoch; token refresh keeps this unchanged. */
 export function remoteAuthSessionGeneration(): number {
   return sessionGeneration;
 }
@@ -190,6 +192,12 @@ function parseErrorDetail(payload: unknown, status: number, fallback: string): s
   return `${fallback} (${status}).`;
 }
 
+export class AlphaPlatformError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function alphaPlatformRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const baseUrl = getAlphaPlatformBaseUrl();
   if (!baseUrl) {
@@ -220,8 +228,9 @@ async function alphaPlatformRequest<T>(path: string, init?: RequestInit): Promis
       payload = null;
     }
 
-    throw new Error(
+    throw new AlphaPlatformError(
       parseErrorDetail(payload, response.status, "Alpha Platform auth request failed"),
+      response.status,
     );
   }
 
@@ -274,6 +283,7 @@ export function hasRemoteAuthSession(): boolean {
 
 export async function setRemoteAuthSession(tokens: RemoteTokenPair): Promise<RemoteAuthSession> {
   const session = normalizeTokenPair(tokens);
+  bumpSessionGeneration();
   await writeKeyringRemoteAuthSession(session);
   if (!isTauriRuntime()) {
     writeStoredRemoteAuthSession(session);
@@ -282,6 +292,7 @@ export async function setRemoteAuthSession(tokens: RemoteTokenPair): Promise<Rem
 }
 
 export async function clearRemoteAuthSession(): Promise<void> {
+  bumpSessionGeneration();
   cacheRemoteAuthSession(null);
   writeStoredRemoteAuthSession(null);
   await writeKeyringRemoteAuthSession(null);
@@ -350,14 +361,30 @@ export async function refreshRemoteAuthSession(): Promise<RemoteAuthSession> {
     throw new Error("Remote controller session required. Sign in through Alpha Platform first.");
   }
 
+  const generation = sessionGeneration;
   const tokens = await alphaPlatformRequest<RemoteTokenPair>("/auth/refresh-token", {
     method: "POST",
     headers: {
       "X-REFRESHToken": session.refreshToken,
     },
+    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   });
 
-  return await setRemoteAuthSession(tokens);
+  // An old refresh must neither overwrite nor return another login's tokens.
+  const current = getRemoteAuthSession();
+  if (generation !== sessionGeneration || !current) {
+    throw new Error("Remote controller session changed. Try again.");
+  }
+  // Another refresh within this login may already have rotated the pair.
+  if (current.accessToken !== session.accessToken || current.refreshToken !== session.refreshToken) {
+    return current;
+  }
+
+  // Browser storage and cache are published synchronously after the epoch/pair
+  // comparison. Rotation is not an explicit login, so it does not bump the epoch.
+  const refreshed = normalizeTokenPair(tokens);
+  writeStoredRemoteAuthSession(refreshed);
+  return cacheRemoteAuthSession({ ...current, ...refreshed, source: "runtime" })!;
 }
 
 export async function logoutRemoteAuthSession(): Promise<void> {

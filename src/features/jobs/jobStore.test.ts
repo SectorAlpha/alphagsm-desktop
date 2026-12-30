@@ -90,7 +90,7 @@ describe("finalizeJobRecord", () => {
     expect(finalizeJobRecord(createJobRecord("backup"), null).status).toBe("failed");
   });
 
-  it("offers cancel only for running local server jobs that cannot start a game server", () => {
+  it("offers cancel only for running server jobs that cannot start a game server", () => {
     const local = { serverId: "friday", target: { transport: "local" as const } };
     for (const command of ["backup", "stop", "create", "setup", "status"]) {
       expect(isCancellableJob(createJobRecord(command, local))).toBe(true);
@@ -100,7 +100,10 @@ describe("finalizeJobRecord", () => {
     expect(isCancellableJob(createJobRecord("restart", local))).toBe(false);
     // Stopping a restore part-way leaves a stopped server with partly restored files.
     expect(isCancellableJob(createJobRecord("restore", local))).toBe(false);
-    expect(isCancellableJob(createJobRecord("setup", { serverId: "friday", target: { transport: "ssh", nodeId: "n1" } }))).toBe(false);
+    const ssh = { serverId: "friday", target: { transport: "ssh" as const, nodeId: "n1" } };
+    expect(isCancellableJob(createJobRecord("setup", ssh))).toBe(true);
+    expect(isCancellableJob(createJobRecord("restart", ssh))).toBe(false);
+    expect(isCancellableJob(createJobRecord("setup", { serverId: "friday" }))).toBe(false);
     expect(isCancellableJob(createJobRecord("prepare-computer", { target: { transport: "local" } }))).toBe(false);
     expect(isCancellableJob(finalizeJobRecord(createJobRecord("backup", local), 0))).toBe(false);
   });
