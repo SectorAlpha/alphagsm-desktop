@@ -1,0 +1,53 @@
+name: Post-merge Desktop standalone helper builds
+on:
+  push:
+    branches: [codex/postmerge-desktop-20261230]
+    paths: [.github/workflows/postmerge-tools-20261230.yml]
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Standalone helpers (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x86_64, os: ubuntu-22.04, host: x86_64-unknown-linux-gnu, suffix: ''}
+          - {target: linux-aarch64, os: ubuntu-24.04-arm, host: aarch64-unknown-linux-gnu, suffix: ''}
+          - {target: windows-x86_64, os: windows-2025, host: x86_64-pc-windows-msvc, suffix: '.exe'}
+          - {target: windows-aarch64, os: windows-11-arm, host: aarch64-pc-windows-msvc, suffix: '.exe'}
+          - {target: macos-x86_64, os: macos-15-intel, host: x86_64-apple-darwin, suffix: ''}
+          - {target: macos-aarch64, os: macos-15, host: aarch64-apple-darwin, suffix: ''}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d8723a2e68ce4c6c869e4bb064d354f5e34c42da
+          persist-credentials: false
+      - name: Record merged source revision
+        run: git rev-parse HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - name: Verify native host and compile both standalone programs
+        run: |
+          mkdir -p native-helper-proof native-tools
+          rustc -vV > native-helper-proof/compiler.txt
+          host="$(awk '/^host:/ {print $2}' native-helper-proof/compiler.txt)"
+          test "$host" = '${{ matrix.host }}'
+          rustc --edition=2021 -O scripts/runtime-launcher.rs -o 'native-tools/runtime-launcher${{ matrix.suffix }}'
+          rustc --edition=2021 -O scripts/windows-edge-driver-logger.rs -o 'native-tools/edge-driver-logger${{ matrix.suffix }}'
+          test -s 'native-tools/runtime-launcher${{ matrix.suffix }}'
+          test -s 'native-tools/edge-driver-logger${{ matrix.suffix }}'
+          sha256sum native-tools/* > native-helper-proof/outputs.sha256
+          cat native-helper-proof/outputs.sha256
+      - name: Preserve compiler and output inventory evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-helper-build-proof-${{ matrix.target }}-d8723a2e
+          path: native-helper-proof/*
+          if-no-files-found: error
