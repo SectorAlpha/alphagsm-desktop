@@ -564,22 +564,28 @@ const REMOTE_SESSION_EXPIRED_ERROR =
   "Remote controller session expired. Sign in through Sector Alpha again.";
 const REMOTE_SESSION_RENEWAL_ERROR = "Sector Alpha could not renew the session. Try again.";
 
-let pendingRefresh: { sent: string; session: Promise<RemoteAuthSession> } | null = null;
+let pendingRefresh: { generation: number; sent: string; session: Promise<RemoteAuthSession> } | null = null;
 
-/** The session to retry with after `sent` got a 401. Only a rejected refresh token signs the user out. */
-async function renewBrowserSession(sent: RemoteAuthSession): Promise<RemoteAuthSession> {
-  // Another request or a new sign-in may already have replaced the pair we sent.
+function currentBrowserSession(generation: number): RemoteAuthSession {
   const current = getRemoteAuthSession();
-  if (!current) {
+  if (generation !== remoteAuthSessionGeneration() || !current) {
     throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
   }
+  return current;
+}
+
+/** The session to retry with after `sent` got a 401. Only a rejected refresh token signs the user out. */
+async function renewBrowserSession(sent: RemoteAuthSession, generation: number): Promise<RemoteAuthSession> {
+  // Only another refresh in the same login may replace the pair we sent.
+  const current = currentBrowserSession(generation);
   if (current.refreshToken !== sent.refreshToken) {
     return current;
   }
 
   // Refresh tokens rotate, so requests that expire together must share one refresh.
-  if (pendingRefresh?.sent !== sent.refreshToken) {
+  if (pendingRefresh?.generation !== generation || pendingRefresh.sent !== sent.refreshToken) {
     const started = {
+      generation,
       sent: sent.refreshToken,
       session: refreshRemoteAuthSession().finally(() => {
         if (pendingRefresh === started) pendingRefresh = null;
@@ -588,12 +594,11 @@ async function renewBrowserSession(sent: RemoteAuthSession): Promise<RemoteAuthS
     pendingRefresh = started;
   }
   try {
-    return await pendingRefresh.session;
+    await pendingRefresh.session;
+    return currentBrowserSession(generation);
   } catch (error) {
-    const latest = getRemoteAuthSession();
-    if (!latest) {
-      throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
-    }
+    // Check before handling a rejection: an old refresh cannot clear a new login.
+    const latest = currentBrowserSession(generation);
     if (latest.refreshToken !== sent.refreshToken) {
       return latest;
     }
@@ -678,7 +683,11 @@ async function fetchRemote(path: string, init?: RequestInit): Promise<Response> 
     throw new Error("Remote controller base URL is not configured.");
   }
 
+  const generation = remoteAuthSessionGeneration();
   const session = getRemoteAuthSession() ?? await hydrateRemoteAuthSession();
+  if (generation !== remoteAuthSessionGeneration()) {
+    throw new Error(REMOTE_SESSION_EXPIRED_ERROR);
+  }
   if (!session) {
     throw new Error("Remote controller session required. Sign in through Alpha Platform first.");
   }
@@ -690,9 +699,11 @@ async function fetchRemote(path: string, init?: RequestInit): Promise<Response> 
     session.accessToken,
     session.refreshToken,
   );
+  currentBrowserSession(generation);
 
   if (response.status === 401) {
-    const renewed = await renewBrowserSession(session);
+    const renewed = await renewBrowserSession(session, generation);
+    currentBrowserSession(generation);
     response = await sendRemoteRequest(
       baseUrl,
       path,
@@ -700,6 +711,7 @@ async function fetchRemote(path: string, init?: RequestInit): Promise<Response> 
       renewed.accessToken,
       renewed.refreshToken,
     );
+    currentBrowserSession(generation);
   }
 
   return throwIfRemoteError(response);

@@ -38,6 +38,7 @@ function bumpSessionGeneration(): number {
   return sessionGeneration;
 }
 
+/** Explicit login/session replacement epoch; token refresh keeps this unchanged. */
 export function remoteAuthSessionGeneration(): number {
   return sessionGeneration;
 }
@@ -369,16 +370,21 @@ export async function refreshRemoteAuthSession(): Promise<RemoteAuthSession> {
     signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   });
 
-  // A sign-out or another sign-in while this was in flight owns the session now.
-  if (generation !== sessionGeneration) {
-    const current = getRemoteAuthSession();
-    if (!current) {
-      throw new Error("Remote controller session required. Sign in through Alpha Platform first.");
-    }
+  // An old refresh must neither overwrite nor return another login's tokens.
+  const current = getRemoteAuthSession();
+  if (generation !== sessionGeneration || !current) {
+    throw new Error("Remote controller session changed. Try again.");
+  }
+  // Another refresh within this login may already have rotated the pair.
+  if (current.accessToken !== session.accessToken || current.refreshToken !== session.refreshToken) {
     return current;
   }
 
-  return await setRemoteAuthSession(tokens);
+  // Browser storage and cache are published synchronously after the epoch/pair
+  // comparison. Rotation is not an explicit login, so it does not bump the epoch.
+  const refreshed = normalizeTokenPair(tokens);
+  writeStoredRemoteAuthSession(refreshed);
+  return cacheRemoteAuthSession({ ...current, ...refreshed, source: "runtime" })!;
 }
 
 export async function logoutRemoteAuthSession(): Promise<void> {
